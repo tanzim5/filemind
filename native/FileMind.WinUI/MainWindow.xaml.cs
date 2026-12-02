@@ -14,7 +14,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        SystemBackdrop = DesktopAcrylicController.IsSupported() ? new DesktopAcrylicBackdrop() : new MicaBackdrop();
+        SystemBackdrop = Backdrop(ThemeEngine.Find(AppRuntime.Current.Settings.Theme));
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
@@ -116,6 +116,8 @@ public sealed partial class MainWindow : Window
     private async void NavBack_Click(object sender, RoutedEventArgs e) { await GoBackAnyAsync(); SyncNav(); }
     private async void NavFwd_Click(object sender, RoutedEventArgs e) { await GoForwardAnyAsync(); SyncNav(); }
 
+    public void RefreshTitleRegions() => QueueTitleRegions();
+
     private void QueueTitleRegions()
     {
         if (_regionsQueued) return;
@@ -169,6 +171,16 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { App.Log("glass", ex, ""); }
     }
 
+    private readonly GlassBackdrop _glass = new();
+
+    /// <summary>The clear, thin acrylic behind the window (Mica on PCs without acrylic).</summary>
+    private SystemBackdrop Backdrop(Palette p)
+    {
+        if (!DesktopAcrylicController.IsSupported()) return new MicaBackdrop();
+        _glass.Update(p.Dark);
+        return _glass;
+    }
+
     public void ApplyGlass()
     {
         try
@@ -179,6 +191,7 @@ public sealed partial class MainWindow : Window
             ThemeEngine.Apply(st, Root);
             Pages.LibraryPage.Current?.ApplySurface();
             (ContentFrame.Content as Pages.ViewerPage)?.ApplySurface();
+            App.Launcher?.ApplyTheme();
             var bar = AppWindow.TitleBar;
             var fg = p.Dark ? Colors.White : Windows.UI.Color.FromArgb(255, 24, 24, 28);
             bar.ButtonForegroundColor = fg; bar.ButtonHoverForegroundColor = fg; bar.ButtonPressedForegroundColor = fg;
@@ -186,8 +199,8 @@ public sealed partial class MainWindow : Window
             var hov = Windows.UI.Color.FromArgb(p.Dark ? (byte)0x24 : (byte)0x1A, fg.R, fg.G, fg.B);
             bar.ButtonHoverBackgroundColor = hov; bar.ButtonPressedBackgroundColor = hov;
             var amoled = p.Key == "amoled";
-            SystemBackdrop = amoled ? null : (DesktopAcrylicController.IsSupported() ? new DesktopAcrylicBackdrop() : new MicaBackdrop());
-            Root.Background = new SolidColorBrush(amoled ? Colors.Black : Colors.Transparent);
+            SystemBackdrop = amoled || !st.Glass ? null : Backdrop(p);
+            Root.Background = new SolidColorBrush(amoled ? Colors.Black : st.Glass ? Colors.Transparent : p.Panel);
             if (amoled) { RailCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 8, 8, 8)); PanelCard.Background = new SolidColorBrush(Colors.Black); BuildRail(); return; }
             RailCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.RailOpacity(st)), p.Rail.R, p.Rail.G, p.Rail.B));
             PanelCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.PanelOpacity(st)), p.Panel.R, p.Panel.G, p.Panel.B));
@@ -301,7 +314,7 @@ public sealed partial class MainWindow : Window
             QueueTitleRegions();
             // The Library is created first, even when something else is shown, so its filters already sit in the sidebar.
             Select("library");
-            if (Content?.XamlRoot is { } root) _ = Updater.NotifyAsync(root);
+            Updater.StartBackground();
             OcrService.Start();
             // The opening screen fades away over the Library (about a quarter of a second); nothing waits for it.
             var opening = SetupFrame;

@@ -171,22 +171,24 @@ public static class UpdateService
     }
 
     /// <summary>Runs the installer once this process has exited (it replaces the files in place; per-user, so no admin prompt) and starts the app again.</summary>
-    public static void RunInstallerAndRestart(string msiFile, int processId)
+    public static void RunInstallerAndRestart(string msiFile, int processId, bool relaunch = true)
     {
         var script = Path.Combine(Path.GetTempPath(), "filemind-msi-update.ps1");
         File.WriteAllText(script, MsiScript);
         Process.Start(new ProcessStartInfo("powershell.exe")
         {
             ArgumentList = { "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script,
-                             "-ProcId", processId.ToString(), "-Msi", msiFile },
+                             "-ProcId", processId.ToString(), "-Msi", msiFile, "-Launch", relaunch ? "1" : "0" },
             UseShellExecute = false, CreateNoWindow = true,
         });
     }
 
     public const string MsiScript = """
-        param($ProcId, $Msi)
+        param($ProcId, $Msi, $Launch)
         try { Wait-Process -Id $ProcId -Timeout 120 -ErrorAction SilentlyContinue } catch {}
-        Start-Process msiexec.exe -ArgumentList @('/i', ('"' + $Msi + '"'), '/passive', '/norestart', 'LAUNCHAFTER=1') -Wait
+        $args = @('/i', ('"' + $Msi + '"'), '/passive', '/norestart')
+        if ($Launch -eq '1') { $args += 'LAUNCHAFTER=1' }
+        Start-Process msiexec.exe -ArgumentList $args -Wait
         Remove-Item -LiteralPath $Msi -Force -ErrorAction SilentlyContinue
         """;
 

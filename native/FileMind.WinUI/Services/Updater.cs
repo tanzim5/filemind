@@ -13,6 +13,10 @@ public static class Updater
     /// <summary>A working copy used for development is never replaced.</summary>
     public static bool Available => AppRuntime.Current.SourceLabel is null;
     public static UpdateInfo? Pending { get; private set; }
+    /// <summary>The verified installer, downloaded quietly and waiting for the app to close (or for "Restart to update").</summary>
+    public static string? ReadyMsi { get; private set; }
+    public static event Action? Changed;
+    private static DispatcherTimer? _timer;
 
     /// <summary>Asks GitHub for the latest release. Automatic checks happen at most once a day and only when the setting is on.</summary>
     public static async Task<UpdateInfo?> CheckAsync(bool manual)
@@ -20,39 +24,58 @@ public static class Updater
         var rt = AppRuntime.Current;
         if (!Available) return null;
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        if (!manual && (!rt.Settings.CheckUpdates || now - rt.Settings.LastUpdateCheck < 86400)) return Pending;
+        if (!manual && (!rt.Settings.CheckUpdates || now - rt.Settings.LastUpdateCheck < 43200)) return Pending;
         Pending = await UpdateService.CheckAsync(rt.Http, CurrentVersion);
         rt.Settings.LastUpdateCheck = now;
         rt.Settings.Save(rt.Paths);
         return Pending;
     }
 
-    /// <summary>One notice at start-up when a newer version exists (not for a version the user chose to skip).</summary>
-    public static async Task NotifyAsync(XamlRoot root)
+    /// <summary>Checks 20 seconds after start and every 12 hours. A newer MSI is downloaded and verified quietly, then installs when the app is
+    /// closed; there is one small toast per version and no dialog.</summary>
+    public static void StartBackground()
+    {
+        _ = RunOnceAsync(TimeSpan.FromSeconds(20));
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromHours(12) };
+        _timer.Tick += (_, _) => _ = RunOnceAsync(TimeSpan.Zero);
+        _timer.Start();
+    }
+
+    private static async Task RunOnceAsync(TimeSpan delay)
     {
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(20));
-            var info = await CheckAsync(false);
+            if (delay > TimeSpan.Zero) await Task.Delay(delay);
             var rt = AppRuntime.Current;
-            if (info is null || info.Version == rt.Settings.SkipVersion) return;
-            var how = Mode switch
+            var info = await CheckAsync(false);
+            if (info is null || info.Version == rt.Settings.SkipVersion || ReadyMsi is not null) return;
+            if (Mode != InstallMode.Msi || info.MsiUrl is null || !rt.Settings.CheckUpdates) { Changed?.Invoke(); return; }
+            ReadyMsi = await UpdateService.DownloadMsiAsync(rt.Http, info, Path.Combine(Path.GetTempPath(), "filemind-update"), null, CancellationToken.None);
+            Changed?.Invoke();
+            if (rt.Settings.NotifiedVersion != info.Version)
             {
-                InstallMode.Store => "The Microsoft Store will update it for you.",
-                InstallMode.Winget => "Update it with winget.",
-                _ => "File Mind can download and install it now. Your files and settings are kept.",
-            };
-            var dialog = new ContentDialog
-            {
-                XamlRoot = root, Title = $"File Mind {info.Version} is available", Content = $"You have {CurrentVersion}. {how}",
-                PrimaryButtonText = Mode == InstallMode.Store ? "OK" : "Update", SecondaryButtonText = "Skip this version", CloseButtonText = "Later",
-                DefaultButton = ContentDialogButton.Primary,
-            };
-            var result = await dialog.ShowAsync();
-            if (result == ContentDialogResult.Secondary) { rt.Settings.SkipVersion = info.Version; rt.Settings.Save(rt.Paths); }
-            else if (result == ContentDialogResult.Primary && Mode != InstallMode.Store) await InstallAsync(info, null);
+                rt.Settings.NotifiedVersion = info.Version; rt.Settings.Save(rt.Paths);
+                Pages.LibraryPage.Current?.Notice($"File Mind {info.Version} is ready. It installs when you close the app, or restart now from Settings.");
+            }
         }
-        catch (Exception ex) { App.Log("update-notify", ex, ex.Message); }
+        catch (Exception ex) { App.Log("update-background", ex, ex.Message); }
+    }
+
+    /// <summary>Called as the app quits: a downloaded update is installed after it has exited (no relaunch).</summary>
+    public static void ApplyOnQuit()
+    {
+        try { if (ReadyMsi is { } msi && File.Exists(msi)) UpdateService.RunInstallerAndRestart(msi, Environment.ProcessId, relaunch: false); }
+        catch (Exception ex) { App.Log("update-quit", ex, ex.Message); }
+    }
+
+    /// <summary>Installs the downloaded update now and starts File Mind again.</summary>
+    public static void RestartToUpdate()
+    {
+        if (ReadyMsi is not { } msi) return;
+        UpdateService.RunInstallerAndRestart(msi, Environment.ProcessId, relaunch: true);
+        ReadyMsi = null;
+        AppRuntime.Current.Host.Stop();
+        Application.Current.Exit();
     }
 
     /// <summary>winget: opens a terminal running "winget upgrade". Zip: download, verify, swap the folder and restart. Store: nothing to do.</summary>

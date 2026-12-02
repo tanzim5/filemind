@@ -117,8 +117,6 @@ public sealed partial class DiscoverPage : Page
         text.Children.Add(new TextBlock { Text = $"{g.Count:N0}", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
         card.Children.Add(text);
         card.Tapped += (_, _) => Open(new LibraryRequest(new FileQuery { Discover = g.Key }, g.Title));
-        card.PointerEntered += (_, _) => { card.Opacity = 0.92; Glow.On(card, 6, false); };
-        card.PointerExited += (_, _) => { card.Opacity = 1; Glow.Off(card, false); };
         return card;
     }
 

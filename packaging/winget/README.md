@@ -23,9 +23,6 @@ automatically, but the **first** version has to be submitted by hand once.
    | License | the licence of this repository |
    | ShortDescription | `Find your photos, videos, sounds and documents by describing them. Runs on your PC.` |
    | InstallerType | `wix` (the MSI) |
-   | NestedInstallerType | `portable` |
-   | RelativeFilePath | `FileMind\FileMind.exe` |
-   | PortableCommandAlias | `filemind` |
    | Architecture | `x64` |
    | MinimumOSVersion | `10.0.19041.0` |
 

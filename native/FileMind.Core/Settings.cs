@@ -27,10 +27,14 @@ public sealed class AppSettings
     public double Volume { get; set; } = 0.8;
     /// <summary>System-wide shortcut that opens the quick-search launcher.</summary>
     public string QuickSearchHotkey { get; set; } = "Ctrl+Shift+Space";
+    /// <summary>Opens Quick Search already listening: say "find me files from last week" and it searches.</summary>
+    public string VoiceHotkey { get; set; } = "Ctrl+Alt+Space";
+    /// <summary>"whisper" (on this PC, a one-time download of about 145 MB) or "windows" (Windows speech: no download, but Windows may send the audio to Microsoft).</summary>
+    public string VoiceEngine { get; set; } = "whisper";
+    /// <summary>The window is glass (the desktop shows through); off makes it solid.</summary>
+    public bool Glass { get; set; } = true;
     /// <summary>Closing the window keeps File Mind in the notification area so the shortcut keeps working.</summary>
     public bool KeepRunning { get; set; } = true;
-    /// <summary>Voice search: "local" (Whisper on this PC) or "windows" (Windows speech recognition).</summary>
-    public string VoiceEngine { get; set; } = "local";
     /// <summary>How hard indexing works the PC: "quiet" (one helper, gentle on fans), "balanced" or "fast".</summary>
     public string IndexSpeed { get; set; } = "balanced";
     /// <summary>Sidebar sections the person folded away (by key, e.g. "spaces" or "refine:Shape").</summary>
@@ -39,8 +43,6 @@ public sealed class AppSettings
     public int MinSide { get; set; }
     /// <summary>Look for a newer version at start-up (at most once a day).</summary>
     public bool CheckUpdates { get; set; } = true;
-    /// <summary>A soft light follows the pointer over tiles and cards.</summary>
-    public bool PointerLight { get; set; } = true;
     /// <summary>"slim" (the detailed filters sit behind a Filters button) or "classic" (every section in the left sidebar).</summary>
     public string SidebarStyle { get; set; } = "slim";
     /// <summary>The plain All page shows only pictures and videos (text, PDFs and sounds stay one tap away in the type tiles).</summary>
@@ -48,6 +50,8 @@ public sealed class AppSettings
     /// <summary>Read the text in pictures with Windows OCR: "off", "screens" (screenshots) or "all".</summary>
     public string OcrMode { get; set; } = "screens";
     public string? SkipVersion { get; set; }
+    /// <summary>The version the person was last told about (one quiet notice per version).</summary>
+    public string? NotifiedVersion { get; set; }
     public long LastUpdateCheck { get; set; }
     /// <summary>"short" or "long": which side of a picture the size is measured on.</summary>
     public string MinSideMode { get; set; } = "short";
