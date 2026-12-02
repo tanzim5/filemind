@@ -42,7 +42,6 @@ public sealed partial class MainWindow : Window
         }), true);
         Root.SizeChanged += (_, _) => QueueTitleRegions();
         Pages.Anim.HookPress(Root);
-        Pages.Glow.Attach(RailCard, 0, 130, false, false);
         // Follow Windows when it changes between light and dark or gets a new accent colour.
         _ui.ColorValuesChanged += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
@@ -117,6 +116,8 @@ public sealed partial class MainWindow : Window
     private async void NavBack_Click(object sender, RoutedEventArgs e) { await GoBackAnyAsync(); SyncNav(); }
     private async void NavFwd_Click(object sender, RoutedEventArgs e) { await GoForwardAnyAsync(); SyncNav(); }
 
+    public void RefreshTitleRegions() => QueueTitleRegions();
+
     private void QueueTitleRegions()
     {
         if (_regionsQueued) return;
@@ -190,6 +191,7 @@ public sealed partial class MainWindow : Window
             ThemeEngine.Apply(st, Root);
             Pages.LibraryPage.Current?.ApplySurface();
             (ContentFrame.Content as Pages.ViewerPage)?.ApplySurface();
+            App.Launcher?.ApplyTheme();
             var bar = AppWindow.TitleBar;
             var fg = p.Dark ? Colors.White : Windows.UI.Color.FromArgb(255, 24, 24, 28);
             bar.ButtonForegroundColor = fg; bar.ButtonHoverForegroundColor = fg; bar.ButtonPressedForegroundColor = fg;
@@ -312,7 +314,7 @@ public sealed partial class MainWindow : Window
             QueueTitleRegions();
             // The Library is created first, even when something else is shown, so its filters already sit in the sidebar.
             Select("library");
-            if (Content?.XamlRoot is { } root) _ = Updater.NotifyAsync(root);
+            Updater.StartBackground();
             OcrService.Start();
             // The opening screen fades away over the Library (about a quarter of a second); nothing waits for it.
             var opening = SetupFrame;

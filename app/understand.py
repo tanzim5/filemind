@@ -351,6 +351,8 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
         words.pop(0)
     while words and words[-1] in GLUE_END:
         words.pop()
+    if all(w in ("a", "an", "the") for w in words):
+        words = []                                    # only an article is left: nothing to search by meaning
     leftover = " ".join(words).strip(" .,")
     out["text"] = leftover
     if leftover:

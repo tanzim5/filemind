@@ -225,6 +225,7 @@ public sealed partial class LibraryPage : Page
         {
             App.Window?.SetActions(null);
             App.Window?.SetCenter(ToolbarRow);
+            ToolbarRow.SizeChanged += (_, _) => App.Window?.RefreshTitleRegions();      // the mic button must stay clickable when the bar changes size
             PushTitle();
             App.Window?.SyncNav();
             if (_cts.IsCancellationRequested) _cts = new CancellationTokenSource();
@@ -296,8 +297,6 @@ public sealed partial class LibraryPage : Page
         card.Children.Add(img);
         card.Children.Add(new TextBlock { Text = m.File.Name, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis });
         card.Tapped += (_, _) => Frame.Navigate(typeof(ViewerPage), new ViewerRequest(m.File, [m.File], m.Start, m.End));
-        card.PointerEntered += (_, _) => Glow.On(card, 6, false, 95, false);
-        card.PointerExited += (_, _) => Glow.Off(card, false);
         ToolTipService.SetToolTip(card, "Open at this moment");
         return card;
     }
@@ -639,6 +638,9 @@ public sealed partial class LibraryPage : Page
         if (FirstRun.Visibility != Visibility.Visible) { FirstRun.Visibility = Visibility.Visible; Anim.In(FirstRun, 300, 8); }
     }
 
+    /// <summary>A short message from outside the page (for example, an update is ready).</summary>
+    public void Notice(string text) => DispatcherQueue.TryEnqueue(() => ShowToast(text));
+
     private void ShowToast(string text)
     {
         ToastText.Text = text;
@@ -824,10 +826,12 @@ public sealed partial class LibraryPage : Page
     {
         if (_listening) { _speech.Stop(); return; }
         _listening = true; _voiceCancelled = false;
-        VoiceBtn.Background = Ui.Brush("AccentFillBrush");
+        VoiceIcon.Foreground = Ui.Brush("AccentFillBrush");
+        SearchBox.Text = "";
+        App.Log("voice", null, "listening");
         ToolTipService.SetToolTip(VoiceBtn, "Listening… tap to finish");
         UpdateHint();
-        void Heard(string stable, string tentative) => DispatcherQueue.TryEnqueue(() => { if (_listening) SearchHint.Text = (stable + " " + tentative).Trim() is { Length: > 0 } t ? t : "Listening…"; });
+        void Heard(string stable, string tentative) => DispatcherQueue.TryEnqueue(() => { if (_listening) SearchBox.Text = (stable + " " + tentative).Trim(); });
         void Loud(double level) => DispatcherQueue.TryEnqueue(() => { if (_listening) VoiceBtn.Opacity = Math.Clamp(0.65 + level * 6, 0.65, 1); });
         _speech.Partial += Heard; _speech.Level += Loud;
         SpeechResult? result = null;
@@ -838,13 +842,13 @@ public sealed partial class LibraryPage : Page
         {
             _speech.Partial -= Heard; _speech.Level -= Loud;
             _listening = false;
-            VoiceBtn.ClearValue(Control.BackgroundProperty); VoiceBtn.Opacity = 1;
+            VoiceIcon.ResetColor(); VoiceBtn.Opacity = 1;
             ToolTipService.SetToolTip(VoiceBtn, "Search by voice (Alt+V)");
             UpdateHint();
         }
-        if (result is null || _voiceCancelled) return;
+        if (result is null || _voiceCancelled) { SearchBox.Text = ""; return; }
         var said = result.Text.Trim();
-        if (said.Length == 0) { ShowToast("Didn't catch that. Try again (Alt+V)."); return; }
+        if (said.Length == 0) { SearchBox.Text = ""; ShowToast("Didn't catch that. Try again (Alt+V)."); return; }
         await ApplySmartAsync(said, result.Understood);
     }
 
@@ -1670,8 +1674,8 @@ public sealed partial class LibraryPage : Page
         return null;
     }
 
-    private void Tile_PointerEntered(object sender, PointerRoutedEventArgs e) { if (Vm(sender) is { } t) { t.Hover = true; if (sender is FrameworkElement fe) Glow.On(fe, 8, true, 95, false); } }
-    private void Tile_PointerExited(object sender, PointerRoutedEventArgs e) { if (Vm(sender) is { } t) { t.Hover = false; if (sender is FrameworkElement fe) Glow.Off(fe); } }
+    private void Tile_PointerEntered(object sender, PointerRoutedEventArgs e) { if (Vm(sender) is { } t) { t.Hover = true ; } }
+    private void Tile_PointerExited(object sender, PointerRoutedEventArgs e) { if (Vm(sender) is { } t) { t.Hover = false ; } }
 
     /// <summary>Right-click a tile: the usual things to do with it. Over a ticked tile the menu acts on every ticked file.</summary>
     private void Tile_RightTapped(object sender, RightTappedRoutedEventArgs e)

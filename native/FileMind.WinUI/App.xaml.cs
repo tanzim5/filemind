@@ -100,6 +100,7 @@ public partial class App : Application
     public static void Quit()
     {
         Quitting = true;
+        Updater.ApplyOnQuit();
         try { _native?.Dispose(); } catch (Exception) { }
         AppRuntime.Current.Shutdown();
         Environment.Exit(0);

@@ -21,6 +21,7 @@ PARTIAL_EVERY = 0.4            # seconds between live readings
 MIN_NEW_AUDIO = 0.3            # seconds of new sound before another reading is worth it
 END_SILENCE = 0.7              # seconds of quiet after speech that end the utterance
 NO_SPEECH_GIVE_UP = 6.0        # seconds without any speech before giving up
+LOUD = 0.012                   # RMS that is certainly a voice, whatever the detector says
 MAX_SECONDS = 15.0             # one question is never longer
 BUFFER_CAP = 20 * SR
 PROMPT = "Searching my files: photos, videos, screenshots, songs, 4K, sunset, interview, Midjourney, ChatGPT, Veo, Kling, Runway, Sora."
@@ -78,6 +79,11 @@ class Utterance:
                     self.heard, self.first_speech = True, seg_start
                 self.last_speech = max(self.last_speech, seg_end)
         now = bool(segments) and (len(self.buf) - (base + int(segments[-1]["end"]))) < 0.3 * SR
+        # The detector can miss voices it does not like; sound that is clearly still coming in counts as speaking too.
+        tail = self.buf[-int(0.3 * SR):]
+        if self.heard and len(tail) >= SR // 5 and float(np.sqrt(np.mean(tail * tail))) > LOUD:
+            now = True
+            self.last_speech = len(self.buf)
         self.speech_now = now
         ended = self.heard and (len(self.buf) - self.last_speech) >= END_SILENCE * SR
         return now, ended
@@ -104,7 +110,7 @@ class Utterance:
     def final_text(self) -> str:
         if not self.heard:
             return ""
-        audio = self.buf[max(0, self.first_speech - SR // 5): self.last_speech + SR // 3]
+        audio = self.buf[max(0, self.first_speech - SR // 5): self.last_speech + SR // 2]
         if self.final_fn is not None and len(audio) > SR // 4:
             try:
                 text = self.final_fn(audio)

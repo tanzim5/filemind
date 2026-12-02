@@ -377,12 +377,6 @@ public sealed partial class SettingsPage : Page
         St.OnlyPicturesVideos = MediaOnlySwitch.IsOn; FileQuery.DefaultMediaOnly = MediaOnlySwitch.IsOn; Save();
     }
 
-    private void Light_Toggled(object sender, RoutedEventArgs e)
-    {
-        if (!_ready) return;
-        St.PointerLight = LightSwitch.IsOn; Save();
-    }
-
     private void Updates_Toggled(object sender, RoutedEventArgs e)
     {
         if (!_ready) return;
@@ -392,7 +386,8 @@ public sealed partial class SettingsPage : Page
     private void ShowUpdate(UpdateInfo info)
     {
         UpdateStatus.Text = $"Version {info.Version} is available.";
-        UpdateInstallBtn.Content = Updater.Mode switch { InstallMode.Winget => "Update with winget", _ => "Download and install" };
+        UpdateInstallBtn.Content = Updater.ReadyMsi is not null ? "Restart to update" : Updater.Mode switch { InstallMode.Winget => "Update with winget", _ => "Download and install" };
+        if (Updater.ReadyMsi is not null) UpdateStatus.Text = $"Version {info.Version} is downloaded. It installs when you close File Mind, or now.";
         UpdateInstallBtn.Visibility = Updater.Mode == InstallMode.Store ? Visibility.Collapsed : Visibility.Visible;
         if (Updater.Mode == InstallMode.Store) UpdateStatus.Text += " The Microsoft Store will install it.";
     }
@@ -411,6 +406,7 @@ public sealed partial class SettingsPage : Page
 
     private async void UpdateInstall_Click(object sender, RoutedEventArgs e)
     {
+        if (Updater.ReadyMsi is not null) { Updater.RestartToUpdate(); return; }
         if (Updater.Pending is not { } info) return;
         UpdateInstallBtn.IsEnabled = false;
         var progress = new Progress<double>(p => UpdateStatus.Text = $"Downloading… {p:P0}");
@@ -465,9 +461,8 @@ public sealed partial class SettingsPage : Page
         }
         catch (Exception ex) { FileMind.Core.Diag.Log("Settings.folders", ex); }
 
-        About.Text = $"File Mind {Updater.CurrentVersion} (native)\nData: {rt.Paths.Root}\nInstalled as: {Updater.Mode switch { InstallMode.Store => "Microsoft Store (the Store updates it)", InstallMode.Winget => "winget", _ => "unzipped folder" }}";
+        About.Text = $"File Mind {Updater.CurrentVersion} (native)\nData: {rt.Paths.Root}\nInstalled as: {Updater.Mode switch { InstallMode.Store => "Microsoft Store (the Store updates it)", InstallMode.Winget => "winget", InstallMode.Msi => "installer (updates itself)", _ => "unzipped folder" }}";
         UpdatesSwitch.IsOn = rt.Settings.CheckUpdates;
-        LightSwitch.IsOn = rt.Settings.PointerLight;
         MediaOnlySwitch.IsOn = rt.Settings.OnlyPicturesVideos;
         OcrChoice.SelectedIndex = rt.Settings.OcrMode switch { "all" => 1, "off" => 2, _ => 0 };
         SidebarStyleChoice.SelectedIndex = rt.Settings.SidebarStyle == "classic" ? 1 : 0;

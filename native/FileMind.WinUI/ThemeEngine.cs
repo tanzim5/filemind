@@ -63,7 +63,7 @@ public static class ThemeEngine
     public static double PanelOpacity(AppSettings st) => !st.Glass ? 1 : 1 - 0.20 * Math.Clamp(st.Transparency, 0, 1);
 
     /// <summary>One look now: clear glass with a bright top edge. (The older frosted style is gone.)</summary>
-    public static bool IsLiquid(AppSettings st) => true;
+    public static bool IsLiquid(AppSettings st) => st.Glass;
     /// <summary>True while the liquid-glass surface style is applied (set by <see cref="Apply"/>).</summary>
     public static bool Liquid { get; private set; }
 

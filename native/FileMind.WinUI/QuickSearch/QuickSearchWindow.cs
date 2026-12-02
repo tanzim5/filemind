@@ -169,7 +169,6 @@ public sealed class QuickSearchWindow : Window
         _frame = new Border { Child = root, BorderThickness = new Thickness(1), BorderBrush = Res("GlassStrokeBrush") };
         ApplyTheme();
         Content = _frame;
-        Glow.Attach(_frame, 8, 130, true, false);
 
         _debounce.Tick += async (_, _) => { _debounce.Stop(); await SearchAsync(_box.Text); };
         _speech.Partial += (stable, tentative) => DispatcherQueue.TryEnqueue(() => { if (_listening) { _box.Text = (stable + " " + tentative).Trim(); _box.SelectionStart = _box.Text.Length; } });
@@ -199,7 +198,7 @@ public sealed class QuickSearchWindow : Window
 
     /// <summary>Takes the colours and surface of the app's theme: dark or light, the accent through the shared brushes, and
     /// the frosted or liquid surface setting.</summary>
-    private void ApplyTheme()
+    public void ApplyTheme()
     {
         var p = ThemeEngine.Find(AppRuntime.Current.Settings.Theme);
         _frame.RequestedTheme = p.Dark ? ElementTheme.Dark : ElementTheme.Light;

@@ -43,8 +43,6 @@ public sealed class AppSettings
     public int MinSide { get; set; }
     /// <summary>Look for a newer version at start-up (at most once a day).</summary>
     public bool CheckUpdates { get; set; } = true;
-    /// <summary>A soft light follows the pointer over tiles and cards.</summary>
-    public bool PointerLight { get; set; } = true;
     /// <summary>"slim" (the detailed filters sit behind a Filters button) or "classic" (every section in the left sidebar).</summary>
     public string SidebarStyle { get; set; } = "slim";
     /// <summary>The plain All page shows only pictures and videos (text, PDFs and sounds stay one tap away in the type tiles).</summary>
@@ -52,6 +50,8 @@ public sealed class AppSettings
     /// <summary>Read the text in pictures with Windows OCR: "off", "screens" (screenshots) or "all".</summary>
     public string OcrMode { get; set; } = "screens";
     public string? SkipVersion { get; set; }
+    /// <summary>The version the person was last told about (one quiet notice per version).</summary>
+    public string? NotifiedVersion { get; set; }
     public long LastUpdateCheck { get; set; }
     /// <summary>"short" or "long": which side of a picture the size is measured on.</summary>
     public string MinSideMode { get; set; } = "short";
