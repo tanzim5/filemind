@@ -10,7 +10,7 @@
 
 
   <!-- File Mind's orange as the system accent. -->
-  <Color x:Key="SystemAccentColor">#FF5A1F</Color>
+  <Color x:Key="SystemAccentColor">#D97757</Color>
   <Color x:Key="SystemAccentColorLight1">#FF7A45</Color>
   <Color x:Key="SystemAccentColorLight2">#FF9A70</Color>
   <Color x:Key="SystemAccentColorLight3">#FFB899</Color>
