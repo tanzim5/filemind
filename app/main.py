@@ -40,28 +40,41 @@ app = FastAPI(title="Local File Brain")
 
 @app.on_event("startup")
 def _startup():
+    """Only opens the database, so the app answers at once; everything else settles in the background."""
     db.init()
-    c = db.conn()
-    # Forget index rows for kinds we do not read (zips, installers, code...). Index entries only; files on disk are never touched.
-    c.execute("DELETE FROM files WHERE kind NOT IN ('image','video','audio','doc','text')")
-    c.execute("UPDATE files SET status='error', error='Could not be decoded' "
-              "WHERE kind IN ('image','video') AND status='done' AND (thumb IS NULL OR thumb='')")
-    c.execute("DELETE FROM project_files WHERE file_id NOT IN (SELECT id FROM files)")
-    c.execute("DELETE FROM proposed_names WHERE file_id NOT IN (SELECT id FROM files)")
-    c.commit()
-    _migrate_labels(c)
-    _drop_files(c, "root_id NOT IN (SELECT id FROM roots)")     # left behind by a folder that was forgotten long ago
-    _sweep_thumbs(c)
-    indexer.invalidate()
     import threading
-    threading.Thread(target=indexer.backfill_colors, daemon=True).start()     # colours for older files
-    threading.Thread(target=_warm_ideas, daemon=True).start()
-    threading.Thread(target=_warm_dims, daemon=True).start()                  # thumbnail sizes, so the first grid is quick                 # search ideas from the library
-    threading.Thread(target=media_meta.backfill, daemon=True).start()
-    # pick up anything new in the folders you added (cheap when nothing changed)
-    for r in c.execute("SELECT id, path FROM roots ORDER BY id").fetchall():
-        if os.path.isdir(r["path"]):
-            indexer.start(r["id"], r["path"])
+    threading.Thread(target=_settle, daemon=True).start()
+
+
+def _settle():
+    """Housekeeping that used to delay start-up. Runs behind the first requests, never in front of them."""
+    import time
+    time.sleep(2)
+    try:
+        c = db.conn()
+        # Forget index rows for kinds we do not read (zips, installers, code...). Index entries only; files on disk are never touched.
+        c.execute("DELETE FROM files WHERE kind NOT IN ('image','video','audio','doc','text')")
+        c.execute("UPDATE files SET status='error', error='Could not be decoded' "
+                  "WHERE kind IN ('image','video') AND status='done' AND (thumb IS NULL OR thumb='')")
+        c.execute("DELETE FROM project_files WHERE file_id NOT IN (SELECT id FROM files)")
+        c.execute("DELETE FROM proposed_names WHERE file_id NOT IN (SELECT id FROM files)")
+        c.commit()
+        _migrate_labels(c)
+        _drop_files(c, "root_id NOT IN (SELECT id FROM roots)")     # left behind by a folder that was forgotten long ago
+        indexer.invalidate()
+        import threading
+        threading.Thread(target=_warm_ideas, daemon=True).start()   # search ideas + model, once the first screen is up
+        time.sleep(3)
+        indexer.backfill_colors()
+        media_meta.backfill()
+        time.sleep(20)
+        _sweep_thumbs(c)
+        # pick up anything new in the folders you added (cheap when nothing changed)
+        for r in c.execute("SELECT id, path FROM roots ORDER BY id").fetchall():
+            if os.path.isdir(r["path"]):
+                indexer.start(r["id"], r["path"])
+    except Exception:
+        import traceback; traceback.print_exc()
 
 
 # ---------------------------------------------------------------- roots / indexing
@@ -612,11 +625,6 @@ MOODS = [("neon", "Neon glow", "neon glowing lights at night, cyberpunk colours"
          ("earthy", "Earthy", "earthy natural tones, browns, olive and sand"),
          ("teal_orange", "Teal & orange", "cinematic teal and orange colour grade"),
          ("dreamy", "Dreamy haze", "dreamy hazy soft focus, misty atmosphere")]
-
-
-def _warm_dims():
-    for r in db.conn().execute("SELECT thumb FROM files WHERE thumb IS NOT NULL AND thumb!=''").fetchall():
-        _thumb_dims(r["thumb"])
 
 
 def _warm_ideas():

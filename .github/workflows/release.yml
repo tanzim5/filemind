@@ -51,7 +51,7 @@ jobs:
       - name: Build the native app and put the engine inside it
         shell: pwsh
         run: |
-          dotnet publish native/FileMind.WinUI -c Release -r win-x64 -p:Platform=x64 -o dist/app/FileMind
+          dotnet publish native/FileMind.WinUI -c Release -r win-x64 -p:Platform=x64 -p:PublishReadyToRun=true -o dist/app/FileMind
           Copy-Item -Recurse dist/engine/FileMind dist/app/FileMind/engine
           Compress-Archive -Path dist/app/FileMind -DestinationPath dist/FileMind-Windows.zip
 
