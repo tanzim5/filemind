@@ -17,7 +17,7 @@ class DiscoverTests(unittest.TestCase):
         self.conn = sqlite3.connect(":memory:")
         self.conn.row_factory = sqlite3.Row
         self.addCleanup(self.conn.close)
-        self.conn.execute("CREATE TABLE files (id INTEGER, path TEXT, name TEXT, kind TEXT, mtime REAL, thumb TEXT, vec BLOB, status TEXT)")
+        self.conn.execute("CREATE TABLE files (id INTEGER, path TEXT, name TEXT, kind TEXT, mtime REAL, thumb TEXT, vec BLOB, status TEXT, width INTEGER, height INTEGER)")
         self.patch_db = patch.object(discover.db, "conn", return_value=self.conn)
         self.patch_ready = patch.object(discover.embedder, "ready", return_value=False)
         self.patch_db.start()
@@ -34,8 +34,8 @@ class DiscoverTests(unittest.TestCase):
         exif[271] = "Canon"
         exif[272] = "EOS R5"
         image.save(path, exif=exif)
-        self.conn.execute("INSERT INTO files VALUES (1, ?, ?, 'image', 1, '1.jpg', NULL, 'done')", (str(path), path.name))
-        self.conn.execute("INSERT INTO files VALUES (2, ?, 'ChatGPT Image.png', 'image', 1, '2.jpg', NULL, 'done')", (str(path),))
+        self.conn.execute("INSERT INTO files VALUES (1, ?, ?, 'image', 1, '1.jpg', NULL, 'done', NULL, NULL)", (str(path), path.name))
+        self.conn.execute("INSERT INTO files VALUES (2, ?, 'ChatGPT Image.png', 'image', 1, '2.jpg', NULL, 'done', NULL, NULL)", (str(path),))
         self.conn.commit()
 
         preview = {group["key"]: group for group in discover._quick_groups((2, 3, 2))}
@@ -53,7 +53,7 @@ class DiscoverTests(unittest.TestCase):
         category_count = len(discover.CATEGORIES)
         for i in range(category_count * 2):
             vector = np.eye(category_count, dtype=np.float32)[i // 2]
-            self.conn.execute("INSERT INTO files VALUES (?, ?, ?, 'image', 1, 'thumb.jpg', ?, 'done')",
+            self.conn.execute("INSERT INTO files VALUES (?, ?, ?, 'image', 1, 'thumb.jpg', ?, 'done', NULL, NULL)",
                               (i + 1, str(Path(self.tmp.name) / f'{i}.png'), f'{i}.png', vector.tobytes()))
         self.conn.commit()
         query_index = {category[3]: i for i, category in enumerate(discover.CATEGORIES)}
@@ -66,3 +66,33 @@ class DiscoverTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DiscoverPersistenceTests(unittest.TestCase):
+    def test_result_survives_a_restart_and_goes_stale_when_the_library_changes(self):
+        import os, tempfile
+        os.environ.setdefault("FILEMIND_DATA", tempfile.mkdtemp())
+        from app import db as real_db
+        if "tmp" not in str(real_db.DATA_DIR).lower():
+            self.skipTest("needs its own data folder")
+        real_db.init()
+        c = real_db.conn()
+        c.execute("DELETE FROM files"); c.execute("DELETE FROM discover_cache")
+        c.execute("INSERT INTO files(id, root_id, path, name, ext, kind, size, mtime, status) VALUES(1,1,'a.png','a.png','.png','image',1,1,'done')")
+        c.commit()
+        from app import discover as d
+        with patch.object(d.embedder, "ready", return_value=False):
+            d._cache.update(key=None, groups=[], ids={}); d._building = False
+            first = d.request_groups()
+            for _ in range(100):                                     # the first build runs in the background
+                if not d._building:
+                    break
+                __import__("time").sleep(0.05)
+            d._cache.update(key=None, groups=[], ids={})             # a restart forgets the memory
+            again = d.request_groups()
+            self.assertFalse(again["building"])
+            self.assertTrue(again["groups"])
+            c.execute("INSERT INTO files(id, root_id, path, name, ext, kind, size, mtime, status) VALUES(2,1,'b.png','b.png','.png','image',1,2,'done')")
+            c.commit()
+            stale = d.request_groups()
+            self.assertTrue(stale["building"] and stale.get("stale"))

@@ -95,7 +95,7 @@ def init():
     if "pal" not in cols:
         conn().execute("ALTER TABLE files ADD COLUMN pal TEXT")      # JSON {swatch: share of picture}
     for name, sql_type in (("width", "INTEGER"), ("height", "INTEGER"), ("duration", "REAL"),
-                           ("fps", "REAL"), ("codec", "TEXT")):
+                           ("fps", "REAL"), ("codec", "TEXT"), ("taken", "REAL")):
         if name not in cols:
             conn().execute(f"ALTER TABLE files ADD COLUMN {name} {sql_type}")
     conn().executescript("""
@@ -137,5 +137,28 @@ def init():
             status TEXT NOT NULL,
             error TEXT
         );
+        CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+        CREATE TABLE IF NOT EXISTS file_labels (
+            file_id INTEGER PRIMARY KEY,
+            label TEXT NOT NULL CHECK (label IN ('red','orange','yellow','green','blue','purple','grey'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_file_labels_label ON file_labels(label);
+        INSERT OR IGNORE INTO meta(key, value) VALUES ('index_gen', '0');
+        CREATE TABLE IF NOT EXISTS discover_cache (id INTEGER PRIMARY KEY CHECK (id = 1), gen INTEGER, model_ready INTEGER, created REAL, groups TEXT, ids TEXT);
+        CREATE TABLE IF NOT EXISTS dup_cache (id INTEGER PRIMARY KEY CHECK (id = 1), gen INTEGER, created REAL, result TEXT);
+        CREATE INDEX IF NOT EXISTS idx_files_status_mtime ON files(status, mtime);
+        CREATE INDEX IF NOT EXISTS idx_files_root_status ON files(root_id, status);
+        CREATE INDEX IF NOT EXISTS idx_files_kind_status ON files(kind, status);
+        -- Any change to what is indexed bumps a counter, so cached results (duplicates) know when they are out of date.
+        CREATE TRIGGER IF NOT EXISTS files_gen_ins AFTER INSERT ON files
+            BEGIN UPDATE meta SET value = value + 1 WHERE key = 'index_gen'; END;
+        CREATE TRIGGER IF NOT EXISTS files_gen_del AFTER DELETE ON files
+            BEGIN UPDATE meta SET value = value + 1 WHERE key = 'index_gen'; END;
+        CREATE TRIGGER IF NOT EXISTS files_gen_upd AFTER UPDATE OF path, size, mtime, thumb, status ON files
+            BEGIN UPDATE meta SET value = value + 1 WHERE key = 'index_gen'; END;
     """)
+    # Cached fingerprints, reused while the file is unchanged (hash_key = "size:mtime").
+    for name, sql_type in (("sha256", "BLOB"), ("hash_key", "TEXT"), ("dh", "TEXT"), ("seq_json", "TEXT"), ("camera", "TEXT"), ("camera_key", "TEXT"), ("sharp", "REAL"), ("sharp_key", "TEXT"), ("ocr", "TEXT"), ("ocr_key", "TEXT")):
+        if name not in cols:
+            conn().execute(f"ALTER TABLE files ADD COLUMN {name} {sql_type}")
     conn().commit()

@@ -22,6 +22,7 @@ public sealed class AppRuntime
     private AppRuntime()
     {
         Settings = AppSettings.Load(Paths);
+        FileQuery.DefaultMediaOnly = Settings.OnlyPicturesVideos;
         try { Directory.CreateDirectory(Paths.Logs); Diag.LogFile = Path.Combine(Paths.Logs, "app.log"); } catch (Exception) { }
         Http.DefaultRequestHeaders.UserAgent.ParseAdd("FileMind-Native");
     }
@@ -42,6 +43,14 @@ public sealed class AppRuntime
     }
 
     /// <summary>What to run right now, or null when the engine folder is missing from the app.</summary>
+    /// <summary>Where the engine keeps its data, models, runtime and logs right now (the working copy while developing).</summary>
+    public (string Data, string Models, string Runtime, string Logs) StorageFolders()
+    {
+        if (SourceLabel is not null && EngineLocator.FindSourceCheckout(AppContext.BaseDirectory) is { } src)
+            return (Path.Combine(src.WorkingDir, "data"), Path.Combine(src.WorkingDir, "models"), Path.Combine(src.WorkingDir, ".venv"), Paths.Logs);
+        return (Paths.Data, Paths.Models, Paths.Runtime, Paths.Logs);
+    }
+
     public EngineLaunch? ResolveLaunch()
     {
         var wantInstalled = Environment.GetEnvironmentVariable("FILEMIND_ENGINE") == "installed";
@@ -59,8 +68,9 @@ public sealed class AppRuntime
     {
         await Host.StartAsync(launch, Paths, TimeSpan.FromMinutes(3), ct);
         Api?.Dispose();
-        Api = new ApiClient(Host.BaseUri);
+        Api = new ApiClient(Host.BaseUri, Host.Token);
         _ = Api.SetIndexSpeedAsync(Settings.IndexSpeed);
+        _ = Api.SetMinSideAsync(Settings.MinSide, Settings.MinSideMode);
     }
 
     public void Shutdown()

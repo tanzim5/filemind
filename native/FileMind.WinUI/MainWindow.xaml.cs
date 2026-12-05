@@ -14,7 +14,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        SystemBackdrop = DesktopAcrylicController.IsSupported() ? new DesktopAcrylicBackdrop() : new MicaBackdrop();
+        SystemBackdrop = Backdrop(ThemeEngine.Find(AppRuntime.Current.Settings.Theme));
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
@@ -68,7 +68,8 @@ public sealed partial class MainWindow : Window
             }
             App.Quit();
         };
-        Root.Loaded += async (_, _) => await BootAsync();
+        BootClock.Mark("window");
+        Root.Loaded += async (_, _) => { BootClock.Mark("loaded"); await BootAsync(); };
     }
 
     private readonly Windows.UI.ViewManagement.UISettings _ui = new();
@@ -115,6 +116,8 @@ public sealed partial class MainWindow : Window
 
     private async void NavBack_Click(object sender, RoutedEventArgs e) { await GoBackAnyAsync(); SyncNav(); }
     private async void NavFwd_Click(object sender, RoutedEventArgs e) { await GoForwardAnyAsync(); SyncNav(); }
+
+    public void RefreshTitleRegions() => QueueTitleRegions();
 
     private void QueueTitleRegions()
     {
@@ -169,6 +172,16 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { App.Log("glass", ex, ""); }
     }
 
+    private readonly GlassBackdrop _glass = new();
+
+    /// <summary>The clear, thin acrylic behind the window (Mica on PCs without acrylic).</summary>
+    private SystemBackdrop Backdrop(Palette p)
+    {
+        if (!DesktopAcrylicController.IsSupported()) return new MicaBackdrop();
+        _glass.Update(p.Dark);
+        return _glass;
+    }
+
     public void ApplyGlass()
     {
         try
@@ -179,6 +192,7 @@ public sealed partial class MainWindow : Window
             ThemeEngine.Apply(st, Root);
             Pages.LibraryPage.Current?.ApplySurface();
             (ContentFrame.Content as Pages.ViewerPage)?.ApplySurface();
+            App.Launcher?.ApplyTheme();
             var bar = AppWindow.TitleBar;
             var fg = p.Dark ? Colors.White : Windows.UI.Color.FromArgb(255, 24, 24, 28);
             bar.ButtonForegroundColor = fg; bar.ButtonHoverForegroundColor = fg; bar.ButtonPressedForegroundColor = fg;
@@ -186,8 +200,8 @@ public sealed partial class MainWindow : Window
             var hov = Windows.UI.Color.FromArgb(p.Dark ? (byte)0x24 : (byte)0x1A, fg.R, fg.G, fg.B);
             bar.ButtonHoverBackgroundColor = hov; bar.ButtonPressedBackgroundColor = hov;
             var amoled = p.Key == "amoled";
-            SystemBackdrop = amoled ? null : (DesktopAcrylicController.IsSupported() ? new DesktopAcrylicBackdrop() : new MicaBackdrop());
-            Root.Background = new SolidColorBrush(amoled ? Colors.Black : Colors.Transparent);
+            SystemBackdrop = amoled || !st.Glass ? null : Backdrop(p);
+            Root.Background = new SolidColorBrush(amoled ? Colors.Black : st.Glass ? Colors.Transparent : p.Panel);
             if (amoled) { RailCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 8, 8, 8)); PanelCard.Background = new SolidColorBrush(Colors.Black); BuildRail(); return; }
             RailCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.RailOpacity(st)), p.Rail.R, p.Rail.G, p.Rail.B));
             PanelCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.PanelOpacity(st)), p.Panel.R, p.Panel.G, p.Panel.B));
@@ -235,7 +249,7 @@ public sealed partial class MainWindow : Window
         void Add(Windows.System.VirtualKey key, string tag)
         {
             var a = new KeyboardAccelerator { Key = key, Modifiers = Windows.System.VirtualKeyModifiers.Control };
-            a.Invoked += (_, e) => { if (Shell.Visibility == Visibility.Visible) Select(tag); e.Handled = true; };
+            a.Invoked += (_, e) => { if (Shell.Visibility == Visibility.Visible && Shell.IsHitTestVisible) Select(tag); e.Handled = true; };
             Root.KeyboardAccelerators.Add(a);
         }
         Add(Windows.System.VirtualKey.Number1, "library");
@@ -277,12 +291,12 @@ public sealed partial class MainWindow : Window
         var tag = page == typeof(Pages.LibraryPage) ? "library" : page == typeof(Pages.DiscoverPage) ? "discover" : page == typeof(Pages.SpacesPage) ? "spaces" : page == typeof(Pages.DuplicatesPage) ? "duplicates" : null;
         if (tag is null || tag == _current) return;
         _current = tag;
-        foreach (var b in RailButtons) b.IsChecked = (string)b.Tag == tag;
+        MarkNav(tag);
     }
 
     private static Windows.UI.Color Color(byte a, byte r, byte g, byte b) => Windows.UI.Color.FromArgb(a, r, g, b);
 
-    private bool _booting, _devPageDone;
+    private bool _booting, _devPageDone, _firstBoot = true;
     private int _restarts;
     private DateTime _lastRestart = DateTime.MinValue;
     private readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromSeconds(4) };
@@ -293,14 +307,40 @@ public sealed partial class MainWindow : Window
         _booting = true;
         try
         {
-            SetupFrame.Visibility = Visibility.Visible;
+            // Second launch onwards: show the last Library view straight away while the engine starts behind it.
+            FileMind.Core.LibrarySnapshot? snap = null;
+            if (_firstBoot && Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") is not "opening")
+                snap = await Task.Run(() => FileMind.Core.LibrarySnapshot.Load(AppRuntime.Current.Paths));
+            _firstBoot = false;
             SetupFrame.Navigate(typeof(Pages.SetupPage));
-            await ((Pages.SetupPage)SetupFrame.Content).RunAsync();
+            var setup = (Pages.SetupPage)SetupFrame.Content;
+            if (snap is not null)
+            {
+                Pages.TileVm.DiskThumbs = snap.ThumbsDir;
+                Pages.LibraryPage.Seed = snap;
+                setup.NeedsAttention += () => DispatcherQueue.TryEnqueue(() => SetupFrame.Visibility = Visibility.Visible);
+                Shell.IsHitTestVisible = false;
+                Shell.Visibility = Visibility.Visible;
+                QueueTitleRegions();
+                Select("library");
+                SetCount("library", snap.Total > 0 ? snap.Total.ToString("N0") : "");
+                SetCount("spaces", snap.Spaces > 0 ? snap.Spaces.ToString("N0") : "");
+                BootClock.Mark("snapshot");
+            }
+            else SetupFrame.Visibility = Visibility.Visible;
+            await setup.RunAsync();
             if (Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") == "opening") await Task.Delay(60000);   // screenshot helper: hold the opening screen
+            try { Pages.TileVm.DiskThumbs = Path.Combine(AppRuntime.Current.StorageFolders().Data, "thumbs"); } catch (Exception) { }
+            Shell.IsHitTestVisible = true;
             Shell.Visibility = Visibility.Visible;
+            BootClock.Mark("shell");
             QueueTitleRegions();
             // The Library is created first, even when something else is shown, so its filters already sit in the sidebar.
             Select("library");
+            if (snap is not null) { try { if (Pages.LibraryPage.Current is { } lib) await lib.GoLiveAsync(); } catch (Exception ex) { App.Log("boot", ex, ex.Message); } _ = FillCountsAsync(); }
+            Pages.LibraryPage.Seed = null;
+            Updater.StartBackground();
+            OcrService.Start();
             // The opening screen fades away over the Library (about a quarter of a second); nothing waits for it.
             var opening = SetupFrame;
             Pages.Anim.Out(opening, 250, () => { opening.Visibility = Visibility.Collapsed; opening.Content = null; });
@@ -342,10 +382,10 @@ public sealed partial class MainWindow : Window
     public void WatchExports()
     {
         if (!_exportHooked) { _exportHooked = true; _exportTimer.Tick += async (_, _) => await PollExportsAsync(); }
-        ExportTitle.Text = "Exporting"; ExportNote.Text = "";
+        ExportTray.Title = "Exporting"; ExportTray.Message = ""; ExportTray.Severity = InfoBarSeverity.Informational; ExportTray.IsClosable = false;
         ExportBar.Visibility = Visibility.Visible; ExportBar.IsIndeterminate = true;
-        ExportCancel.Visibility = Visibility.Visible; ExportShow.Visibility = ExportClose.Visibility = Visibility.Collapsed;
-        ExportTray.Visibility = Visibility.Visible;
+        ExportAction.Content = "Cancel"; ExportAction.Visibility = Visibility.Visible; _exportDone = false;
+        ExportTray.IsOpen = true;
         _exportTimer.Start();
         _ = PollExportsAsync();
     }
@@ -361,32 +401,38 @@ public sealed partial class MainWindow : Window
             if (active.Count > 0)
             {
                 var now = active.FirstOrDefault(j => j.Status != "queued") ?? active[0];
-                ExportTitle.Text = jobs.Count == 1 ? "Exporting" : $"Exporting {jobs.Count - active.Count + 1} of {jobs.Count}";
-                ExportNote.Text = now.Status == "cancelling" ? "Stopping…" : now.Name;
+                ExportTray.Title = jobs.Count == 1 ? "Exporting" : $"Exporting {jobs.Count - active.Count + 1} of {jobs.Count}";
+                ExportTray.Message = now.Status == "cancelling" ? "Stopping…" : now.Name;
                 ExportBar.IsIndeterminate = now.Progress <= 0;
                 ExportBar.Value = now.Progress;
                 return;
             }
             _exportTimer.Stop();
-            if (jobs.Count == 0) { ExportTray.Visibility = Visibility.Collapsed; return; }
+            if (jobs.Count == 0) { ExportTray.IsOpen = false; return; }
             var done = jobs.Where(j => j.Status == "done").ToList();
             var failed = jobs.Where(j => j.Status == "error").ToList();
-            ExportTitle.Text = failed.Count > 0 ? (done.Count > 0 ? $"Exported {done.Count:N0}, {failed.Count:N0} failed" : "Export failed")
+            ExportTray.Title = failed.Count > 0 ? (done.Count > 0 ? $"Exported {done.Count:N0}, {failed.Count:N0} failed" : "Export failed")
                 : done.Count == 1 ? "Exported" : done.Count > 1 ? $"Exported {done.Count:N0} files" : "Export cancelled";
-            ExportNote.Text = failed.Count > 0 ? $"{failed[0].Name}: {failed[0].Error}" : done.Count == 1 ? done[0].Name
+            ExportTray.Message = failed.Count > 0 ? $"{failed[0].Name}: {failed[0].Error}" : done.Count == 1 ? done[0].Name
                 : done.Count > 1 ? Path.GetDirectoryName(done[^1].Output) ?? "" : "Nothing was saved.";
             _exportLast = done.Count > 0 ? done[^1].Output : null;
-            ExportBar.Visibility = ExportCancel.Visibility = Visibility.Collapsed;
-            ExportShow.Visibility = _exportLast is null ? Visibility.Collapsed : Visibility.Visible;
-            ExportClose.Visibility = Visibility.Visible;
+            ExportBar.Visibility = Visibility.Collapsed;
+            ExportTray.Severity = failed.Count > 0 ? InfoBarSeverity.Error : done.Count > 0 ? InfoBarSeverity.Success : InfoBarSeverity.Informational;
+            _exportDone = true;
+            ExportAction.Content = "Show in folder";
+            ExportAction.Visibility = _exportLast is null ? Visibility.Collapsed : Visibility.Visible;
+            ExportTray.IsClosable = true;
             await api.ClearExportsAsync();
         }
         catch (Exception ex) { App.Log("export-poll", ex, ex.Message); }
         finally { _exportBusy = false; }
     }
 
-    private async void ExportCancel_Click(object sender, RoutedEventArgs e)
+    private bool _exportDone;
+
+    private async void ExportAction_Click(object sender, RoutedEventArgs e)
     {
+        if (_exportDone) { ExportShow(); return; }
         try
         {
             if (AppRuntime.Current.Api is not { } api) return;
@@ -395,7 +441,7 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { App.Log("export-cancel", ex, ex.Message); }
     }
 
-    private void ExportShow_Click(object sender, RoutedEventArgs e)
+    private void ExportShow()
     {
         try
         {
@@ -403,10 +449,10 @@ public sealed partial class MainWindow : Window
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{_exportLast}\"") { UseShellExecute = true });
         }
         catch (Exception ex) { App.Log("export-show", ex, ex.Message); }
-        ExportTray.Visibility = Visibility.Collapsed;
+        ExportTray.IsOpen = false;
     }
 
-    private void ExportClose_Click(object sender, RoutedEventArgs e) => ExportTray.Visibility = Visibility.Collapsed;
+    private void ExportClose_Click(InfoBar sender, object args) => ExportTray.IsOpen = false;
 
     /// <summary>Pages put their own sidebar content (the Library's filters) into the rail through this.</summary>
     public void SetSidebar(UIElement? content)
@@ -449,7 +495,7 @@ public sealed partial class MainWindow : Window
 
     private void Select(string tag)
     {
-        if (tag is not ("settings" or "quick")) { _current = tag; foreach (var b in RailButtons) b.IsChecked = (string)b.Tag == tag; }
+        if (tag is not ("settings" or "quick")) { _current = tag; MarkNav(tag); }
         switch (tag)
         {
             case "library": ShowLibraryPage(); break;
@@ -461,8 +507,17 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private readonly List<Microsoft.UI.Xaml.Controls.Primitives.ToggleButton> _rail = [];
-    private Microsoft.UI.Xaml.Controls.Primitives.ToggleButton[] RailButtons => [.. _rail];
+    private void MarkNav(string tag)
+    {
+        foreach (var item in Nav.MenuItems.OfType<NavigationViewItem>())
+            if ((string)item.Tag == tag) { if (!ReferenceEquals(Nav.SelectedItem, item)) Nav.SelectedItem = item; return; }
+    }
+
+    private void Nav_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    {
+        if (args.InvokedItemContainer?.Tag is string tag) Select(tag);
+    }
+
     private string _current = "library";
 
     private static readonly (string Key, string Label)[] Destinations =
@@ -473,25 +528,21 @@ public sealed partial class MainWindow : Window
     /// <summary>Builds the four destinations: an accent-coloured icon, the name, and a quiet count on the right.</summary>
     public void BuildRail()
     {
-        NavStack.Children.Clear(); _rail.Clear(); _counts.Clear();
+        Nav.MenuItems.Clear(); _counts.Clear();
+        var glyphs = new Dictionary<string, string> { ["library"] = "", ["discover"] = "", ["spaces"] = "", ["duplicates"] = "" };
         foreach (var (key, label) in Destinations)
         {
-            // Finder-style rows: a solid glyph in the accent colour, the name, a dim count. The selected row gets a
-            // soft fill; nothing else competes for attention.
-            var row = new Grid { ColumnSpacing = 10 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var row = new Grid { ColumnSpacing = 8 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.Children.Add(new Pages.LineIcon { Kind = "f-" + key, Size = 16, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)Application.Current.Resources["AccentBrush"] });
-            var name = new TextBlock { Text = label, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(name, 1); row.Children.Add(name);
+            row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
             var count = new TextBlock { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)Application.Current.Resources["GlassTextTertiaryBrush"] };
-            Grid.SetColumn(count, 2); row.Children.Add(count);
+            Grid.SetColumn(count, 1); row.Children.Add(count);
             _counts[key] = count;
-            var b = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Style = (Style)Application.Current.Resources["RailItem"], Tag = key, Content = row, IsChecked = key == _current, MinHeight = 30, Height = 30, CornerRadius = new CornerRadius(6) };
-            b.Click += Rail_Click;
-            _rail.Add(b); NavStack.Children.Add(b);
+            var icon = new FontIcon { Glyph = glyphs[key], FontSize = 16, Foreground = (Brush)Application.Current.Resources["AccentBrush"] };
+            Nav.MenuItems.Add(new NavigationViewItem { Tag = key, Content = row, Icon = icon });
         }
+        MarkNav(_current);
         _ = FillCountsAsync();
     }
 
@@ -535,6 +586,14 @@ public sealed partial class MainWindow : Window
                 var page = dev switch { "discover" => typeof(Pages.DiscoverPage), "spaces" => typeof(Pages.SpacesPage), _ => typeof(Pages.DuplicatesPage) };
                 _ = Pages.LibraryPage.Current?.PrimeAsync();
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => ContentFrame.Navigate(page));
+            }
+            else if (!_devPageDone && dev == "voice")
+            {
+                // Test helper: starts listening on its own a few seconds after launch (the log shows what happened).
+                _devPageDone = true;
+                var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
+                t.Tick += (_, _) => { t.Stop(); Pages.LibraryPage.Current?.ToggleVoice(); };
+                t.Start();
             }
             else if (!_devPageDone && dev == "library-scroll")
             {

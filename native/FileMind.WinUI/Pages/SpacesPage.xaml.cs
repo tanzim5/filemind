@@ -84,8 +84,6 @@ public sealed partial class SpacesPage : Page
         var card = new StackPanel { Spacing = 10, Background = new SolidColorBrush(Colors.Transparent) };
         card.Children.Add(stack); card.Children.Add(label);
         card.Tapped += (_, _) => open();
-        card.PointerEntered += (_, _) => card.Opacity = 0.85;
-        card.PointerExited += (_, _) => card.Opacity = 1;
         if (extra is null) return card;
         // a card that comes with its own buttons (the suggestions): the buttons must not trigger the open
         var outer = new StackPanel { Spacing = 10 };
@@ -129,8 +127,6 @@ public sealed partial class SpacesPage : Page
         card.Children.Add(stack);
         card.Children.Add(new TextBlock { Text = "New space", FontSize = 13, HorizontalAlignment = HorizontalAlignment.Center, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
         card.Tapped += (_, _) => NewSpace_Click(this, new RoutedEventArgs());
-        card.PointerEntered += (_, _) => card.Opacity = 0.85;
-        card.PointerExited += (_, _) => card.Opacity = 1;
         return card;
     }
 

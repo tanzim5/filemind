@@ -117,15 +117,6 @@ def _prep_image(path: str) -> Path:
     return out
 
 
-def embed_image_file(path: str) -> np.ndarray:
-    m = get_model()
-    prepped = _prep_image(path)
-    try:
-        return _norm(m.encode({"text": "<|image|>", "image": [str(prepped)]}, normalize_embeddings=True))
-    finally:
-        prepped.unlink(missing_ok=True)
-
-
 def embed_reference(path: Path, kind: str, text: str = "") -> np.ndarray:
     """One joint image/video/audio-and-text query in EmbeddingGemma 2's shared space."""
     prepared = prepare(path, kind, path.name)
@@ -186,6 +177,15 @@ def prepare(path: Path, kind: str, name: str) -> dict:
     return p
 
 
+def prepare_sequence(path: Path, info: dict, name: str) -> dict:
+    """A numbered frame sequence is searched through a few evenly spaced frames, like a video."""
+    import hashlib
+    h = hashlib.sha1(str(path).encode("utf-8", "ignore")).hexdigest()[:12]      # same folder extract.cleanup_tmp removes
+    from . import sequences
+    frames = sequences.sample_jpgs(info, video_frame_count(), extract.TMP_DIR / h)
+    return {"path": path, "kind": "video", "name": name, "frames": frames}
+
+
 def discard(p: dict):
     """Drop a prepared file's temporary files (when it will not be embedded after all)."""
     if p.get("image"):
@@ -227,5 +227,3 @@ def embed_images(preps: list[dict]) -> list[tuple[np.ndarray, str]]:
             discard(p)
 
 
-def embed_document(path: Path, kind: str, name: str) -> tuple[np.ndarray, str]:
-    return embed_prepared(prepare(path, kind, name))

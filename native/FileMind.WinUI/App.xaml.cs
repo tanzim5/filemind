@@ -2,6 +2,34 @@ using Microsoft.UI.Xaml;
 
 namespace FileMind;
 
+/// <summary>Where the start-up time goes: one line in app.log per launch, so a slow start can be pinned to a step.</summary>
+internal static class BootClock
+{
+    private static readonly System.Diagnostics.Stopwatch Watch = System.Diagnostics.Stopwatch.StartNew();
+    private static readonly List<string> Marks = new();
+    private static bool _done;
+    private static string _extra = "";
+
+    public static void Mark(string name)
+    {
+        if (_done) return;
+        if (Marks.Count == 0)
+        {
+            try { Marks.Add($"launch→{name} {(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds:0} ms"); return; } catch (Exception) { }
+        }
+        Marks.Add($"{name} {Watch.ElapsedMilliseconds}");
+    }
+
+    public static void Note(string text) { if (!_done) _extra += " " + text; }
+
+    public static void Done(string last)
+    {
+        if (_done) return;
+        Mark(last); _done = true;
+        App.Log("boot", null, string.Join(" · ", Marks) + _extra);
+    }
+}
+
 public partial class App : Application
 {
     public static MainWindow? Window { get; private set; }
@@ -9,6 +37,7 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
+        BootClock.Mark("app");
         // Anything that escapes is written next to the engine log, so a crash is never a mystery.
         // Logged and swallowed: a failed click or a bad value must never close the app.
         UnhandledException += (_, e) => { Log("UI", e.Exception, e.Message); e.Handled = true; };
@@ -39,6 +68,7 @@ public partial class App : Application
     public static bool Quitting { get; private set; }
     /// <summary>The shortcut actually registered (null when every candidate was taken).</summary>
     public static string? ActiveHotkey { get; private set; }
+    public static string? ActiveVoiceHotkey { get; private set; }
 
     /// <summary>The quick-search launcher, its global shortcut and the tray icon. The launcher window is created now and
     /// only shown/hidden afterwards, so the shortcut opens it instantly.</summary>
@@ -50,13 +80,16 @@ public partial class App : Application
             Launcher.AppWindow.Hide();
             _native = new NativeHost(Launcher.Hwnd);
             _native.HotkeyPressed += () => Launcher.DispatcherQueue.TryEnqueue(Launcher.Toggle);
+            _native.VoiceHotkeyPressed += () => Launcher.DispatcherQueue.TryEnqueue(() => _ = Launcher.ListenFromHotkeyAsync());
             _native.OpenRequested += () => Window?.DispatcherQueue.TryEnqueue(ShowMain);
-            _native.QuitRequested += () => Window?.DispatcherQueue.TryEnqueue(Quit);
+            _native.QuitRequested += () => Window?.DispatcherQueue.TryEnqueue(() => Quit());
             // The chosen shortcut first; if another app owns it, the first free fallback (not saved, so it is retried next time).
             var wanted = AppRuntime.Current.Settings.QuickSearchHotkey;
             ActiveHotkey = new[] { wanted, "Ctrl+Shift+Space", "Ctrl+Alt+Shift+Space", "Alt+Shift+F" }.Distinct()
                 .FirstOrDefault(c => _native.RegisterHotkey(c));
             if (ActiveHotkey != wanted) Log("hotkey", null, $"{wanted} is used by another app; using {ActiveHotkey ?? "none"}");
+            var voice = AppRuntime.Current.Settings.VoiceHotkey;
+            ActiveVoiceHotkey = new[] { voice, "Ctrl+Alt+Shift+V", "Alt+Shift+V" }.Distinct().FirstOrDefault(c => c != ActiveHotkey && _native.RegisterVoiceHotkey(c));
             // Development aid: FILEMIND_DEV_LAUNCHER=<text> opens the launcher with that query once the engine is up.
             if (Environment.GetEnvironmentVariable("FILEMIND_DEV_LAUNCHER") is { Length: > 0 } dev)
             {
@@ -65,7 +98,7 @@ public partial class App : Application
                 t.Start();
             }
             _native.ShowTrayIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "filemind.ico"),
-                ActiveHotkey is null ? "File Mind" : $"File Mind — {ActiveHotkey} to search");
+                ActiveHotkey is null ? "File Mind" : $"File Mind — {ActiveHotkey} to search" + (ActiveVoiceHotkey is null ? "" : $", {ActiveVoiceHotkey} to ask"));
         }
         catch (Exception ex) { Log("launcher", ex, ex.Message); }
     }
@@ -78,6 +111,13 @@ public partial class App : Application
         return ok;
     }
 
+    public static bool SetVoiceHotkey(string combo)
+    {
+        var ok = combo != ActiveHotkey && (_native?.RegisterVoiceHotkey(combo) ?? false);
+        if (ok) ActiveVoiceHotkey = combo;
+        return ok;
+    }
+
     public static void ShowMain()
     {
         if (Window is null) return;
@@ -86,9 +126,10 @@ public partial class App : Application
     }
 
     /// <summary>Really exit: tray menu "Quit", or closing the window when "keep running" is off.</summary>
-    public static void Quit()
+    public static void Quit(bool applyUpdate = true)
     {
         Quitting = true;
+        if (applyUpdate) Updater.ApplyOnQuit();
         try { _native?.Dispose(); } catch (Exception) { }
         AppRuntime.Current.Shutdown();
         Environment.Exit(0);

@@ -1,7 +1,10 @@
 import asyncio
+import hmac
 import os
 import json
+import logging
 import re
+import sqlite3
 import subprocess
 import sys
 import time
@@ -11,13 +14,15 @@ from pathlib import Path
 from send2trash import send2trash
 
 import numpy as np
-from fastapi import Body, FastAPI, File, HTTPException, UploadFile
+from fastapi import Body, FastAPI, File, HTTPException, UploadFile, WebSocket
 from fastapi.responses import FileResponse
 
 from . import colors as colors_mod
 from . import names as names_mod
 from . import commit as commit_mod
 from . import db, embedder, extract, indexer, media_meta
+from . import understand as understand_mod
+from . import voice_stream
 from . import suggest as suggest_mod
 from . import tags as tags_mod
 from . import fetch as fetch_mod
@@ -28,33 +33,48 @@ from . import moments as moments_mod
 from . import export as export_mod
 from . import search_mix
 from . import space_suggest, space_match
+from . import sequences as sequences_mod
 
 app = FastAPI(title="Local File Brain")
 
 
 @app.on_event("startup")
 def _startup():
+    """Only opens the database, so the app answers at once; everything else settles in the background."""
     db.init()
-    c = db.conn()
-    # Forget index rows for kinds we do not read (zips, installers, code...). Index entries only; files on disk are never touched.
-    c.execute("DELETE FROM files WHERE kind NOT IN ('image','video','audio','doc','text')")
-    c.execute("UPDATE files SET status='error', error='Could not be decoded' "
-              "WHERE kind IN ('image','video') AND status='done' AND (thumb IS NULL OR thumb='')")
-    c.execute("DELETE FROM project_files WHERE file_id NOT IN (SELECT id FROM files)")
-    c.execute("DELETE FROM proposed_names WHERE file_id NOT IN (SELECT id FROM files)")
-    c.commit()
-    _drop_files(c, "root_id NOT IN (SELECT id FROM roots)")     # left behind by a folder that was forgotten long ago
-    _sweep_thumbs(c)
-    indexer.invalidate()
     import threading
-    threading.Thread(target=indexer.backfill_colors, daemon=True).start()     # colours for older files
-    threading.Thread(target=_warm_ideas, daemon=True).start()
-    threading.Thread(target=_warm_dims, daemon=True).start()                  # thumbnail sizes, so the first grid is quick                 # search ideas from the library
-    threading.Thread(target=media_meta.backfill, daemon=True).start()
-    # pick up anything new in the folders you added (cheap when nothing changed)
-    for r in c.execute("SELECT id, path FROM roots ORDER BY id").fetchall():
-        if os.path.isdir(r["path"]):
-            indexer.start(r["id"], r["path"])
+    threading.Thread(target=_settle, daemon=True).start()
+
+
+def _settle():
+    """Housekeeping that used to delay start-up. Runs behind the first requests, never in front of them."""
+    import time
+    time.sleep(2)
+    try:
+        c = db.conn()
+        # Forget index rows for kinds we do not read (zips, installers, code...). Index entries only; files on disk are never touched.
+        c.execute("DELETE FROM files WHERE kind NOT IN ('image','video','audio','doc','text')")
+        c.execute("UPDATE files SET status='error', error='Could not be decoded' "
+                  "WHERE kind IN ('image','video') AND status='done' AND (thumb IS NULL OR thumb='')")
+        c.execute("DELETE FROM project_files WHERE file_id NOT IN (SELECT id FROM files)")
+        c.execute("DELETE FROM proposed_names WHERE file_id NOT IN (SELECT id FROM files)")
+        c.commit()
+        _migrate_labels(c)
+        _drop_files(c, "root_id NOT IN (SELECT id FROM roots)")     # left behind by a folder that was forgotten long ago
+        indexer.invalidate()
+        import threading
+        threading.Thread(target=_warm_ideas, daemon=True).start()   # search ideas + model, once the first screen is up
+        time.sleep(3)
+        indexer.backfill_colors()
+        media_meta.backfill()
+        time.sleep(20)
+        _sweep_thumbs(c)
+        # pick up anything new in the folders you added (cheap when nothing changed)
+        for r in c.execute("SELECT id, path FROM roots ORDER BY id").fetchall():
+            if os.path.isdir(r["path"]):
+                indexer.start(r["id"], r["path"])
+    except Exception:
+        import traceback; traceback.print_exc()
 
 
 # ---------------------------------------------------------------- roots / indexing
@@ -77,51 +97,17 @@ def _thumb_dims(name):
 def _file_dict(r, score=None):
     dm = _thumb_dims(r["thumb"])
     d = {"tw": dm[0] if dm else None, "th": dm[1] if dm else None, "id": r["id"], "name": r["name"], "path": r["path"], "ext": r["ext"], "kind": r["kind"],
-         "size": r["size"], "mtime": r["mtime"], "has_thumb": bool(r["thumb"]),
+         "size": r["size"], "mtime": r["mtime"], "has_thumb": bool(r["thumb"]), "thumb": r["thumb"] or None,
          "status": r["status"], "mode": r["embed_mode"], "snippet": r["snippet"],
-         "dom": r["dom"] or None, "src": names_mod.source_of(r["name"])}
+         "dom": r["dom"] or None, "src": names_mod.source_of_row(r)}
     d.update({key: r[key] for key in ("width", "height", "duration", "fps", "codec") if key in r.keys()})
     d["tags"] = _file_tags().get(r["id"], [])
+    d["label"] = _file_labels().get(r["id"])
+    if "seq_json" in r.keys() and r["seq_json"] and (info := sequences_mod.load(r["seq_json"])):
+        d["seq"] = sequences_mod.brief(info, r["fps"] if "fps" in r.keys() else None)
     if score is not None:
         d["score"] = round(float(score), 4)
     return d
-
-
-_PICK_PS = r"""
-Add-Type -AssemblyName System.Windows.Forms
-[System.Windows.Forms.Application]::EnableVisualStyles()
-$owner = New-Object System.Windows.Forms.Form -Property @{TopMost=$true; ShowInTaskbar=$false; Opacity=0; StartPosition='CenterScreen'; Width=1; Height=1}
-$owner.Show()
-$d = New-Object System.Windows.Forms.FolderBrowserDialog
-$d.Description = 'Choose a folder'
-$d.ShowNewFolderButton = $false
-if ($d.ShowDialog($owner) -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }
-$owner.Dispose()
-"""
-
-
-@app.post("/api/pick_folder")
-def pick_folder():
-    """Opens the system folder picker on this PC (the app is local) and returns the chosen path."""
-    title = "Choose a folder"
-    if os.name == "nt":
-        cmds = [["powershell", "-NoProfile", "-STA", "-Command", _PICK_PS]]
-    elif sys.platform == "darwin":
-        cmds = [["osascript", "-e", f'POSIX path of (choose folder with prompt "{title}")']]
-    else:
-        cmds = [["zenity", "--file-selection", "--directory", f"--title={title}"],
-                ["kdialog", "--getexistingdirectory", str(Path.home()), "--title", title]]
-    for cmd in cmds:
-        try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
-        except FileNotFoundError:
-            continue                                   # this dialog tool isn't installed; try the next
-        except Exception as e:
-            raise HTTPException(500, f"Could not open the folder picker: {e}")
-        path = r.stdout.strip()
-        return {"path": path.rstrip("/") or path or None}     # macOS adds a trailing slash; keep "/" itself
-    raise HTTPException(501, "No folder picker found on this system (install zenity or kdialog). "
-                             "You can paste the folder path instead.")
 
 
 @app.get("/api/known_folders")
@@ -169,7 +155,7 @@ def add_root(body: dict = Body(...)):
     return {"id": rid, "path": path}
 
 
-_FILE_LINKS = ("project_files", "proposed_names", "file_tags", "moments", "moment_runs", "space_dismissals")
+_FILE_LINKS = ("project_files", "proposed_names", "file_tags", "file_labels", "moments", "moment_runs", "space_dismissals")
 
 
 def _drop_files(c, where: str, args: tuple = ()) -> int:
@@ -228,6 +214,9 @@ def status():
 
 
 # ---------------------------------------------------------------- browse / search
+_TAKEN = "(CASE WHEN f.taken > 0 THEN f.taken ELSE f.mtime END)"     # when a file was taken, not copied
+
+
 @app.get("/api/files")
 def files(root: int | None = None, kind: str | None = None, project: int | None = None,
           unassigned: bool = False, sort: str = "mtime", limit: int = 300, offset: int = 0,
@@ -238,8 +227,14 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
           min_width: int | None = None, min_height: int | None = None, min_pixels: int | None = None,
           min_duration: float | None = None, max_duration: float | None = None,
           min_fps: float | None = None, aspect: str | None = None,
-          codec: str | None = None, ids_only: bool = False, tag: str | None = None):
+          codec: str | None = None, ids_only: bool = False, tag: str | None = None, label: str | None = None,
+          media: bool = False):
     where, args = ["f.status='done'"], []      # only fully read files; never half-processed cards
+    if media:                                   # the All page can show just pictures and videos
+        where.append("f.kind IN ('image','video')")
+    hide = _min_side_sql()
+    if hide:
+        where.append(hide)
     if root:
         where.append("f.root_id=?"); args.append(root)
     if kind and kind != "all":
@@ -253,10 +248,14 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
         where.append("f.id NOT IN (SELECT file_id FROM project_files)")
     if tag:
         where.append("f.id IN (SELECT file_id FROM file_tags WHERE tag=?)"); args.append(tag)
+    if label:
+        wanted = [x for x in label.split(",") if x in LABELS]
+        if wanted:
+            where.append(f"f.id IN (SELECT file_id FROM file_labels WHERE label IN ({','.join('?' * len(wanted))}))"); args += wanted
     if after is not None:
-        where.append("f.mtime>=?"); args.append(after)
+        where.append(f"{_TAKEN}>=?"); args.append(after)
     if before is not None:
-        where.append("f.mtime<?"); args.append(before)
+        where.append(f"{_TAKEN}<?"); args.append(before)
     if min_size is not None:
         where.append("f.size>=?"); args.append(min_size)
     if max_size is not None:
@@ -277,9 +276,11 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
         where.append("(" + aspect_sql[aspect] + ")")
     if codec:
         where.append("f.codec=?"); args.append(codec.lower())
-    order = {"mtime": "f.mtime DESC", "name": "f.name COLLATE NOCASE", "size": "f.size DESC"}.get(sort, "f.mtime DESC")
+    order = {"mtime": "f.mtime DESC", "name": "f.name COLLATE NOCASE", "size": "f.size DESC",
+             "label": "COALESCE((SELECT CASE label WHEN 'red' THEN 1 WHEN 'orange' THEN 2 WHEN 'yellow' THEN 3 WHEN 'green' THEN 4 "
+                      "WHEN 'blue' THEN 5 WHEN 'purple' THEN 6 ELSE 7 END FROM file_labels WHERE file_id=f.id), 9), f.mtime DESC"}.get(sort, "f.mtime DESC")
     c = db.conn()
-    base = c.execute(f"SELECT f.id, f.name, f.dom, f.pal FROM files f WHERE {' AND '.join(where)} ORDER BY {order}", args).fetchall()
+    base = c.execute(f"SELECT f.id, f.name, f.path, f.width, f.height, f.dom, f.pal FROM files f WHERE {' AND '.join(where)} ORDER BY {order}", args).fetchall()
     meta = {r["id"]: r for r in base}
     ids = [r["id"] for r in base]
     if smart_members is not None:
@@ -289,9 +290,9 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
         ids = [i for i in ids if i in discovered]
     # filters that are computed (file-name source / pattern, colour) are applied here
     if source:
-        ids = [i for i in ids if (names_mod.source_of(meta[i]["name"]) or "none") == source]
+        ids = [i for i in ids if (names_mod.source_of_row(meta[i]) or "none") == source]
     if pattern:
-        ids = [i for i in ids if names_mod.source_of(meta[i]["name"]) is None and names_mod.signature(meta[i]["name"]) == pattern]
+        ids = [i for i in ids if names_mod.source_of_row(meta[i]) is None and names_mod.signature(meta[i]["name"]) == pattern]
     if color:
         share = {i: colors_mod.shares(meta[i]["pal"]).get(color, 0) for i in ids}
         ids = [i for i in ids if share[i] >= colors_mod.MIN_SHARE]
@@ -315,6 +316,107 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
         d["proposed"] = pn.get(i)
         out.append(d)
     return {"total": total, "files": out}
+
+
+# ---------------------------------------------------------------- colour labels (Finder-style) and display preferences
+LABELS = ("red", "orange", "yellow", "green", "blue", "purple", "grey")
+_LABEL_RGB = {"red": (239, 68, 68), "orange": (249, 115, 22), "yellow": (234, 179, 8), "green": (34, 197, 94),
+              "blue": (59, 130, 246), "purple": (168, 85, 247), "grey": (156, 163, 175)}
+_label_cache: dict | None = None
+
+
+def _file_labels() -> dict:
+    global _label_cache
+    if _label_cache is None:
+        try:
+            _label_cache = {r[0]: r[1] for r in db.conn().execute("SELECT file_id, label FROM file_labels")}
+        except sqlite3.OperationalError:
+            return {}
+    return _label_cache
+
+
+def _migrate_labels(c) -> None:
+    """One time: the tag list is retired. Each file that carried a tag of its own gets a colour label (the nearest to the
+    tag's colour), and every old tag is saved to data/legacy-tags.json first. Favourites are untouched."""
+    if c.execute("SELECT 1 FROM meta WHERE key='labels_migrated'").fetchone():
+        return
+    rows = c.execute("SELECT ft.file_id, ft.tag, t.color FROM file_tags ft LEFT JOIN tags t ON t.name=ft.tag "
+                     "WHERE ft.tag != ? COLLATE NOCASE ORDER BY ft.file_id, ft.rowid", (FAVOURITE,)).fetchall()
+    if rows:
+        try:
+            (db.DATA_DIR / "legacy-tags.json").write_text(json.dumps(
+                [{"file_id": r[0], "tag": r[1], "color": r[2]} for r in rows], indent=1), encoding="utf-8")
+        except OSError:
+            logging.getLogger("filemind").warning("could not save legacy-tags.json", exc_info=True)
+
+        def nearest(hex_):
+            try:
+                h = (hex_ or "#8B5CF6").lstrip("#"); rgb = tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+            except ValueError:
+                rgb = (139, 92, 246)
+            return min(LABELS, key=lambda k: sum((a - b) ** 2 for a, b in zip(rgb, _LABEL_RGB[k])))
+        seen = set()
+        for fid, _tag, color in rows:
+            if fid not in seen:
+                seen.add(fid)
+                c.execute("INSERT OR IGNORE INTO file_labels(file_id, label) VALUES(?, ?)", (fid, nearest(color)))
+    c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('labels_migrated', '1')")
+    c.commit()
+
+
+@app.get("/api/labels")
+def labels_list():
+    counts = {r[0]: r[1] for r in db.conn().execute("SELECT label, COUNT(*) FROM file_labels GROUP BY label")}
+    return {"labels": [{"name": k, "count": counts.get(k, 0)} for k in LABELS]}
+
+
+@app.post("/api/labels")
+def labels_apply(body: dict = Body(...)):
+    """{ids, label}: give files a colour label, or clear it with label=null."""
+    global _label_cache
+    ids = [int(i) for i in body.get("ids") or []][:5000]
+    label = body.get("label")
+    if label is not None and label not in LABELS:
+        raise HTTPException(400, "Choose one of: " + ", ".join(LABELS))
+    c = db.conn()
+    if label is None:
+        c.executemany("DELETE FROM file_labels WHERE file_id=?", [(i,) for i in ids])
+    else:
+        c.executemany("INSERT OR REPLACE INTO file_labels(file_id, label) VALUES(?, ?)", [(i, label) for i in ids])
+    c.commit(); _label_cache = None
+    return labels_list()
+
+
+def _min_side() -> tuple[int, str]:
+    c = db.conn()
+    try:
+        n = c.execute("SELECT value FROM meta WHERE key='min_side'").fetchone()
+        m = c.execute("SELECT value FROM meta WHERE key='min_side_mode'").fetchone()
+    except sqlite3.OperationalError:
+        return 0, "short"
+    return (int(n[0]) if n else 0), (m[0] if m else "short")
+
+
+def _min_side_sql() -> str:
+    """Hide pictures and clips smaller than the chosen size. Files whose size is unknown stay visible; nothing is deleted."""
+    n, mode = _min_side()
+    if n <= 0:
+        return ""
+    side = "MIN(f.width, f.height)" if mode == "short" else "MAX(f.width, f.height)"
+    return f"(f.kind NOT IN ('image','video') OR f.width IS NULL OR f.height IS NULL OR {side} >= {int(n)})"
+
+
+@app.post("/api/prefs")
+def set_prefs(body: dict = Body(...)):
+    """{min_side: int, min_side_mode: 'short'|'long'}: display preferences the library views respect."""
+    c = db.conn()
+    if "min_side" in body:
+        c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('min_side', ?)", (str(max(0, min(int(body["min_side"]), 20000))),))
+    if body.get("min_side_mode") in ("short", "long"):
+        c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('min_side_mode', ?)", (body["min_side_mode"],))
+    c.commit()
+    n, mode = _min_side()
+    return {"min_side": n, "min_side_mode": mode}
 
 
 # ---------------------------------------------------------------- tags and favourites
@@ -397,9 +499,7 @@ def tags_delete(name: str):
     return tags_list()
 
 
-_DETAIL_KEYS = ("after", "before", "min_size", "max_size", "min_width", "min_height", "min_pixels",
-                "min_duration", "max_duration", "min_fps", "aspect", "codec")
-_SCOPE_KEYS = ("root", "kind", "project", "unassigned", "color", "near", "source", "pattern", "discover", "tag")
+_SCOPE_KEYS = ("root", "kind", "project", "unassigned", "color", "near", "source", "pattern", "discover", "tag", "label", "media")
 
 
 @app.post("/api/facets")
@@ -474,7 +574,30 @@ def discover():
 def sources():
     """Which AI tool / app each file name looks like it came from, with counts."""
     from collections import Counter
-    cnt = Counter(names_mod.source_of(r["name"]) for r in db.conn().execute("SELECT name FROM files WHERE status='done'"))
+    return _source_counts(None)
+
+
+@app.post("/api/sources")
+def sources_in_view(body: dict = Body(...)):
+    """The same counts, but only over what is on screen (the browsed scope, without the source filter itself)."""
+    scope = {k: body[k] for k in _SCOPE_KEYS if body.get(k) is not None and k != "source"}
+    media = bool(scope.pop("media", False))
+    ids = files(**scope, ids_only=True)["ids"] if scope else None
+    return _source_counts(ids, media)
+
+
+def _source_counts(ids, media=False):
+    from collections import Counter
+    c = db.conn()
+    cnt = Counter()
+    if ids is None:
+        rows = c.execute("SELECT name, path, width, height FROM files WHERE status='done'" + (" AND kind IN ('image','video')" if media else ""))
+        cnt.update(names_mod.source_of_row(r) for r in rows)
+    else:
+        for start in range(0, len(ids), 900):
+            chunk = [int(i) for i in ids[start:start + 900]]
+            rows = c.execute(f"SELECT name, path, width, height FROM files WHERE id IN ({','.join('?' * len(chunk))})", chunk)
+            cnt.update(names_mod.source_of_row(r) for r in rows)
     out = [{"key": k, "label": names_mod.LABEL[k][0], "color": names_mod.LABEL[k][1], "count": v} for k, v in cnt.most_common() if k]
     return {"sources": out, "unknown": cnt.get(None, 0)}
 
@@ -504,11 +627,6 @@ MOODS = [("neon", "Neon glow", "neon glowing lights at night, cyberpunk colours"
          ("dreamy", "Dreamy haze", "dreamy hazy soft focus, misty atmosphere")]
 
 
-def _warm_dims():
-    for r in db.conn().execute("SELECT thumb FROM files WHERE thumb IS NOT NULL AND thumb!=''").fetchall():
-        _thumb_dims(r["thumb"])
-
-
 def _warm_ideas():
     if not embedder.ready():          # first run: the model is fetched from the app, then this runs
         return
@@ -524,11 +642,6 @@ def _warm_ideas():
 def ideas(n: int = 30):
     """Search ideas that this library can actually answer, strongest and most varied first."""
     return {"ideas": _idea_kinds(suggest_mod.ideas(n))}
-
-
-@app.post("/api/ideas/related")
-def ideas_related(body: dict = Body(...)):
-    return {"ideas": _idea_kinds(suggest_mod.related([int(x) for x in body.get("ids", [])], body.get("q", ""), int(body.get("n", 6))))}
 
 
 def _idea_kinds(items):
@@ -550,8 +663,8 @@ def name_groups(min_count: int = 4):
     from collections import defaultdict
     g = defaultdict(list)
     c = db.conn()
-    for r in c.execute("SELECT id, name FROM files WHERE status='done'"):
-        if names_mod.source_of(r["name"]) is None:
+    for r in c.execute("SELECT id, name, path, width, height FROM files WHERE status='done'"):
+        if names_mod.source_of_row(r) is None:
             g[names_mod.signature(r["name"])].append(r)
     out = []
     for sig, rs in sorted(g.items(), key=lambda kv: -len(kv[1])):
@@ -591,7 +704,7 @@ def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None,
         batch = candidates[start:start + 512]
         batch_ids = [int(ids[idx]) for idx in batch]
         rows = {r["id"]: r for r in c.execute(
-            f"SELECT id,name,root_id,kind,size,width,height,duration,fps,mtime,codec,pal FROM files "
+            f"SELECT id,name,root_id,kind,size,width,height,duration,fps,mtime,taken,codec,pal FROM files "
             f"WHERE id IN ({','.join('?' for _ in batch_ids)})", batch_ids)}
         for idx, fid in zip(batch, batch_ids):
             if exclude_id and fid == exclude_id:
@@ -609,6 +722,15 @@ def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None,
                 break
         if keep and len(out) >= limit * 3:
             break
+    # Pictures whose own text (read by OCR) contains every word of the search float to the top, even when the model ranked them low.
+    seen_ids = {fid for _, _, fid in out}
+    for fid in _ocr_matches(tokens):
+        if fid in seen_ids or (exclude_id and fid == exclude_id):
+            continue
+        r = c.execute("SELECT id,name,root_id,kind,size,width,height,duration,fps,mtime,taken,codec,pal FROM files WHERE id=? AND status='done'", (fid,)).fetchone()
+        if not r or (root and r["root_id"] != root) or (kinds and r["kind"] not in kinds) or (keep and not keep(r)):
+            continue
+        out.append((1.5, 0.3, fid))
     out.sort(key=lambda x: -x[0])
     chosen = out[:limit]
     if not chosen:
@@ -618,6 +740,25 @@ def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None,
     return [_file_dict(full[fid], score) for _, score, fid in chosen if fid in full]
 
 
+def _ocr_matches(tokens) -> list[int]:
+    """Ids of pictures whose recognised text contains every word (at least three letters each) of the search."""
+    words = [t for t in tokens if len(t) >= 3][:6]
+    if not words:
+        return []
+    try:
+        rows = db.conn().execute("SELECT id FROM files WHERE ocr IS NOT NULL AND ocr != '' AND " + " AND ".join("ocr LIKE ?" for _ in words) + " LIMIT 300",
+                                 [f"%{w}%" for w in words]).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    return [r[0] for r in rows]
+
+
+def _when(r):
+    """The day a file was taken (EXIF / creation time) when known, otherwise when it was modified."""
+    taken = r["taken"] if "taken" in r.keys() else None
+    return taken if taken and taken > 0 else r["mtime"]
+
+
 def _search_filter(body):
     """Keep semantic results inside the same exact filters used by the library view."""
     color, source, project = body.get("color"), body.get("source"), body.get("project")
@@ -625,7 +766,14 @@ def _search_filter(body):
     tagged = None
     if body.get("tag"):
         tagged = {r[0] for r in db.conn().execute("SELECT file_id FROM file_tags WHERE tag=?", (body["tag"],))}
-    if not (color or source or project or tagged is not None or any(value is not None for value in filters.values())):
+    labelled = None
+    if body.get("label"):
+        wanted = [x for x in str(body["label"]).split(",") if x in LABELS]
+        if wanted:
+            labelled = {r[0] for r in db.conn().execute(
+                f"SELECT file_id FROM file_labels WHERE label IN ({','.join('?' * len(wanted))})", wanted)}
+    smallest, side = _min_side()
+    if not (color or source or project or tagged is not None or labelled is not None or smallest or any(value is not None for value in filters.values())):
         return None
     members = None
     if project:
@@ -636,6 +784,11 @@ def _search_filter(body):
     def keep(r):
         if tagged is not None and r["id"] not in tagged:
             return False
+        if labelled is not None and r["id"] not in labelled:
+            return False
+        if smallest and r["kind"] in ("image", "video") and r["width"] and r["height"] and \
+                (min(r["width"], r["height"]) if side == "short" else max(r["width"], r["height"])) < smallest:
+            return False
         for key, column, comparison in (("min_size", "size", lambda a, b: a >= b),
                                         ("max_size", "size", lambda a, b: a <= b),
                                         ("min_width", "width", lambda a, b: a >= b),
@@ -643,10 +796,11 @@ def _search_filter(body):
                                         ("min_duration", "duration", lambda a, b: a >= b),
                                         ("max_duration", "duration", lambda a, b: a <= b),
                                         ("min_fps", "fps", lambda a, b: a >= b),
-                                        ("after", "mtime", lambda a, b: a >= b),
-                                        ("before", "mtime", lambda a, b: a < b)):
+                                        ("after", "taken", lambda a, b: a >= b),
+                                        ("before", "taken", lambda a, b: a < b)):
             value = filters.get(key)
-            if value is not None and (r[column] is None or not comparison(r[column], value)):
+            have = _when(r) if column == "taken" else r[column]
+            if value is not None and (have is None or not comparison(have, value)):
                 return False
         if filters.get("min_pixels") is not None and (r["width"] is None or r["height"] is None or r["width"] * r["height"] < filters["min_pixels"]):
             return False
@@ -660,7 +814,7 @@ def _search_filter(body):
                 return False
         if color and colors_mod.shares(r["pal"]).get(color, 0) < colors_mod.MIN_SHARE:
             return False
-        if source and (names_mod.source_of(r["name"]) or "none") != source:
+        if source and (names_mod.source_of_row(r) or "none") != source:
             return False
         return members is None or r["id"] in members
     return keep
@@ -699,64 +853,55 @@ def search(body: dict = Body(...)):
     qs = [q.strip() for q in (body.get("qs") or [body.get("q") or ""]) if q and q.strip()]
     if not qs:
         return {"files": []}
-    vecs, negs, understood, texts = [], [], {}, []
-    for q in qs:
-        if q.startswith("voice:"):
-            v = _voice.get(q[6:])
-            if v is None:
-                raise HTTPException(400, "That voice search has expired — record it again")
-            vecs.append(v); continue
-        it = _interpret(q)
-        if it["kind"] and not kinds:
-            kinds = [it["kind"]]; understood["kind"] = it["kind"]
-        if it["source"] and not body.get("source"):
-            src = it["source"]; prev = keep
-            keep = (lambda rr, src=src, prev=prev: (names_mod.source_of(rr["name"]) == src) and (prev is None or prev(rr)))
-            understood["source"] = names_mod.LABEL[src][0]
+    its = [understand_mod.understand(q, **_ask_context(body)) for q in qs]
+    merged, flt = dict(body), dict(body.get("filters") or {})
+    for it in its:                                   # what was said joins what was already chosen; chosen filters win
+        for k, v in it["filters"].items():
+            flt.setdefault(k, v)
+        if it["color"] and not merged.get("color"):
+            merged["color"] = it["color"]
+        if it["source"] and not merged.get("source"):
+            merged["source"] = it["source"]
+        if it["favourite"] and not merged.get("tag"):
+            merged["tag"] = FAVOURITE
+        if it["kinds"] and not kinds:
+            kinds = it["kinds"]
+    merged["filters"] = flt
+    keep = _search_filter(merged)
+    chips = [c for it in its for c in it["chips"]]
+    if not any(it["text"] for it in its) and (kinds or flt or merged.get("color") or merged.get("source") or merged.get("tag")):
+        # "files from 1 month ago", "red photos": nothing to look for by meaning, so these are just the matching files
+        params = {k: v for k, v in flt.items() if k in _DETAIL_PARAMS}
+        found = files(kind=kinds[0] if kinds and len(kinds) == 1 else None, color=merged.get("color"), source=merged.get("source"),
+                      tag=merged.get("tag"), root=root, limit=limit + offset, **params)["files"][offset:]
+        return {"files": found, "understood": chips}
+    vecs, negs, texts = [], [], []
+    for q, it in zip(qs, its):
         if it["without"]:
-            negs.append(embedder.embed_query(it["without"])); understood.setdefault("without", []).append(it["without"])
-        vecs.append(embedder.embed_query(it["text"])); texts.append(it["text"])
+            negs.append(embedder.embed_query(it["without"]))
+        text = it["text"] or {"video": "a video", "image": "a photo", "audio": "a sound"}.get(kinds[0] if kinds else "", q)
+        vecs.append(embedder.embed_query(text)); texts.append(text)
     qvec = vecs[0] if len(vecs) == 1 else np.vstack(vecs)
     neg = None
     if negs:
         neg = np.mean(negs, axis=0); neg /= np.linalg.norm(neg) or 1
-    files = _rank(qvec, root, kinds, limit + offset, query_text=texts[0] if len(vecs) == 1 and texts else None, keep=keep, neg=neg)[offset:]
-    return {"files": files, "understood": understood}
+    found = _rank(qvec, root, kinds, limit + offset, query_text=texts[0] if len(vecs) == 1 and texts else None, keep=keep, neg=neg)[offset:]
+    return {"files": found, "understood": chips}
 
 
-# --------------------------------------------------------------- reading a typed sentence
-_KIND_WORDS = [("video", r"videos?|clips?|footage|reels?|movies?"), ("image", r"photos?|images?|pictures?|pics?|stills?|renders?"),
-               ("audio", r"songs?|music|audio|sounds?|tracks?|voice ?overs?|recordings?")]
-_LEAD = r"^(?:show me |find me |find |search for |look for |get me |i want |give me )?(?:all |some |any |the |my )?"
+_DETAIL_PARAMS = {"after", "before", "min_size", "max_size", "min_width", "min_height", "min_pixels", "min_duration", "max_duration", "min_fps", "aspect", "codec"}
 
 
-def _interpret(q: str) -> dict:
-    """'videos of a man running without text from midjourney' -> kind video, source midjourney,
-    leave out 'text', search 'a man running'. Anything not recognised stays in the search as is."""
-    t, kind, source, without = q.strip(), None, None, None
-    low = t.lower()
-    for k, pat in _KIND_WORDS:
-        m = re.match(_LEAD + rf"(?:{pat})\b(?:\s+(?:of|with|showing|where|that|about)\b)?\s*", low)
-        if m and m.end() < len(low):
-            kind, t, low = k, t[m.end():], low[m.end():]
-            break
-    for key, (label, _) in names_mod.LABEL.items():
-        if key in ("camera", "screenshot", "creation", "flow"):      # ordinary words; too easy to misread
-            continue
-        names = {key, label.lower().split(" ")[0]}
-        m = re.search(r"\s*\b(?:from|by|made (?:with|in|by)|generated (?:with|by|in)|in|on)\s+(" + "|".join(map(re.escape, names)) + r")\b", low)
-        if m:
-            source = key; t, low = t[:m.start()] + t[m.end():], low[:m.start()] + low[m.end():]
-            break
-    m = re.search(r"\s*\b(?:without|but not|except|excluding|no)\s+(?:any\s+)?(.+)$", low)
-    if m and (m.start() > 0 or kind):
-        without = t[m.start(1):].strip(" .,"); t = t[:m.start()]
-    t = t.strip(" .,") or {"video": "a video", "image": "a photo", "audio": "a sound"}.get(kind, q)
-    return {"text": t, "kind": kind, "source": source, "without": without}
+def _ask_context(body: dict) -> dict:
+    """The clock and region the person is in, so "yesterday" and "5/8" mean what they mean to them."""
+    return {"now": float(body.get("now") or time.time()), "utc_offset_min": int(body.get("utc_offset_min") or 0),
+            "day_first": bool(body.get("day_first", True))}
 
 
-# --------------------------------------------------------------- voice: the spoken clip itself is the query
-_voice: dict[str, np.ndarray] = {}
+@app.post("/api/understand")
+def understand_endpoint(body: dict = Body(...)):
+    """Reads a typed or spoken question into exact filters plus the words left for the meaning search."""
+    return understand_mod.understand(str(body.get("text") or "")[:400], **_ask_context(body))
 
 
 @app.get("/api/model")
@@ -771,41 +916,35 @@ def model_download():
     return fetch_mod.status()
 
 
-@app.post("/api/voice")
-async def voice(file: UploadFile = File(...)):
-    """EmbeddingGemma understands speech directly, so the recording is embedded as a search query —
-    no transcription, nothing leaves this PC. Returns an id to search with and words it sounds close to."""
-    import subprocess, uuid
-    stamp = int(time.time() * 1000)
-    raw, wav = extract.TMP_DIR / f"voice_{stamp}.webm", extract.TMP_DIR / f"voice_{stamp}.wav"
-    raw.write_bytes(await file.read())
-    try:
-        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(raw), "-t", "20", "-ac", "1", "-ar", "16000",
-                        "-af", "silenceremove=start_periods=1:start_threshold=-45dB", str(wav)], capture_output=True, timeout=60)
-        if not wav.exists() or wav.stat().st_size < 4000:
-            raise HTTPException(400, "Didn't catch that — hold the mic and speak a little longer")
-        m = embedder.get_model()
-        v = embedder._norm(m.encode({"text": "task: search result | query: <|audio|>", "audio": str(wav)}, normalize_embeddings=True))
-        secs = round((wav.stat().st_size - 44) / 32000, 1)
-    finally:
-        raw.unlink(missing_ok=True); wav.unlink(missing_ok=True)
-    vid = uuid.uuid4().hex[:10]
-    _voice[vid] = v
-    while len(_voice) > 60:
-        _voice.pop(next(iter(_voice)))
-    sims = tags_mod._vecs() @ v
-    hint = [tags_mod.TAGS[i] for i in np.argsort(-sims)[:3]]
-    return {"id": vid, "secs": secs, "hint": hint}
-
-
 @app.get("/api/voice/model")
 def voice_model():
-    return transcribe_mod.dictation_status()
+    """The two voice models (quick for live words, careful for the final text): downloaded or not, and progress."""
+    return voice_stream.status()
 
 
 @app.post("/api/voice/model")
 def voice_model_prepare():
-    return transcribe_mod.prepare_dictation()
+    return voice_stream.prepare()
+
+
+@app.websocket("/api/voice/stream")
+async def voice_stream_ws(ws: WebSocket):
+    """Live dictation. The HTTP guard does not see WebSockets, so the token is checked here, and a browser page
+    (which always sends an Origin header) is refused."""
+    token = ws.query_params.get("fm_token") or ws.headers.get("x-filemind-token") or ""
+    host = ws.headers.get("host", "")
+    if ws.headers.get("origin") or (host.rsplit(":", 1)[0] not in _allowed_hosts() and host not in _allowed_hosts()) \
+            or (_TOKEN and not hmac.compare_digest(token, _TOKEN)):
+        await ws.close(code=1008)
+        return
+    await ws.accept()
+    try:
+        await voice_stream.run(ws, lambda text, ctx: understand_mod.understand(text, **ctx))
+    finally:
+        try:
+            await ws.close()                      # a proper close, so the app still receives the last message
+        except Exception:
+            pass
 
 
 @app.post("/api/index/speed")
@@ -815,31 +954,6 @@ def index_speed(body: dict = Body(...)):
         return {"level": indexer.set_speed(str(body.get("level", "")))}
     except ValueError as e:
         raise HTTPException(400, str(e))
-
-
-@app.post("/api/voice/warm")
-def voice_warm():
-    """Loads the voice model in the background while the person is still speaking."""
-    import threading
-    threading.Thread(target=transcribe_mod.warm_dictation, daemon=True).start()
-    return {"ok": True}
-
-
-@app.post("/api/voice/text")
-async def voice_text(file: UploadFile = File(...)):
-    """Speech to text for the quick-search launcher: the words become an ordinary typed search, so phrases like
-    "videos of the beach without people" are understood the same way as typing them."""
-    stamp = int(time.time() * 1000)
-    raw, wav = extract.TMP_DIR / f"dict_{stamp}.bin", extract.TMP_DIR / f"dict_{stamp}.wav"
-    raw.write_bytes(await file.read())
-    try:
-        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(raw), "-t", "30", "-ac", "1", "-ar", "16000",
-                        str(wav)], capture_output=True, timeout=60)
-        if not wav.exists() or wav.stat().st_size < 4000:
-            raise HTTPException(400, "Didn't catch that. Speak a little longer.")
-        return await asyncio.to_thread(transcribe_mod.dictate, str(wav))
-    finally:
-        raw.unlink(missing_ok=True); wav.unlink(missing_ok=True)
 
 
 @app.post("/api/search/image")
@@ -869,20 +983,72 @@ def stats():
 
 
 @app.get("/api/duplicates")
-def duplicate_candidates(focus: int | None = None):
+def duplicate_candidates(focus: int | None = None, rescan: bool = False, cached_only: bool = False):
+    """The last scan is kept in the index: opening the page costs nothing. rescan=true (or a library that changed
+    since) recomputes, and files that have not changed reuse their stored fingerprints."""
+    c = db.conn()
+    gen = int(c.execute("SELECT value FROM meta WHERE key='index_gen'").fetchone()[0])
+    cached = None if focus is not None else c.execute("SELECT gen, created, result FROM dup_cache WHERE id=1").fetchone()
+    if cached and not rescan:
+        out = _dup_payload(json.loads(cached["result"]))
+        out.update(stale=cached["gen"] != gen, scanned=cached["created"], cached=True)
+        return out
+    if cached_only:
+        return {"exact": [], "visual": [], "total_exact": 0, "total_visual": 0, "stale": False, "scanned": 0, "cached": True}
     result = duplicates_mod.groups(focus=focus)
+    if focus is None:
+        c.execute("INSERT OR REPLACE INTO dup_cache(id, gen, created, result) VALUES (1, ?, ?, ?)",
+                  (gen, time.time(), json.dumps(result)))
+        c.commit()
+    out = _dup_payload(result)
+    out.update(stale=False, scanned=time.time(), cached=False)
+    return out
+
+
+def _dup_payload(result):
     ids = {fid for category in ("exact", "visual") for group in result[category] for fid in group}
     c = db.conn()
     rows = {r["id"]: _file_dict(r) for r in c.execute(
         f"SELECT * FROM files WHERE id IN ({','.join('?' for _ in ids) or 'NULL'})", tuple(ids))}
     return {"exact": [[rows[fid] for fid in group if fid in rows] for group in result["exact"]],
             "visual": [[rows[fid] for fid in group if fid in rows] for group in result["visual"]],
+            "exact_info": duplicates_mod.describe(result["exact"], True),
+            "visual_info": duplicates_mod.describe(result["visual"], False),
             "total_exact": result["total_exact"], "total_visual": result["total_visual"]}
 
 
 @app.post("/api/moments/search")
 def search_moments(body: dict = Body(...)):
-    return {"moments": moments_mod.search(body.get("q", ""), int(body.get("limit", 40)))}
+    hits = moments_mod.search(body.get("q", ""), int(body.get("limit", 40)))
+    c = db.conn()
+    for h in hits:                                  # the apps need the whole file to open it at that moment
+        row = c.execute("SELECT * FROM files WHERE id=?", (h["file_id"],)).fetchone()
+        if row is not None:
+            h["file"] = _file_dict(row)
+    return {"moments": [h for h in hits if "file" in h]}
+
+
+@app.post("/api/moments/queue")
+def moments_queue(body: dict = Body(...)):
+    """{ids} or {all: true}: analyse these videos in the background so searches can find moments inside them."""
+    ids = [int(i) for i in body.get("ids") or []][:5000]
+    return moments_mod.queue(ids, bool(body.get("all")))
+
+
+@app.get("/api/moments/queue")
+def moments_queue_status():
+    return moments_mod.queue_status()
+
+
+@app.get("/api/moments/{fid}/frame")
+def moment_frame(fid: int, t: float = 0):
+    try:
+        out = moments_mod.frame_at(fid, t)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    if out is None:
+        raise HTTPException(404, "No picture for that moment.")
+    return FileResponse(out, media_type="image/jpeg")
 
 
 @app.get("/api/moments/{fid}")
@@ -893,23 +1059,40 @@ def moment_status(fid: int):
         raise HTTPException(404, str(exc)) from exc
 
 
-@app.get("/api/moment-clips")
-def moment_clips():
-    """Offer playable files in the Discover tool so it can be used without finding a viewer first."""
-    c = db.conn()
-    rows = c.execute("SELECT f.*, COALESCE(r.status,'new') AS moment_status FROM files f "
-                     "LEFT JOIN moment_runs r ON r.file_id=f.id AND r.size=f.size AND r.mtime=f.mtime "
-                     "WHERE f.status='done' AND f.kind IN ('video','audio') "
-                     "ORDER BY CASE WHEN r.status='ready' THEN 0 ELSE 1 END, f.mtime DESC LIMIT 24").fetchall()
-    return [{**_file_dict(row), "moment_status": row["moment_status"]} for row in rows]
-
-
 @app.post("/api/moments/{fid}")
 def analyze_moments(fid: int):
     try:
         return moments_mod.start(fid)
     except FileNotFoundError as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+@app.get("/api/ocr/pending")
+def ocr_pending(limit: int = 20, mode: str = "screens"):
+    """Pictures still to be read for text. 'screens' means screenshots and PNGs; 'all' every picture; 'off' none."""
+    if mode == "off":
+        return {"files": []}
+    where = "kind='image' AND status='done' AND seq_json IS NULL AND (ocr_key IS NULL OR ocr_key != (size || ':' || mtime))"
+    limit = max(1, min(limit, 100))
+    if mode == "all":
+        rows = db.conn().execute(f"SELECT id, path FROM files WHERE {where} ORDER BY mtime DESC LIMIT ?", (limit,)).fetchall()
+    else:                                           # screenshots: by name, by folder, or by an exact screen size
+        rows = [r for r in db.conn().execute(f"SELECT id, name, path, width, height FROM files WHERE {where} ORDER BY mtime DESC LIMIT 3000")
+                if names_mod.source_of_row(r) == "screenshot"][:limit]
+    return {"files": [{"id": r["id"], "path": r["path"]} for r in rows]}
+
+
+@app.post("/api/ocr")
+def ocr_store(body: dict = Body(...)):
+    """{id, text}: the text a picture contains (empty is fine: it will not be asked for again until the file changes)."""
+    c = db.conn()
+    r = c.execute("SELECT size, mtime FROM files WHERE id=?", (int(body.get("id") or 0),)).fetchone()
+    if not r:
+        raise HTTPException(404)
+    text = " ".join(str(body.get("text") or "").split())[:20000]
+    c.execute("UPDATE files SET ocr=?, ocr_key=? WHERE id=?", (text, f"{r['size']}:{r['mtime']}", int(body["id"])))
+    c.commit()
+    return {"ok": True}
 
 
 @app.get("/api/info/{fid}")
@@ -938,6 +1121,7 @@ def info(fid: int):
             projs.append({"id": p["id"], "name": p["name"]})
     pn = c.execute("SELECT new_name FROM proposed_names WHERE file_id=?", (fid,)).fetchone()
     d = _file_dict(r)
+    d["ocr"] = (r["ocr"] or "")[:4000] if "ocr" in r.keys() else ""
     d.update(colors=colors, projects=projs, proposed=pn["new_name"] if pn else None,
              folder=os.path.dirname(r["path"]), error=r["error"],
              dimensions=_original_dimensions(r["path"], r["kind"], r["mtime"] or 0),
@@ -1027,10 +1211,47 @@ def thumb(fid: int):
 
 @app.get("/api/file/{fid}")
 def open_file(fid: int):
-    r = db.conn().execute("SELECT path FROM files WHERE id=?", (fid,)).fetchone()
+    r = db.conn().execute("SELECT path, seq_json, fps FROM files WHERE id=?", (fid,)).fetchone()
     if not r or not os.path.exists(r["path"]):
         raise HTTPException(404)
+    if r["seq_json"]:                                   # a sequence plays as its preview video (made by /api/sequence/{id}/proxy)
+        info = sequences_mod.load(r["seq_json"])
+        video = sequences_mod.proxy_path(info, r["fps"] or sequences_mod.DEFAULT_FPS) if info else None
+        if video is None or not video.exists():
+            raise HTTPException(404, "The preview of this sequence has not been made yet.")
+        return FileResponse(video, media_type="video/mp4")
     return FileResponse(r["path"])
+
+
+@app.post("/api/sequence/{fid}/proxy")
+def sequence_proxy(fid: int):
+    """Makes the preview video of a sequence (a minute at most for a long one) so it can be played."""
+    r = db.conn().execute("SELECT seq_json, fps FROM files WHERE id=?", (fid,)).fetchone()
+    info = sequences_mod.load(r["seq_json"]) if r else None
+    if not info:
+        raise HTTPException(404, "That is not an image sequence.")
+    try:
+        sequences_mod.build_proxy(info, r["fps"] or sequences_mod.DEFAULT_FPS)
+    except Exception as exc:
+        logging.getLogger("filemind").warning("sequence preview failed", exc_info=True)
+        raise HTTPException(500, f"The preview could not be made: {exc}") from exc
+    return {"ok": True}
+
+
+@app.post("/api/sequence/{fid}/fps")
+def sequence_fps(fid: int, body: dict = Body(...)):
+    """{fps}: the playback speed of a sequence (the preview is made again at that speed)."""
+    fps = float(body.get("fps") or 0)
+    if not 1 <= fps <= 240:
+        raise HTTPException(400, "Choose a speed between 1 and 240 frames per second.")
+    c = db.conn()
+    r = c.execute("SELECT seq_json FROM files WHERE id=?", (fid,)).fetchone()
+    info = sequences_mod.load(r["seq_json"]) if r else None
+    if not info:
+        raise HTTPException(404, "That is not an image sequence.")
+    c.execute("UPDATE files SET fps=?, duration=? WHERE id=?", (fps, info["count"] / fps, fid))
+    c.commit()
+    return {"fps": fps}
 
 
 @app.post("/api/file_actions")
@@ -1042,29 +1263,42 @@ def file_actions(body: dict = Body(...)):
         raise HTTPException(400, "Choose files and a valid action.")
     ids = list(dict.fromkeys(ids))
     c = db.conn()
-    files = [c.execute("SELECT id, path FROM files WHERE id=?", (fid,)).fetchone() for fid in ids]
+    files = [c.execute("SELECT id, path, seq_json FROM files WHERE id=?", (fid,)).fetchone() for fid in ids]
     if any(r is None or not Path(r["path"]).is_file() for r in files):
         raise HTTPException(404, "One or more files are no longer at their indexed locations.")
+
+    def paths_of(r):                                    # a sequence is every one of its frames
+        info = sequences_mod.load(r["seq_json"]) if r["seq_json"] else None
+        return sequences_mod.frame_paths(info) if info else [r["path"]]
     if action == "delete":
         done = 0
         for r in files:
             try:
-                send2trash(r["path"])
+                for p in paths_of(r):
+                    if os.path.exists(p):
+                        send2trash(p)
             except OSError as exc:
                 raise HTTPException(500, f"Moved {done} files to Trash; the next file failed: {exc}") from exc
-            c.execute("DELETE FROM project_files WHERE file_id=?", (r["id"],))
-            c.execute("DELETE FROM proposed_names WHERE file_id=?", (r["id"],))
-            c.execute("DELETE FROM files WHERE id=?", (r["id"],))
-            c.commit()
+            _drop_files(c, "id=?", (r["id"],))      # the row, its tags, moments, names and thumbnail
             done += 1
         return {"done": done, "action": action}
     destination = Path(str(body.get("destination") or "")).expanduser()
     if not destination.is_dir():
         raise HTTPException(400, "Choose an existing destination folder.")
-    ops = [{"old": r["path"], "new": str(destination / Path(r["path"]).name), "file_id": r["id"]} for r in files]
+    ops = []
+    for r in files:
+        if r["seq_json"]:                               # every frame, under its own name; the row itself is re-read afterwards
+            ops += [{"old": p, "new": str(destination / Path(p).name), "file_id": 0} for p in paths_of(r)]
+        else:
+            ops.append({"old": r["path"], "new": str(destination / Path(r["path"]).name), "file_id": r["id"]})
     if len({os.path.normcase(op["new"]) for op in ops}) != len(ops) or any(os.path.exists(op["new"]) for op in ops):
         raise HTTPException(409, "A file with that name already exists in the destination. Nothing was changed.")
-    return commit_mod.run(ops, action)
+    result = commit_mod.run(ops, action)
+    if action == "move":
+        for r in files:
+            if r["seq_json"]:
+                _drop_files(c, "id=?", (r["id"],))      # the next folder scan registers it again at its new place
+    return result
 
 
 @app.post("/api/reveal/{fid}")
@@ -1124,7 +1358,7 @@ def create_project(body: dict = Body(...)):
         if not isinstance(spec, dict):
             raise HTTPException(400, "Invalid live-space search")
         queries = spec.get("qs") or []
-        if not isinstance(queries, list) or len(queries) > 5 or any(not isinstance(q, str) or len(q) > 300 or q.startswith("voice:") for q in queries):
+        if not isinstance(queries, list) or len(queries) > 5 or any(not isinstance(q, str) or len(q) > 300 for q in queries):
             raise HTTPException(400, "Live spaces need up to five text searches")
         if queries:
             vectors = [embedder.embed_query(q.strip()) for q in queries if q.strip()]
@@ -1284,25 +1518,6 @@ def name_pattern(body: dict = Body(...)):
         n += 1
     c.commit()
     return {"ok": True}
-
-
-# ---------------------------------------------------------------- auto-grouping
-_STOP = set("the a an of and or to in for on with copy final new image img screenshot untitled "
-            "download file document pdf png jpg jpeg mp4 mov v1 v2 v3 de la le und der".split())
-
-
-def _suggest_name(rows) -> str:
-    toks = Counter()
-    for r in rows:
-        stem = os.path.splitext(r["name"])[0].lower()
-        for t in set(re.split(r"[^a-z]+", stem)):
-            if len(t) > 2 and t not in _STOP:
-                toks[t] += 1
-    common = [t for t, n in toks.most_common(3) if n >= max(2, len(rows) * 0.2)]
-    kinds = Counter(r["kind"] for r in rows).most_common(1)[0][0]
-    if common:
-        return " ".join(w.capitalize() for w in common)
-    return f"Group of {kinds}s"
 
 
 @app.post("/api/cluster")
@@ -1472,12 +1687,34 @@ def export_clear():
     return {"cleared": export_mod.clear_finished()}
 
 
+_TOKEN = os.environ.get("FILEMIND_TOKEN", "")
+_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+
+
+def _allowed_hosts():
+    return _HOSTS | ({"testserver"} if os.environ.get("FILEMIND_TESTING") else set())
+
+
 @app.middleware("http")
-async def _revalidate_ui(request, call_next):
-    """The UI files change with updates: make the browser check for a newer copy instead of reusing a stale one."""
-    resp = await call_next(request)
-    if not request.url.path.startswith("/api/"):
-        resp.headers["Cache-Control"] = "no-cache"
-    return resp
+async def _guard(request, call_next):
+    """The engine is for the app on this PC only. A web page you visit must not be able to drive it:
+    requests need a local Host name (blocks DNS tricks) and, for anything that changes data, the token the app started us with."""
+    from fastapi.responses import JSONResponse
+    if request.headers.get("host", "").rsplit(":", 1)[0] not in _allowed_hosts() and request.headers.get("host", "") not in _allowed_hosts():
+        return JSONResponse({"detail": "Not allowed."}, status_code=400)
+    # A web page can load http://127.0.0.1:<port>/... too (images and video render cross-site), so reading needs the token as well.
+    # Only /api/health is open. Browsers always say where a request comes from; this app never does.
+    if request.headers.get("origin") or request.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
+        return JSONResponse({"detail": "Not allowed."}, status_code=403)
+    if _TOKEN and request.url.path != "/api/health":
+        supplied = request.headers.get("x-filemind-token") or request.query_params.get("fm_token") or ""
+        if not hmac.compare_digest(supplied, _TOKEN):
+            return JSONResponse({"detail": "Not allowed."}, status_code=403)
+    return await call_next(request)
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True}
 
 

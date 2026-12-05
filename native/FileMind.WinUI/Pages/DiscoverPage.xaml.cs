@@ -22,7 +22,8 @@ public sealed partial class DiscoverPage : Page
         InitializeComponent();
         KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
         Loaded += async (_, _) => { App.Window?.SetTitle("Discover"); App.Window?.SetActions(null); await LoadAsync(); };
-        Unloaded += (_, _) => _cts.Cancel();
+        Unloaded += (_, _) => { _cts.Cancel(); _momentTimer?.Stop(); };
+        Loaded += async (_, _) => { try { ShowMomentQueue(await Api.GetMomentQueueAsync()); } catch (Exception) { } };
     }
 
     private async Task LoadAsync()
@@ -32,12 +33,12 @@ public sealed partial class DiscoverPage : Page
             // The ones with pictures first: a chip with faces is worth more than a bare phrase.
             _ideas = (await Api.GetIdeasAsync(36, _cts.Token)).OrderByDescending(i => i.Top.Count > 0).ToList();
             DrawSuggestions();
-            for (var tries = 0; tries < 24 && !_cts.IsCancellationRequested; tries++)
+            for (var tries = 0; tries < 72 && !_cts.IsCancellationRequested; tries++)
             {
                 var d = await Api.GetDiscoverAsync(_cts.Token);
                 DrawThemes(d.Groups);
                 if (!d.Building) break;
-                Note.Text = "Still looking through your library for more themes…";
+                Note.Text = "Updating themes in the background…";
                 await Task.Delay(2500, _cts.Token);
             }
             Note.Text = "";
@@ -46,6 +47,37 @@ public sealed partial class DiscoverPage : Page
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { App.Log("discover", ex, ex.Message); Note.Text = "Couldn't read your library just now."; }
+    }
+
+    private DispatcherTimer? _momentTimer;
+
+    private async void Moments_Click(object sender, RoutedEventArgs e)
+    {
+        MomentsBtn.IsEnabled = false;
+        try { ShowMomentQueue(await Api.QueueMomentsAsync(true)); }
+        catch (Exception ex) { App.Log("moments-queue", ex, ex.Message); MomentsStatus.Text = "Couldn't start. " + ex.Message; MomentsBtn.IsEnabled = true; }
+    }
+
+    private void ShowMomentQueue(MomentQueue q)
+    {
+        if (q.Running)
+        {
+            MomentsBtn.IsEnabled = false;
+            MomentsStatus.Text = $"Looking through {q.Done:N0} of {q.Total:N0}" + (q.Current is { Length: > 0 } c ? $" · {c}" : "");
+            _momentTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+            _momentTimer.Tick -= MomentTick; _momentTimer.Tick += MomentTick; _momentTimer.Start();
+        }
+        else
+        {
+            _momentTimer?.Stop();
+            MomentsBtn.IsEnabled = true;
+            MomentsStatus.Text = q.Total > 0 || q.Done > 0 ? "Done. Search for something and the moments will show above the results." : "";
+        }
+    }
+
+    private async void MomentTick(object? sender, object e)
+    {
+        try { ShowMomentQueue(await Api.GetMomentQueueAsync(_cts.Token)); } catch (Exception) { _momentTimer?.Stop(); }
     }
 
     private static void Open(LibraryRequest request)
@@ -85,8 +117,6 @@ public sealed partial class DiscoverPage : Page
         text.Children.Add(new TextBlock { Text = $"{g.Count:N0}", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
         card.Children.Add(text);
         card.Tapped += (_, _) => Open(new LibraryRequest(new FileQuery { Discover = g.Key }, g.Title));
-        card.PointerEntered += (_, _) => card.Opacity = 0.85;
-        card.PointerExited += (_, _) => card.Opacity = 1;
         return card;
     }
 

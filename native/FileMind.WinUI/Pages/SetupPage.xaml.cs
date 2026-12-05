@@ -11,6 +11,9 @@ public sealed partial class SetupPage : Page
     private bool _forceCpu;
     private string? _lastAccel;
 
+    /// <summary>Raised when the person has to see this page (an error, or a download to wait for) even though the Library is already showing.</summary>
+    public event Action? NeedsAttention;
+
     public SetupPage()
     {
         InitializeComponent();
@@ -28,16 +31,18 @@ public sealed partial class SetupPage : Page
         {
             try
             {
-                rt.DetectHardware();
+                await Task.Run(rt.DetectHardware);   // the GPU probe can take a moment; keep the window responsive
+                BootClock.Mark("hardware");
                 if (_forceCpu) rt.ChooseEdition(EngineManifest.Cpu);
 
                 var launch = rt.ResolveLaunch() ?? throw new InvalidOperationException(
                     "The engine folder is missing next to FileMind.exe. Unzip the whole download again and start File Mind from there.");
 
                 ShowBusy("Starting the engine", rt.SourceLabel is null ? "Waking the engine…" : $"Waking the engine ({rt.SourceLabel})…");
-                await Task.Delay(300);   // let the setup page draw before the engine process is spawned
                 await Task.Run(() => rt.StartEngineAsync(launch, CancellationToken.None));
+                BootClock.Mark("engine");
                 await EnsureModelAsync();
+                BootClock.Mark("model");
                 return;
             }
             catch (Exception e)
@@ -59,8 +64,10 @@ public sealed partial class SetupPage : Page
             if (m.Error is { Length: > 0 }) throw new InvalidOperationException(m.Error);
             if (!m.Running)
             {
+                NeedsAttention?.Invoke();
                 if (started) throw new InvalidOperationException("The download finished, but the model is not ready. Please try again.");
                 await api.StartModelDownloadAsync();
+                BootClock.Note("(model downloaded)");
                 started = true;
             }
 
@@ -84,6 +91,7 @@ public sealed partial class SetupPage : Page
 
     private async Task ShowErrorAsync(string message)
     {
+        NeedsAttention?.Invoke();
         Headline.Text = "That didn't work";
         Detail.Text = "";
         Detail.Text = "";

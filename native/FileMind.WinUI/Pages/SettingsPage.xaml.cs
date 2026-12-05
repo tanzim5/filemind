@@ -22,9 +22,13 @@ public sealed partial class SettingsPage : Page
         InitializeComponent();
         Loaded += async (_, _) => await FillAsync();
         GlassSlider.Value = St.Transparency * 100;
+        GlassSwitch.IsOn = St.Glass; GlassSlider.IsEnabled = St.Glass;
+        VoiceEngineBox.SelectedIndex = St.VoiceEngine == "windows" ? 1 : 0; ShowVoiceNote();
+        MinSideBox.SelectedIndex = Math.Max(0, new[] { 0, 256, 300, 512, 720, 1080 }.ToList().IndexOf(St.MinSide));
+        MinSideModeBox.SelectedIndex = St.MinSideMode == "long" ? 1 : 0;
         BuildOrder();
+        _ = BuildStorageAsync();
         ShowHotkey(); KeepSwitch.IsOn = St.KeepRunning;
-        VoiceChoice.SelectedIndex = St.VoiceEngine == "windows" ? 1 : 0;
         SimilarChoice.SelectedIndex = St.SimilarFiles == "side" ? 1 : 0;
         SizeSlider.Value = St.TileSize;
         GapSlider.Value = St.TileGap;
@@ -42,6 +46,15 @@ public sealed partial class SettingsPage : Page
         Save();
     }
 
+    private async void MinSide_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready || MinSideBox.SelectedItem is not ComboBoxItem n || MinSideModeBox.SelectedItem is not ComboBoxItem m) return;
+        St.MinSide = int.Parse((string)n.Tag); St.MinSideMode = (string)m.Tag;
+        Save();
+        if (AppRuntime.Current.Api is { } api) await api.SetMinSideAsync(St.MinSide, St.MinSideMode);
+        LibraryPage.Current?.RefreshAfterPrefs();
+    }
+
     private async void Speed_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (!_ready || SpeedChoice.SelectedItem is not RadioButton r) return;
@@ -50,54 +63,36 @@ public sealed partial class SettingsPage : Page
         if (AppRuntime.Current.Api is { } api) await api.SetIndexSpeedAsync(St.IndexSpeed);
     }
 
-    // ---- the order of the Library's sidebar sections ----
+    // ---- the order of the Library's sidebar sections: drag a row to move it ----
     private void BuildOrder()
     {
-        OrderList.Children.Clear();
-        var keys = LibraryPage.OrderedSectionKeys();
-        for (var i = 0; i < keys.Count; i++)
+        OrderList.Items.Clear();
+        foreach (var key in LibraryPage.OrderedSectionKeys())
         {
-            var at = i;
-            var name = LibraryPage.SidebarSections.First(s => s.Key == keys[i]).Name;
-            var row = new Grid { ColumnSpacing = 6, Padding = new Thickness(12, 4, 6, 4), CornerRadius = new CornerRadius(6), Background = Ui.Brush("GlassFillBrush") };
+            var name = LibraryPage.SidebarSections.First(s => s.Key == key).Name;
+            var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(6, 8, 6, 8), Tag = key };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center });
-            Button Arrow(string icon, string tip, int by, int col)
-            {
-                var b = new Button { Style = Ui.Style("GlassButton"), Padding = new Thickness(9, 6, 9, 6), Content = new LineIcon { Kind = icon, Size = 13 }, IsEnabled = at + by >= 0 && at + by < keys.Count };
-                ToolTipService.SetToolTip(b, tip);
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, tip + " " + name);
-                b.Click += (_, _) => MoveSection(at, at + by);
-                Grid.SetColumn(b, col); row.Children.Add(b);
-                return b;
-            }
-            Arrow("chevup", "Move up", -1, 1);
-            Arrow("chevdown", "Move down", 1, 2);
-            OrderList.Children.Add(row);
+            row.Children.Add(new TextBlock { Text = "\uE76F", FontFamily = new FontFamily("Segoe Fluent Icons"), FontSize = 14, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextTertiaryBrush") });
+            var label = new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(label, 1); row.Children.Add(label);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, name);
+            OrderList.Items.Add(row);
         }
     }
 
-    private void MoveSection(int from, int to)
+    private void Order_DragCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
     {
-        var keys = LibraryPage.OrderedSectionKeys();
-        var k = keys[from]; keys.RemoveAt(from); keys.Insert(to, k);
+        var keys = OrderList.Items.OfType<FrameworkElement>().Select(r => (string)r.Tag).ToList();
+        if (keys.SequenceEqual(LibraryPage.OrderedSectionKeys())) return;
         St.SidebarOrder = keys;
-        Save(); BuildOrder(); LibraryPage.Current?.ApplySections();
+        Save(); LibraryPage.Current?.ApplySections();
     }
 
     private void OrderReset_Click(object sender, RoutedEventArgs e)
     {
         St.SidebarOrder = [];
         Save(); BuildOrder(); LibraryPage.Current?.ApplySections();
-    }
-
-    private void Voice_Changed(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_ready) return;
-        St.VoiceEngine = VoiceChoice.SelectedIndex == 1 ? "windows" : "local";
-        Save();
     }
 
     // A tile's name is always shown. The chosen tile gets the accent ring (set by the caller) and a small check in its corner.
@@ -127,7 +122,7 @@ public sealed partial class SettingsPage : Page
 
     private void BuildSections()
     {
-        foreach (var (name, card) in new (string, FrameworkElement)[] { ("Appearance", SecAppearance), ("Library", SecLibrary), ("Quick search", SecQuick), ("Sidebar", SecSidebar), ("Viewer", SecViewer), ("Engine", SecEngine), ("Folders", SecFolders), ("About", SecAbout) })
+        foreach (var (name, card) in new (string, FrameworkElement)[] { ("Appearance", SecAppearance), ("Library", SecLibrary), ("Quick search", SecQuick), ("Sidebar", SecSidebar), ("Viewer", SecViewer), ("Engine", SecEngine), ("Folders", SecFolders), ("Storage", SecStorage), ("About", SecAbout) })
         {
             var chip = new ToggleButton { Style = Ui.Style("GlassChip"), Padding = new Thickness(12, 5, 12, 5), CornerRadius = new CornerRadius(6), Content = new TextBlock { Text = name, FontSize = 12.5 } };
             var c = card;
@@ -162,10 +157,19 @@ public sealed partial class SettingsPage : Page
 
     // ---- Quick search shortcut: click, then press the new combination ----
     private bool _recording;
-    private void ShowHotkey() => HotkeyBtn.Content = (App.ActiveHotkey ?? St.QuickSearchHotkey).Replace("+", "  +  ");
+    private bool _recordingVoice;
+    private void ShowHotkey()
+    {
+        HotkeyBtn.Content = (App.ActiveHotkey ?? St.QuickSearchHotkey).Replace("+", "  +  ");
+        VoiceHotkeyBtn.Content = (App.ActiveVoiceHotkey ?? St.VoiceHotkey).Replace("+", "  +  ");
+    }
+    private void VoiceHotkey_Click(object sender, RoutedEventArgs e)
+    {
+        _recording = true; _recordingVoice = true; VoiceHotkeyBtn.Content = "Press the new shortcut..."; HotkeyNote.Visibility = Visibility.Collapsed;
+    }
     private void Hotkey_Click(object sender, RoutedEventArgs e)
     {
-        _recording = true; HotkeyBtn.Content = "Press the new shortcut..."; HotkeyNote.Visibility = Visibility.Collapsed;
+        _recording = true; _recordingVoice = false; HotkeyBtn.Content = "Press the new shortcut..."; HotkeyNote.Visibility = Visibility.Collapsed;
     }
     private void Hotkey_Lost(object sender, RoutedEventArgs e) { _recording = false; ShowHotkey(); }
     private void Hotkey_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
@@ -187,7 +191,7 @@ public sealed partial class SettingsPage : Page
         parts.Add(name);
         var combo = string.Join("+", parts);
         _recording = false;
-        if (App.SetHotkey(combo)) { St.QuickSearchHotkey = combo; Save(); HotkeyNote.Visibility = Visibility.Collapsed; }
+        if (_recordingVoice ? App.SetVoiceHotkey(combo) : App.SetHotkey(combo)) { if (_recordingVoice) St.VoiceHotkey = combo; else St.QuickSearchHotkey = combo; Save(); HotkeyNote.Visibility = Visibility.Collapsed; }
         else { HotkeyNote.Text = $"{combo.Replace("+", " + ")} is already used by another app. Pick a different one."; HotkeyNote.Visibility = Visibility.Visible; }
         ShowHotkey();
     }
@@ -298,6 +302,22 @@ public sealed partial class SettingsPage : Page
     private Microsoft.UI.Xaml.DispatcherTimer? _glassSave;
     private void GlassSaveTick(object? s, object e) { _glassSave?.Stop(); Save(); }
 
+    private void GlassSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        St.Glass = GlassSwitch.IsOn; GlassSlider.IsEnabled = St.Glass; Save(); App.Window?.ApplyGlass();
+    }
+
+    private void ShowVoiceNote() => VoiceEngineNote.Text = St.VoiceEngine == "windows"
+        ? "Windows reads your voice, with no download. Windows may send the audio to Microsoft (needs Online speech recognition on)."
+        : "Whisper reads your voice on this PC, so nothing is uploaded. One-time download of about 145 MB.";
+
+    private void VoiceEngine_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready) return;
+        St.VoiceEngine = VoiceEngineBox.SelectedIndex == 1 ? "windows" : "whisper"; Save(); ShowVoiceNote();
+    }
+
     private void Glass_Changed(object sender, RangeBaseValueChangedEventArgs e)
     {
         if (!_ready) return;
@@ -337,6 +357,62 @@ public sealed partial class SettingsPage : Page
     {
         if (!_ready) return;
         St.Volume = VolumeSlider.Value / 100; Save(); Labels(); ViewerPage.SetDefaultVolume(St.Volume);
+    }
+
+    private void SidebarStyle_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready || SidebarStyleChoice.SelectedItem is not RadioButton r) return;
+        St.SidebarStyle = (string)r.Tag; Save(); BuildOrder(); LibraryPage.Current?.ApplySections();
+    }
+
+    private void Ocr_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready || OcrChoice.SelectedItem is not RadioButton r) return;
+        St.OcrMode = (string)r.Tag; Save();
+    }
+
+    private void MediaOnly_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        St.OnlyPicturesVideos = MediaOnlySwitch.IsOn; FileQuery.DefaultMediaOnly = MediaOnlySwitch.IsOn; Save();
+    }
+
+    private void Updates_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        St.CheckUpdates = UpdatesSwitch.IsOn; Save();
+    }
+
+    private void ShowUpdate(UpdateInfo info)
+    {
+        UpdateStatus.Text = $"Version {info.Version} is available.";
+        UpdateInstallBtn.Content = Updater.ReadyMsi is not null ? "Restart to update" : Updater.Mode switch { InstallMode.Winget => "Update with winget", _ => "Download and install" };
+        if (Updater.ReadyMsi is not null) UpdateStatus.Text = $"Version {info.Version} is downloaded. It installs when you close File Mind, or now.";
+        UpdateInstallBtn.Visibility = Updater.Mode == InstallMode.Store ? Visibility.Collapsed : Visibility.Visible;
+        if (Updater.Mode == InstallMode.Store) UpdateStatus.Text += " The Microsoft Store will install it.";
+    }
+
+    private async void UpdateCheck_Click(object sender, RoutedEventArgs e)
+    {
+        UpdateCheckBtn.IsEnabled = false; UpdateStatus.Text = "Checking…";
+        try
+        {
+            var info = await Updater.CheckAsync(true);
+            if (info is null) { UpdateStatus.Text = $"File Mind {Updater.CurrentVersion} is the latest version (or GitHub could not be reached)."; UpdateInstallBtn.Visibility = Visibility.Collapsed; }
+            else ShowUpdate(info);
+        }
+        finally { UpdateCheckBtn.IsEnabled = true; }
+    }
+
+    private async void UpdateInstall_Click(object sender, RoutedEventArgs e)
+    {
+        if (Updater.ReadyMsi is not null) { Updater.RestartToUpdate(); return; }
+        if (Updater.Pending is not { } info) return;
+        UpdateInstallBtn.IsEnabled = false;
+        var progress = new Progress<double>(p => UpdateStatus.Text = $"Downloading… {p:P0}");
+        try { await Updater.InstallAsync(info, progress); }
+        catch (Exception ex) { App.Log("update-install", ex, ex.Message); UpdateStatus.Text = ex.Message; }
+        finally { UpdateInstallBtn.IsEnabled = true; }
     }
 
     private void Reset_Click(object sender, RoutedEventArgs e)
@@ -385,7 +461,14 @@ public sealed partial class SettingsPage : Page
         }
         catch (Exception ex) { FileMind.Core.Diag.Log("Settings.folders", ex); }
 
-        About.Text = $"File Mind {typeof(SettingsPage).Assembly.GetName().Version?.ToString(3)} (native)\nData: {rt.Paths.Root}";
+        About.Text = $"File Mind {Updater.CurrentVersion} (native)\nData: {rt.Paths.Root}\nInstalled as: {Updater.Mode switch { InstallMode.Store => "Microsoft Store (the Store updates it)", InstallMode.Winget => "winget", InstallMode.Msi => "installer (updates itself)", _ => "unzipped folder" }}";
+        UpdatesSwitch.IsOn = rt.Settings.CheckUpdates;
+        MediaOnlySwitch.IsOn = rt.Settings.OnlyPicturesVideos;
+        OcrChoice.SelectedIndex = rt.Settings.OcrMode switch { "all" => 1, "off" => 2, _ => 0 };
+        SidebarStyleChoice.SelectedIndex = rt.Settings.SidebarStyle == "classic" ? 1 : 0;
+        UpdateCheckBtn.IsEnabled = Updater.Available;
+        if (!Updater.Available) UpdateStatus.Text = "Updates are off while running from a source checkout.";
+        else if (Updater.Pending is { } p) ShowUpdate(p);
     }
 
     private async void Apply_Click(object sender, RoutedEventArgs e)
@@ -397,6 +480,46 @@ public sealed partial class SettingsPage : Page
         await App.Window!.RestartEngineAsync();
     }
 
-    private void OpenData_Click(object sender, RoutedEventArgs e) =>
-        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{AppRuntime.Current.Paths.Root}\"") { UseShellExecute = false });
+    // ---- Storage: what is kept on disk, how big, and what can be cleared ----
+    private async Task BuildStorageAsync()
+    {
+        var rt = AppRuntime.Current;
+        var (data, models, runtime, logs) = rt.StorageFolders();
+        var entries = StorageInfo.Describe(data, models, runtime, logs, rt.Paths.SettingsFile, AppContext.BaseDirectory.TrimEnd(System.IO.Path.DirectorySeparatorChar));
+        await Task.Run(() => StorageInfo.Measure(entries, data, rt.Paths.SettingsFile));
+        StorageList.Children.Clear();
+        StorageTotal.Text = $"In total about {StorageInfo.Format(entries.Sum(e => e.Bytes))}.";
+        foreach (var e in entries.Where(e => e.Bytes > 0 || e.Clearable))
+        {
+            var entry = e;
+            var row = new Grid { ColumnSpacing = 10, Padding = new Thickness(12, 9, 8, 9), CornerRadius = new CornerRadius(6), Background = Ui.Brush("GlassFillBrush") };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var text = new StackPanel { Spacing = 2 };
+            text.Children.Add(new TextBlock { Text = entry.Name });
+            text.Children.Add(new TextBlock { Text = entry.Purpose, Style = (Style)Resources["Helper"], TextWrapping = TextWrapping.Wrap });
+            text.Children.Add(new TextBlock { Text = entry.Path, Style = (Style)Resources["Helper"], IsTextSelectionEnabled = true, TextTrimming = TextTrimming.CharacterEllipsis, Opacity = 0.7 });
+            row.Children.Add(text);
+            var size = new TextBlock { Text = StorageInfo.Format(entry.Bytes), VerticalAlignment = VerticalAlignment.Center, MinWidth = 64, TextAlignment = TextAlignment.Right };
+            Grid.SetColumn(size, 1); row.Children.Add(size);
+            var open = new Button { Style = Ui.Style("GlassButton"), Content = "Open", Padding = new Thickness(12, 5, 12, 5), VerticalAlignment = VerticalAlignment.Center };
+            open.Click += (_, _) => { try { Process.Start(new ProcessStartInfo("explorer.exe", $"\"{entry.Path}\"") { UseShellExecute = false }); } catch (Exception ex) { App.Log("storage-open", ex, ex.Message); } };
+            Grid.SetColumn(open, 2); row.Children.Add(open);
+            if (entry.Clearable && entry.Bytes > 0)
+            {
+                var clear = new Button { Style = Ui.Style("GlassButton"), Content = "Clear", Padding = new Thickness(12, 5, 12, 5), VerticalAlignment = VerticalAlignment.Center };
+                clear.Click += async (_, _) =>
+                {
+                    var dlg = new ContentDialog { XamlRoot = XamlRoot, Title = $"Clear {entry.Name.ToLowerInvariant()}?", Content = $"This frees {StorageInfo.Format(entry.Bytes)}. {entry.ClearNote} Your own files are not touched.", PrimaryButtonText = "Clear", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
+                    if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+                    await Task.Run(() => StorageInfo.Clear(entry));
+                    await BuildStorageAsync();
+                };
+                Grid.SetColumn(clear, 3); row.Children.Add(clear);
+            }
+            StorageList.Children.Add(row);
+        }
+    }
 }

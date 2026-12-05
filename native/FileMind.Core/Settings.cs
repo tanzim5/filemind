@@ -18,8 +18,8 @@ public sealed class AppSettings
     public bool WinMax { get; set; }
     public double Transparency { get; set; } = 0.6;   // 0 solid … 1 most glass
     /// <summary>Colour theme key (see ThemeEngine) and the accent colour as #RRGGBB.</summary>
-    public string Theme { get; set; } = "paper";
-    public string Accent { get; set; } = "#FF5A1F";
+    public string Theme { get; set; } = "system";
+    public string Accent { get; set; } = "#D97757";
     /// <summary>Surface style: "frosted" (frosted glass, the default) or "liquid" (clearer, brighter glass with bright edges).</summary>
     public string Surface { get; set; } = "frosted";
     public double TileGap { get; set; } = 10;
@@ -27,14 +27,34 @@ public sealed class AppSettings
     public double Volume { get; set; } = 0.8;
     /// <summary>System-wide shortcut that opens the quick-search launcher.</summary>
     public string QuickSearchHotkey { get; set; } = "Ctrl+Shift+Space";
+    /// <summary>Opens Quick Search already listening: say "find me files from last week" and it searches.</summary>
+    public string VoiceHotkey { get; set; } = "Ctrl+Alt+Space";
+    /// <summary>"whisper" (on this PC, a one-time download of about 145 MB) or "windows" (Windows speech: no download, but Windows may send the audio to Microsoft).</summary>
+    public string VoiceEngine { get; set; } = "whisper";
+    /// <summary>The window is glass (the desktop shows through); off makes it solid.</summary>
+    public bool Glass { get; set; } = true;
     /// <summary>Closing the window keeps File Mind in the notification area so the shortcut keeps working.</summary>
     public bool KeepRunning { get; set; } = true;
-    /// <summary>Voice search: "local" (Whisper on this PC) or "windows" (Windows speech recognition).</summary>
-    public string VoiceEngine { get; set; } = "local";
     /// <summary>How hard indexing works the PC: "quiet" (one helper, gentle on fans), "balanced" or "fast".</summary>
     public string IndexSpeed { get; set; } = "balanced";
     /// <summary>Sidebar sections the person folded away (by key, e.g. "spaces" or "refine:Shape").</summary>
     public List<string> Collapsed { get; set; } = [];
+    /// <summary>Hide pictures and clips smaller than this many pixels (0 = show everything).</summary>
+    public int MinSide { get; set; }
+    /// <summary>Look for a newer version at start-up (at most once a day).</summary>
+    public bool CheckUpdates { get; set; } = true;
+    /// <summary>"slim" (the detailed filters sit behind a Filters button) or "classic" (every section in the left sidebar).</summary>
+    public string SidebarStyle { get; set; } = "slim";
+    /// <summary>The plain All page shows only pictures and videos (text, PDFs and sounds stay one tap away in the type tiles).</summary>
+    public bool OnlyPicturesVideos { get; set; } = true;
+    /// <summary>Read the text in pictures with Windows OCR: "off", "screens" (screenshots) or "all".</summary>
+    public string OcrMode { get; set; } = "screens";
+    public string? SkipVersion { get; set; }
+    /// <summary>The version the person was last told about (one quiet notice per version).</summary>
+    public string? NotifiedVersion { get; set; }
+    public long LastUpdateCheck { get; set; }
+    /// <summary>"short" or "long": which side of a picture the size is measured on.</summary>
+    public string MinSideMode { get; set; } = "short";
     /// <summary>Order of the Library's sidebar sections (keys, top to bottom). Empty means the default order.</summary>
     public List<string> SidebarOrder { get; set; } = [];
     /// <summary>Where the viewer shows similar files: "below" the file (default) or "side" (the Similar tab in the side panel).</summary>
@@ -42,10 +62,21 @@ public sealed class AppSettings
 
     public static AppSettings Load(AppPaths paths)
     {
-        try { return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(paths.SettingsFile)) ?? new(); }
-        catch { return new(); }
+        foreach (var file in new[] { paths.SettingsFile, paths.SettingsFile + ".bak" })
+        {
+            try { if (File.Exists(file) && JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(file)) is { } s) return s; }
+            catch { /* unreadable: try the previous copy */ }
+        }
+        return new();
     }
 
-    public void Save(AppPaths paths) =>
-        File.WriteAllText(paths.SettingsFile, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+    /// <summary>Writes to a temporary file and swaps it in, keeping the previous copy as .bak, so a crash never leaves half a file.</summary>
+    public void Save(AppPaths paths)
+    {
+        var json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
+        var tmp = paths.SettingsFile + ".tmp";
+        File.WriteAllText(tmp, json);
+        if (File.Exists(paths.SettingsFile)) File.Replace(tmp, paths.SettingsFile, paths.SettingsFile + ".bak");
+        else File.Move(tmp, paths.SettingsFile);
+    }
 }

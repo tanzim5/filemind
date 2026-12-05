@@ -77,12 +77,25 @@ public sealed class DiscoverResponse
     [JsonPropertyName("building")] public bool Building { get; set; }
 }
 
+public sealed class DupPick
+{
+    [JsonPropertyName("best")] public int Best { get; set; }
+    [JsonPropertyName("reason")] public string Reason { get; set; } = "";
+}
+
 public sealed class DuplicatesResponse
 {
     [JsonPropertyName("exact")] public List<List<FileItem>> Exact { get; set; } = [];
     [JsonPropertyName("visual")] public List<List<FileItem>> Visual { get; set; } = [];
+    /// <summary>For each group above (same order): which file to keep and why.</summary>
+    [JsonPropertyName("exact_info")] public List<DupPick> ExactInfo { get; set; } = [];
+    [JsonPropertyName("visual_info")] public List<DupPick> VisualInfo { get; set; } = [];
     [JsonPropertyName("total_exact")] public int TotalExact { get; set; }
     [JsonPropertyName("total_visual")] public int TotalVisual { get; set; }
+    /// <summary>True when the library changed since this scan was made.</summary>
+    [JsonPropertyName("stale")] public bool Stale { get; set; }
+    /// <summary>When the scan was made (Unix seconds).</summary>
+    [JsonPropertyName("scanned")] public double Scanned { get; set; }
 }
 
 public sealed class ProjectRef
@@ -102,6 +115,19 @@ public sealed class FileDetails
     [JsonPropertyName("proposed")] public string? Proposed { get; set; }
     [JsonPropertyName("meta")] public FileMeta? Meta { get; set; }
     [JsonPropertyName("swatches")] public List<SwatchShare> Swatches { get; set; } = [];
+    /// <summary>Text found inside the picture by OCR (empty when none or not read yet).</summary>
+    [JsonPropertyName("ocr")] public string Ocr { get; set; } = "";
+}
+
+public sealed class OcrPending
+{
+    [JsonPropertyName("files")] public List<OcrFile> Files { get; set; } = [];
+}
+
+public sealed class OcrFile
+{
+    [JsonPropertyName("id")] public int Id { get; set; }
+    [JsonPropertyName("path")] public string Path { get; set; } = "";
 }
 
 public sealed class FileMeta
@@ -123,6 +149,32 @@ public sealed class WaveData
 {
     [JsonPropertyName("peaks")] public List<double> Peaks { get; set; } = [];
     [JsonPropertyName("duration")] public double Duration { get; set; }
+}
+
+/// <summary>A moment inside a video or sound that matches a search: which file, from when to when, and how well.</summary>
+public sealed class MomentHit
+{
+    [JsonPropertyName("file_id")] public int FileId { get; set; }
+    [JsonPropertyName("start")] public double Start { get; set; }
+    [JsonPropertyName("end")] public double End { get; set; }
+    [JsonPropertyName("score")] public double Score { get; set; }
+    [JsonPropertyName("file")] public FileItem File { get; set; } = new();
+    public string TimeText => $"{TimeSpan.FromSeconds(Start):m\\:ss}–{TimeSpan.FromSeconds(End):m\\:ss}";
+}
+
+public sealed class MomentHits
+{
+    [JsonPropertyName("moments")] public List<MomentHit> Moments { get; set; } = [];
+}
+
+/// <summary>Progress of the background analysis of videos for moment search.</summary>
+public sealed class MomentQueue
+{
+    [JsonPropertyName("pending")] public int Pending { get; set; }
+    [JsonPropertyName("total")] public int Total { get; set; }
+    [JsonPropertyName("done")] public int Done { get; set; }
+    [JsonPropertyName("current")] public string? Current { get; set; }
+    [JsonPropertyName("running")] public bool Running { get; set; }
 }
 
 public sealed class MomentSegment
@@ -175,12 +227,4 @@ public sealed class IdeaEntry
 public sealed class IdeasResponse
 {
     [JsonPropertyName("ideas")] public List<IdeaEntry> Ideas { get; set; } = [];
-}
-
-/// <summary>A spoken search: the id to search with, how long it was, and words it sounds close to.</summary>
-public sealed class VoiceResult
-{
-    [JsonPropertyName("id")] public string Id { get; set; } = "";
-    [JsonPropertyName("secs")] public double Secs { get; set; }
-    [JsonPropertyName("hint")] public List<string> Hint { get; set; } = [];
 }

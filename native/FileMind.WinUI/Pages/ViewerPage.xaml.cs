@@ -105,6 +105,34 @@ public sealed partial class ViewerPage : Page
             Entry("Show in Explorer", "", () => Reveal_Click(this, new RoutedEventArgs()));
             Entry("Export", "", () => Export_Click(this, new RoutedEventArgs()));
             ctx.Items.Add(new MenuFlyoutSeparator());
+            if (_item.Seq is not null)
+            {
+                var speed = new MenuFlyoutSubItem { Text = "Playback speed", Icon = new FontIcon { Glyph = "\uE916" } };
+                foreach (var f in new[] { 12.0, 23.976, 24.0, 25.0, 30.0, 60.0 })
+                {
+                    var fps = f; var id = _item.Id;
+                    var m = new ToggleMenuFlyoutItem { Text = $"{fps:0.###} fps", IsChecked = Math.Abs((_item.Fps ?? 24) - fps) < 0.01 };
+                    m.Click += async (_, _) =>
+                    {
+                        try { await Api.SetSequenceFpsAsync(id, fps); _item.Fps = fps; _item.Duration = _item.Seq.Count / fps; Teardown(); MediaHost.Children.Clear(); _ = BuildSequenceAsync(); }
+                        catch (Exception ex) { App.Log("viewer-sequence", ex, ex.Message); }
+                    };
+                    speed.Items.Add(m);
+                }
+                ctx.Items.Add(speed);
+            }
+            var label = new MenuFlyoutSubItem { Text = "Colour label", Icon = new FontIcon { Glyph = "" } };
+            foreach (var (name, title, hex) in LabelInfo.All)
+            {
+                var on = _item.Label == name; var n = name;
+                var li = new ToggleMenuFlyoutItem { Text = title, IsChecked = on, Icon = new FontIcon { Glyph = "●", Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, Convert.ToByte(hex[1..3], 16), Convert.ToByte(hex[3..5], 16), Convert.ToByte(hex[5..7], 16))) } };
+                li.Click += async (_, _) => { try { await Api.SetLabelAsync([_item.Id], on ? null : n); _item.Label = on ? null : n; } catch (Exception ex) { App.Log("viewer-label", ex, ex.Message); } };
+                label.Items.Add(li);
+            }
+            var noLabel = new MenuFlyoutItem { Text = "No label" };
+            noLabel.Click += async (_, _) => { try { await Api.SetLabelAsync([_item.Id], null); _item.Label = null; } catch (Exception ex) { App.Log("viewer-label", ex, ex.Message); } };
+            label.Items.Add(noLabel); ctx.Items.Add(label);
+            ctx.Items.Add(new MenuFlyoutSeparator());
             Entry("Previous file", "", () => Prev_Click(this, new RoutedEventArgs()), "Ctrl+←");
             Entry("Next file", "", () => Next_Click(this, new RoutedEventArgs()), "Ctrl+→");
             ctx.Closed += (_, _) => Focus(FocusState.Programmatic);
@@ -138,6 +166,7 @@ public sealed partial class ViewerPage : Page
             var i = -1;
             for (var k = 0; k < _siblings.Count; k++) if (_siblings[k].Id == r.Item.Id) { i = k; break; }
             if (i < 0) { _siblings = [r.Item]; i = 0; }
+            _openAt = r.StartAt is { } a && r.EndAt is { } b ? (a, b) : null;      // from a "moment" search result
             Show(i);
         }
     }
@@ -231,6 +260,7 @@ public sealed partial class ViewerPage : Page
 
     // ---- Trim marks and export ----
     private double? _in, _out;
+    private (double From, double To)? _openAt;
 
     /// <summary>Screenshot helper: marks a short range on the playing clip.</summary>
     public void DevExport() { DevTrim(); _ = ExportAsync(); }
@@ -391,7 +421,7 @@ public sealed partial class ViewerPage : Page
             PageStack.Padding = on ? new Thickness(0) : new Thickness(20, 66, 20, 40);
             StageCard.CornerRadius = new CornerRadius(on ? 0 : 8); StageCard.BorderThickness = new Thickness(on ? 0 : 1);
             DetailsCard.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
-            MoreSection.Visibility = on || _side ? Visibility.Collapsed : Visibility.Visible;
+            MoreSection.Visibility = on || _side || IsPdf ? Visibility.Collapsed : Visibility.Visible;
             Scroll.ChangeView(null, 0, null, true);
             FitStage();
         }
@@ -399,11 +429,14 @@ public sealed partial class ViewerPage : Page
     }
 
     /// <summary>The stage and the panel beside it fill the window under the bar, leaving the heading of More like this in view below.</summary>
+    /// <summary>A PDF gets the whole middle of the page: no "More like this" under it.</summary>
+    private bool IsPdf => _item is { Kind: "doc" } && _item.Ext.Equals(".pdf", StringComparison.OrdinalIgnoreCase);
+
     private void FitStage()
     {
         var h = Scroll.ActualHeight;
         if (h < 100) return;
-        var v = _full ? h : Math.Clamp(h - 150, 520, 760);
+        var v = _full ? h : IsPdf ? Math.Max(h - 110, 420) : Math.Clamp(h - 150, 520, 760);     // a PDF reader takes the whole middle
         StageCard.Height = DetailsCard.Height = v;
     }
 
@@ -455,7 +488,7 @@ public sealed partial class ViewerPage : Page
         var timed = _item.Kind is "video" or "audio";
         ZoomPill.Visibility = _item.Kind == "image" ? Visibility.Visible : Visibility.Collapsed;
         TransportPill.Visibility = timed ? Visibility.Visible : Visibility.Collapsed;
-        StageHost.Margin = new Thickness(24, 24, 24, visual || timed ? 88 : 24);
+        StageHost.Margin = new Thickness(24, 24, 24, 88);            // the same for every kind, so stepping through files never shifts the stage
         _copyFrameItem.Visibility = visual ? Visibility.Visible : Visibility.Collapsed;
         ToolsPill.Visibility = visual || timed ? Visibility.Visible : Visibility.Collapsed;
         var isVideo = _item.Kind == "video";
@@ -468,6 +501,8 @@ public sealed partial class ViewerPage : Page
         _in = _out = null; PaintTrim();
         _speed = 1; SpeedText.Text = "1×";
 
+        MoreSection.Visibility = _full || _side || IsPdf ? Visibility.Collapsed : Visibility.Visible;
+        FitStage();
         try { BuildStage(); } catch (Exception ex) { App.Log("viewer-stage", ex, ex.Message); ShowStageMessage("This file can't be previewed here."); }
         BuildDetails();
         _ = LoadInfoAsync(_cts.Token);
@@ -505,6 +540,7 @@ public sealed partial class ViewerPage : Page
             // so no frame is being rendered from a player that is already gone.
             foreach (var child in MediaHost.Children.OfType<MediaPlayerElement>()) child.SetMediaPlayer(null);
             MediaHost.Children.Clear();
+            StageHost.Margin = new Thickness(24, 24, 24, 88);
             if (old is not null)
             {
                 old.Pause();
@@ -531,6 +567,7 @@ public sealed partial class ViewerPage : Page
         switch (_item.Kind)
         {
             case "image": BuildImage(); break;
+            case "video" when _item.Seq is not null: _ = BuildSequenceAsync(); break;
             case "video": BuildVideo(); break;
             case "audio": BuildAudio(); break;
             case "doc" when _item.Ext.Equals(".pdf", StringComparison.OrdinalIgnoreCase): BuildPdf(); break;
@@ -542,34 +579,122 @@ public sealed partial class ViewerPage : Page
         }
     }
 
-    /// <summary>PDF pages drawn by Windows itself, one under another, a few at a time so a long file opens at once.</summary>
+    /// <summary>PDF pages drawn by Windows itself, as whole pages in one continuous scroll. Every page has a placeholder of its
+    /// true shape (A4 stays A4), and only the pages near the window are rendered, so a 500-page file opens at once.</summary>
     private async void BuildPdf()
     {
-        var pages = new StackPanel { Spacing = 14, HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(16, 6, 16, 18) };
-        var sv = new ScrollViewer { Content = pages, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalAlignment = HorizontalAlignment.Stretch };
-        MediaHost.Children.Add(sv);
+        var pages = new StackPanel { Spacing = 16, HorizontalAlignment = HorizontalAlignment.Center, Padding = new Thickness(0, 16, 0, 24) };
+        var sv = new ScrollViewer { Content = pages, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var counter = new TextBlock { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
+        var mode = new Button { Style = Ui.Style("GlassButton"), Padding = new Thickness(10, 5, 10, 5), Content = new TextBlock { Text = "Fit width", FontSize = 12.5 } };
+        var pill = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Padding = new Thickness(14, 4, 6, 4), CornerRadius = new CornerRadius(8), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 12, 0, 0), Background = Ui.Brush("ToolbarGlassBrush"), BorderBrush = Ui.Brush("GlassStrokeBrush"), BorderThickness = new Thickness(1), Translation = new System.Numerics.Vector3(0, 0, 24), Shadow = new ThemeShadow() };
+        pill.Children.Add(counter); pill.Children.Add(mode);
+        var host = new Grid(); host.Children.Add(sv); host.Children.Add(pill);
+        MediaHost.Children.Add(host);
+        StageHost.Margin = new Thickness(24, 24, 24, 16);      // no control bar under a PDF: the pages use the whole stage
         var ct = _cts.Token;
         try
         {
             var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(_item.Path);
             var doc = await Windows.Data.Pdf.PdfDocument.LoadFromFileAsync(file);
-            var count = (int)Math.Min(doc.PageCount, 40);
-            for (var i = 0; i < count && !ct.IsCancellationRequested; i++)
+            var n = (int)doc.PageCount;
+            // The true shape of every page, so the scroll bar and the page counter are right from the start.
+            var aspect = await Task.Run(() =>
             {
-                using var page = doc.GetPage((uint)i);
-                using var ms = new Windows.Storage.Streams.InMemoryRandomAccessStream();
-                var w = 1100.0;
-                await page.RenderToStreamAsync(ms, new Windows.Data.Pdf.PdfPageRenderOptions { DestinationWidth = (uint)w, DestinationHeight = (uint)(w * page.Size.Height / Math.Max(page.Size.Width, 1)), BackgroundColor = Colors.White });
-                var bmp = new BitmapImage();
-                await bmp.SetSourceAsync(ms);
-                if (ct.IsCancellationRequested) return;
-                pages.Children.Add(new Border
+                var a = new double[n]; var last = 1.414;
+                for (var i = 0; i < n; i++)
                 {
-                    MaxWidth = 880, HorizontalAlignment = HorizontalAlignment.Center, Background = new SolidColorBrush(Colors.White), CornerRadius = new CornerRadius(2),
-                    Child = new Image { Source = bmp, Stretch = Stretch.Uniform }
-                });
+                    try { using var p = doc.GetPage((uint)i); last = p.Size.Height / Math.Max(p.Size.Width, 1); } catch { }
+                    a[i] = last;
+                }
+                return a;
+            }, ct);
+            if (ct.IsCancellationRequested) return;
+
+            var cells = new Border[n]; var drawn = new bool[n]; var wide = false;       // opens showing each whole page
+            var gate = new SemaphoreSlim(1, 1); var epoch = 0;
+            for (var i = 0; i < n; i++)
+            {
+                cells[i] = new Border { Background = new SolidColorBrush(Colors.White), HorizontalAlignment = HorizontalAlignment.Center, BorderBrush = Ui.Brush("GlassStrokeBrush"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3) };
+                pages.Children.Add(cells[i]);
             }
-            if (doc.PageCount > count) pages.Children.Add(new TextBlock { Text = $"Showing the first {count} of {doc.PageCount} pages.", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, Foreground = Ui.Brush("GlassTextTertiaryBrush") });
+
+            double CellWidth(int i)
+            {
+                var vw = Math.Max(sv.ViewportWidth - 40, 200); var vh = Math.Max(sv.ViewportHeight - 40, 200);
+                var w = wide ? Math.Min(vw, 1100) : Math.Min(vw, vh / aspect[i]);       // fit the width, or fit the whole page in the window
+                return Math.Max(w * _pdfZoom, 120);
+            }
+
+            void Clear(int i) { if (cells[i].Child is Image im) im.Source = null; cells[i].Child = null; drawn[i] = false; }
+
+            void Layout()
+            {
+                epoch++;
+                for (var i = 0; i < n; i++)
+                {
+                    var w = CellWidth(i);
+                    cells[i].Width = w; cells[i].Height = w * aspect[i];
+                    if (drawn[i]) Clear(i);
+                }
+                _ = Refresh();
+            }
+
+            async Task Draw(int i)
+            {
+                var my = epoch;
+                await gate.WaitAsync();
+                try
+                {
+                    if (ct.IsCancellationRequested || my != epoch || drawn[i]) return;
+                    using var page = doc.GetPage((uint)i);
+                    using var ms = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+                    var scale = XamlRoot?.RasterizationScale ?? 1.0;
+                    var px = (uint)Math.Min(2400, Math.Max(200, cells[i].Width * scale));
+                    await page.RenderToStreamAsync(ms, new Windows.Data.Pdf.PdfPageRenderOptions { DestinationWidth = px, DestinationHeight = (uint)(px * aspect[i]), BackgroundColor = Colors.White });
+                    var bmp = new BitmapImage(); await bmp.SetSourceAsync(ms);
+                    if (ct.IsCancellationRequested || my != epoch) return;
+                    cells[i].Child = new Image { Source = bmp, Stretch = Stretch.Uniform }; drawn[i] = true;
+                }
+                finally { gate.Release(); }
+            }
+
+            async Task Refresh()
+            {
+                if (ct.IsCancellationRequested) return;
+                var vh = sv.ViewportHeight; var first = -1;
+                for (var i = 0; i < n; i++)
+                {
+                    var top = cells[i].TransformToVisual(sv).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+                    var bottom = top + cells[i].Height;
+                    if (first < 0 && bottom > vh * 0.3) first = i;
+                    var near = bottom > -vh && top < vh * 2;                   // a screen above and below
+                    var far = bottom < -vh * 3 || top > vh * 4;
+                    if (far && drawn[i]) Clear(i);
+                    else if (near && !drawn[i]) await Draw(i);
+                }
+                counter.Text = $"Page {Math.Max(first, 0) + 1} of {n}";
+            }
+
+            var debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+            debounce.Tick += (_, _) => { debounce.Stop(); Layout(); };
+            sv.SizeChanged += (_, _) => { debounce.Stop(); debounce.Start(); };
+            sv.ViewChanged += (_, e) => { if (!e.IsIntermediate) _ = Refresh(); };
+            sv.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, e) =>
+            {
+                if (!e.KeyModifiers.HasFlag(Windows.System.VirtualKeyModifiers.Control)) return;      // Ctrl + wheel zooms the pages
+                var d = e.GetCurrentPoint(sv).Properties.MouseWheelDelta;
+                _pdfZoom = Math.Clamp(_pdfZoom * (d > 0 ? 1.15 : 1 / 1.15), 0.5, 3); ZoomText.Text = $"{Math.Round(_pdfZoom * 100)}%";
+                debounce.Stop(); debounce.Start(); e.Handled = true;
+            }), true);
+            mode.Click += (_, _) =>
+            {
+                wide = !wide; _pdfZoom = 1; ZoomText.Text = "100%";
+                ((TextBlock)mode.Content).Text = wide ? "Whole page" : "Fit width";
+                Layout(); sv.ChangeView(0, 0, null, true);
+            };
+            sv.Loaded += (_, _) => Layout();
+            if (sv.IsLoaded) Layout();
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -578,8 +703,9 @@ public sealed partial class ViewerPage : Page
             if (!ct.IsCancellationRequested) ShowStageMessage("This PDF can't be shown here. Use Open to view it in its own app.");
         }
     }
+    private double _pdfZoom = 1;
 
-    /// <summary>The start of a text, Markdown or code file, selectable, in a quiet page-like panel.</summary>
+    /// <summary>The start of a text or code file, selectable, in a quiet page-like panel.</summary>
     private async void BuildText()
     {
         var box = new TextBlock { FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 13, LineHeight = 21, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
@@ -650,11 +776,39 @@ public sealed partial class ViewerPage : Page
         MediaHost.Children.Add(sv);
     }
 
+    /// <summary>A numbered image sequence plays as a small preview video, made the first time it is opened.</summary>
+    private async Task BuildSequenceAsync()
+    {
+        var ct = _cts.Token; var id = _item.Id;
+        ShowStageMessage($"Preparing the preview of {_item.Seq!.Count:N0} frames…");
+        try
+        {
+            await Api.PrepareSequenceAsync(id, ct);
+            if (ct.IsCancellationRequested || _item.Id != id) return;
+            MediaHost.Children.Clear();
+            BuildVideo();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            App.Log("viewer-sequence", ex, ex.Message);
+            if (!ct.IsCancellationRequested) ShowStageMessage("This sequence can't be previewed here. " + ex.Message);
+        }
+    }
+
     private void BuildVideo()
     {
         _volume = 0.5;      // a video always opens at half volume
         var player = new MediaPlayer { Volume = _volume, AutoPlay = true, IsLoopingEnabled = true, Source = MediaSource.CreateFromUri(Api.FileUri(_item.Id)) };
         _player = player;
+        if (_openAt is { } at)
+        {
+            _openAt = null;                                            // seek to the moment and mark it, so Export saves just that clip
+            player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(() =>
+            {
+                try { player.PlaybackSession.Position = TimeSpan.FromSeconds(at.From); MarkRange(at.From, at.To); } catch (Exception) { }
+            });
+        }
         var element = new MediaPlayerElement { AreTransportControlsEnabled = false, Stretch = Stretch.Uniform, AutoPlay = true, Background = new SolidColorBrush(Colors.Transparent), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         element.SetMediaPlayer(player);
         // The player paints black wherever the picture does not reach, so the element is sized to the picture itself: no bars.
@@ -974,7 +1128,8 @@ public sealed partial class ViewerPage : Page
         if (w > 0 && h > 0) two.Add($"{w:N0}×{h:N0}");
         if (_item.Duration is > 0) two.Add(Clock(_item.Duration.Value));
         if (_item.Fps is > 0) two.Add($"{_item.Fps:0.#} fps");
-        if (!string.IsNullOrEmpty(_item.Codec)) two.Add(_item.Codec!.ToUpperInvariant());
+        if (_item.Seq is not null) two.Add(_item.Seq.Summary);
+        else if (!string.IsNullOrEmpty(_item.Codec)) two.Add(_item.Codec!.ToUpperInvariant());
         var p = new StackPanel { Spacing = 2 };
         p.Children.Add(new TextBlock { Text = string.Join(" · ", one.Where(s => s.Length > 0)), FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Brush("GlassTextPrimaryBrush") });
         if (two.Count > 0) p.Children.Add(new TextBlock { Text = string.Join(" · ", two), FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
@@ -1082,6 +1237,12 @@ public sealed partial class ViewerPage : Page
                 wrap.Children.Add(chip);
             }
             _slot.Children.Add(wrap);
+        }
+
+        if (info.Ocr.Length > 0)
+        {
+            _slot.Children.Add(Header("text", "Text in the picture", "read on this PC"));
+            _slot.Children.Add(new TextBlock { Text = info.Ocr.Length > 1200 ? info.Ocr[..1200] + "…" : info.Ocr, FontSize = 12.5, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
         }
 
         // Colours sit right under the tags; a tap searches by that colour, like the Library's colour filter.
@@ -1334,7 +1495,7 @@ public sealed partial class ViewerPage : Page
             SimilarScroll.Content = null;
             if (!MoreBelowHost.Children.Contains(More)) MoreBelowHost.Children.Add(More);
             More.Margin = new Thickness(0);
-            MoreSection.Visibility = Visibility.Visible;
+            MoreSection.Visibility = IsPdf ? Visibility.Collapsed : Visibility.Visible;
             TabBar.Visibility = Visibility.Collapsed;
             FitMoreColumns();
         }
