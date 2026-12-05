@@ -28,10 +28,10 @@ public sealed class GlassBackdrop : SystemBackdrop
         try
         {
             c.Kind = DesktopAcrylicKind.Thin;
-            c.TintColor = _dark ? Windows.UI.Color.FromArgb(255, 0x0B, 0x0C, 0x10) : Windows.UI.Color.FromArgb(255, 0xF5, 0xF5, 0xF7);
-            c.TintOpacity = _dark ? 0.10f : 0.08f;
-            c.LuminosityOpacity = _dark ? 0.55f : 0.72f;
-            c.FallbackColor = _dark ? Windows.UI.Color.FromArgb(255, 0x10, 0x11, 0x16) : Windows.UI.Color.FromArgb(255, 0xF3, 0xF3, 0xF5);
+            c.TintColor = _dark ? Windows.UI.Color.FromArgb(255, 0x1F, 0x1E, 0x1D) : Windows.UI.Color.FromArgb(255, 0xF5, 0xF4, 0xEE);
+            c.TintOpacity = _dark ? 0.12f : 0.10f;
+            c.LuminosityOpacity = _dark ? 0.60f : 0.75f;
+            c.FallbackColor = _dark ? Windows.UI.Color.FromArgb(255, 0x1F, 0x1E, 0x1D) : Windows.UI.Color.FromArgb(255, 0xF5, 0xF4, 0xEE);
         }
         catch (Exception ex) { App.Log("backdrop", ex, ex.Message); }
     }

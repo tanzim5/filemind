@@ -136,21 +136,21 @@ public static class ThemeEngine
             if (!Liquid) foreach (var gs in eg.GradientStops) gs.Color = Windows.UI.Color.FromArgb(0, 255, 255, 255);
             else if (p.Dark)
             {
-                eg.GradientStops[0].Color = Windows.UI.Color.FromArgb(0x90, 255, 255, 255);
-                eg.GradientStops[1].Color = Windows.UI.Color.FromArgb(0x28, 255, 255, 255);
-                eg.GradientStops[2].Color = Windows.UI.Color.FromArgb(0x14, 255, 255, 255);
+                eg.GradientStops[0].Color = Windows.UI.Color.FromArgb(0x47, 255, 255, 255);   // 28 % white where light catches the top
+                eg.GradientStops[1].Color = Windows.UI.Color.FromArgb(0x0F, 255, 255, 255);
+                eg.GradientStops[2].Color = Windows.UI.Color.FromArgb(0x1A, 255, 255, 255);
             }
             else
             {
-                eg.GradientStops[0].Color = Windows.UI.Color.FromArgb(0xFF, 255, 255, 255);
-                eg.GradientStops[1].Color = Windows.UI.Color.FromArgb(0x16, 0, 0, 0);
-                eg.GradientStops[2].Color = Windows.UI.Color.FromArgb(0x26, 0, 0, 0);
+                eg.GradientStops[0].Color = Windows.UI.Color.FromArgb(0xB3, 255, 255, 255);
+                eg.GradientStops[1].Color = Windows.UI.Color.FromArgb(0x0F, 0, 0, 0);
+                eg.GradientStops[2].Color = Windows.UI.Color.FromArgb(0x1A, 0, 0, 0);
             }
         }
         // The faint inner highlight along the top of floating pills (liquid only; transparent otherwise).
         if (Application.Current.Resources.TryGetValue("LiquidSheenBrush", out var shv) && shv is LinearGradientBrush sh && sh.GradientStops.Count == 2)
         {
-            sh.GradientStops[0].Color = Windows.UI.Color.FromArgb(Liquid ? (p.Dark ? (byte)0x34 : (byte)0xA0) : (byte)0, 255, 255, 255);
+            sh.GradientStops[0].Color = Windows.UI.Color.FromArgb(Liquid ? (p.Dark ? (byte)0x1A : (byte)0x59) : (byte)0, 255, 255, 255);
             sh.GradientStops[1].Color = Windows.UI.Color.FromArgb(0, 255, 255, 255);
         }
         Set("DividerBrush", p.Dark ? C("#3A3936") : C("#E8E6DC"));
@@ -188,9 +188,9 @@ public static class ThemeEngine
             if (Liquid)
             {
                 // Much more of the blurred scene shows through (low tint) while the luminosity layer keeps text legible.
-                glass.TintColor = p.Dark ? Lift(surf, 22) : C("#FFFFFF");
-                glass.TintOpacity = p.Dark ? 0.40 : 0.46;
-                glass.TintLuminosityOpacity = p.Dark ? 0.86 : 0.94;
+                glass.TintColor = p.Dark ? C("#262624") : C("#FAF9F5");
+                glass.TintOpacity = p.Dark ? 0.55 : 0.60;
+                glass.TintLuminosityOpacity = p.Dark ? 0.85 : 0.90;
             }
         }
     }
