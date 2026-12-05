@@ -30,8 +30,8 @@
             <local:LineIcon Kind="check" Size="13" Foreground="White" Visibility="{x:Bind RingVisibleCheck, Mode=OneWay}"/>
           </Grid>
         </Border>
-        <Border BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1" CornerRadius="8" IsHitTestVisible="False"/>
-        <Border BorderBrush="{StaticResource AccentBrush}" BorderThickness="2.5" CornerRadius="8" IsHitTestVisible="False"
+        <Border BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1" CornerRadius="6" IsHitTestVisible="False"/>
+        <Border BorderBrush="{StaticResource AccentBrush}" BorderThickness="2.5" CornerRadius="6" IsHitTestVisible="False"
                 Visibility="{x:Bind RingVisible, Mode=OneWay}"/>
       </Grid>
     </DataTemplate>
@@ -55,13 +55,8 @@
             </StackPanel>
 
             <StackPanel x:Name="SecLabels" Spacing="8">
-              <TextBlock Text="Labels" Style="{StaticResource SectionLabel}" VerticalAlignment="Center"/>
+              <TextBlock Text="Favourites &amp; labels" Style="{StaticResource SectionLabel}" VerticalAlignment="Center"/>
               <local:WrapPanel x:Name="LabelChips" Columns="2" Spacing="6"/>
-            </StackPanel>
-
-            <StackPanel x:Name="SecSources" Spacing="8">
-              <TextBlock Text="Sources" Style="{StaticResource SectionLabel}"/>
-              <local:WrapPanel x:Name="SourceChips" Columns="2" Spacing="6"/>
             </StackPanel>
 
             <StackPanel x:Name="SecColours" Spacing="8">
@@ -81,15 +76,6 @@
             <StackPanel x:Name="SecMoods" Spacing="8">
               <TextBlock Text="Looks &amp; moods" Style="{StaticResource SectionLabel}"/>
               <local:WrapPanel x:Name="MoodChips" Columns="2" Spacing="6"/>
-            </StackPanel>
-
-            <StackPanel x:Name="SecSpaces" Spacing="8">
-              <Grid>
-                <TextBlock Text="Spaces" Style="{StaticResource SectionLabel}" VerticalAlignment="Center"/>
-                <Button Style="{StaticResource GlassButton}" HorizontalAlignment="Right" Padding="6,1" CornerRadius="4" Click="NewSpace_Click" ToolTipService.ToolTip="New space">
-                  <local:LineIcon Kind="plus" Size="11"/></Button>
-              </Grid>
-              <StackPanel x:Name="SpaceList" Spacing="2"/>
             </StackPanel>
 
             <StackPanel x:Name="SecDetails" Spacing="8">
@@ -185,7 +171,7 @@
         <!-- Floating bar for whatever is ticked: icons with short labels on frosted glass -->
         <Border x:Name="ActionBar" Visibility="Collapsed" CornerRadius="8" Padding="10,7" Translation="0,0,24"
                 HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,22"
-                Background="{StaticResource ToolbarGlassBrush}" BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1">
+                Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource FieldBorderBrush}" BorderThickness="1">
           <Border.Shadow><ThemeShadow/></Border.Shadow>
           <StackPanel Orientation="Horizontal" Spacing="4">
             <TextBlock x:Name="SelCount" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" Margin="6,0,8,0"/>
@@ -331,7 +317,7 @@
     </Grid>
 
     <!-- Row 2 of the bar: the page title with its counts, the active filters, and indexing progress. -->
-    <Border x:Name="TopBand" VerticalAlignment="Top" Margin="0,54,0,0" MinHeight="36" Background="{StaticResource ToolbarGlassBrush}" Padding="12,0,12,0" SizeChanged="TopBand_SizeChanged">
+    <Border x:Name="TopBand" VerticalAlignment="Top" Margin="0,54,0,0" MinHeight="36" Background="{StaticResource ToolbarGlassBrush}" BorderBrush="{StaticResource DividerBrush}" BorderThickness="0,0,0,1" Padding="12,0,12,0" SizeChanged="TopBand_SizeChanged">
       <Grid ColumnSpacing="14" MinHeight="36">
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <TextBlock x:Name="PageTitle" Text="Library" Style="{StaticResource TitleText}" FontSize="24" VerticalAlignment="Center" Margin="0,0,0,3"/>

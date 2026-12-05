@@ -14,7 +14,6 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        SystemBackdrop = Backdrop(ThemeEngine.Find(AppRuntime.Current.Settings.Theme));
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
@@ -29,7 +28,8 @@ public sealed partial class MainWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "filemind.ico"));
         RestorePlacement();
         AddShortcuts();
-        ApplyGlass();
+        BuildRail();
+        ApplyTheme();
         // The only accelerators are Ctrl+digits, Alt+arrows and Esc; none of them should pop a key-name tooltip over the page.
         Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
 
@@ -46,12 +46,13 @@ public sealed partial class MainWindow : Window
         _ui.ColorValuesChanged += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
             var st = AppRuntime.Current.Settings;
-            if (st.Theme == "system" || st.Accent == "system") ApplyGlass();
+            if (st.Theme == "system" || st.Accent == "system") ApplyTheme();
         });
         ContentFrame.Navigated += (_, e) =>
         {
             SyncRail(e.SourcePageType);
-            Pages.Anim.In(e.Content as UIElement, 150, 10);
+            // Only our own history exists: the frame keeps no back stack of its own.
+            ContentFrame.BackStack.Clear(); ContentFrame.ForwardStack.Clear();
             SetActions(null);              // the new page puts its own buttons in the bar once it has loaded
             SetCenter(null);
             SyncNav();
@@ -109,8 +110,8 @@ public sealed partial class MainWindow : Window
     /// <summary>Keeps the back and forward buttons in step with what Back would do right now.</summary>
     public void SyncNav()
     {
-        var back = SettingsScrim.Visibility == Visibility.Visible || (ContentFrame.Content is Pages.LibraryPage lp && lp.CanStepBack) || ContentFrame.CanGoBack;
-        var fwd = SettingsScrim.Visibility != Visibility.Visible && ((ContentFrame.Content is Pages.LibraryPage lp2 && lp2.CanStepForward) || ContentFrame.CanGoForward);
+        var back = SettingsScrim.Visibility == Visibility.Visible || _history.CanGoBack;
+        var fwd = SettingsScrim.Visibility != Visibility.Visible && _history.CanGoForward;
         BackBtn.IsEnabled = back; FwdBtn.IsEnabled = fwd;
     }
 
@@ -154,60 +155,21 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { App.Log("title-regions", ex, ex.Message); }
     }
 
-    /// <summary>Applies the user's glass opacity choices to the rail and page panel.</summary>
-    /// <summary>Cheap update for the transparency slider: only colours change, so dragging is smooth (no backdrop swap,
-    /// no rail rebuild).</summary>
-    public void ApplyGlassLight()
+    /// <summary>Applies the theme and accent: the shared brushes change colour in place, so nothing is rebuilt and nothing flashes.</summary>
+    public void ApplyTheme()
     {
         try
         {
             var st = AppRuntime.Current.Settings;
-            var p = ThemeEngine.Find(st.Theme);
-            if (p.Key == "amoled") return;
-            byte a(double v) => (byte)(Math.Clamp(v, 0.05, 1) * 255);
             ThemeEngine.Apply(st, Root);
-            RailCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.RailOpacity(st)), p.Rail.R, p.Rail.G, p.Rail.B));
-            PanelCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.PanelOpacity(st)), p.Panel.R, p.Panel.G, p.Panel.B));
-        }
-        catch (Exception ex) { App.Log("glass", ex, ""); }
-    }
-
-    private readonly GlassBackdrop _glass = new();
-
-    /// <summary>The clear, thin acrylic behind the window (Mica on PCs without acrylic).</summary>
-    private SystemBackdrop Backdrop(Palette p)
-    {
-        if (!DesktopAcrylicController.IsSupported()) return new MicaBackdrop();
-        _glass.Update(p.Dark);
-        return _glass;
-    }
-
-    public void ApplyGlass()
-    {
-        try
-        {
-            var st = AppRuntime.Current.Settings;
-            byte a(double v) => (byte)(Math.Clamp(v, 0.05, 1) * 255);
-            var p = ThemeEngine.Find(st.Theme);
-            ThemeEngine.Apply(st, Root);
-            Pages.LibraryPage.Current?.ApplySurface();
-            (ContentFrame.Content as Pages.ViewerPage)?.ApplySurface();
+            var p = ThemeEngine.Current;
             App.Launcher?.ApplyTheme();
             var bar = AppWindow.TitleBar;
-            var fg = p.Dark ? Colors.White : Windows.UI.Color.FromArgb(255, 24, 24, 28);
-            bar.ButtonForegroundColor = fg; bar.ButtonHoverForegroundColor = fg; bar.ButtonPressedForegroundColor = fg;
-            bar.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(0x80, fg.R, fg.G, fg.B);
-            var hov = Windows.UI.Color.FromArgb(p.Dark ? (byte)0x24 : (byte)0x1A, fg.R, fg.G, fg.B);
-            bar.ButtonHoverBackgroundColor = hov; bar.ButtonPressedBackgroundColor = hov;
-            var amoled = p.Key == "amoled";
-            SystemBackdrop = amoled || !st.Glass ? null : Backdrop(p);
-            Root.Background = new SolidColorBrush(amoled ? Colors.Black : st.Glass ? Colors.Transparent : p.Panel);
-            if (amoled) { RailCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 8, 8, 8)); PanelCard.Background = new SolidColorBrush(Colors.Black); BuildRail(); return; }
-            RailCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.RailOpacity(st)), p.Rail.R, p.Rail.G, p.Rail.B));
-            PanelCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.PanelOpacity(st)), p.Panel.R, p.Panel.G, p.Panel.B));
-            BuildRail();
+            bar.ButtonForegroundColor = p.Text; bar.ButtonHoverForegroundColor = p.Text; bar.ButtonPressedForegroundColor = p.Text;
+            bar.ButtonInactiveForegroundColor = p.Text3;
+            bar.ButtonHoverBackgroundColor = p.Hover; bar.ButtonPressedBackgroundColor = p.Pressed;
         }
-        catch (Exception ex) { App.Log("glass", ex, ""); }
+        catch (Exception ex) { App.Log("theme", ex, ""); }
     }
 
     // Opens where it was closed, as long as that spot is still on a connected display.
@@ -271,25 +233,89 @@ public sealed partial class MainWindow : Window
         Root.KeyboardAccelerators.Add(esc);
     }
 
-    /// <summary>Back from wherever you are: close Settings, step back inside the Library, or return to the previous page.</summary>
-    public async Task GoBackAnyAsync()
+    /// <summary>Back from wherever you are: close Settings, or return to the place visited before, like a browser.</summary>
+    public Task GoBackAnyAsync()
     {
-        if (SettingsScrim.Visibility == Visibility.Visible) { CloseSettings(); return; }
-        if (ContentFrame.Content is Pages.LibraryPage lp && lp.CanStepBack) { await lp.StepBackAsync(); return; }
-        if (ContentFrame.CanGoBack) ContentFrame.GoBack();
+        if (SettingsScrim.Visibility == Visibility.Visible) { CloseSettings(); return Task.CompletedTask; }
+        CaptureCurrent();
+        if (_history.Back() is { } p) Show(p);
+        SyncNav();
+        return Task.CompletedTask;
     }
 
-    public async Task GoForwardAnyAsync()
+    public Task GoForwardAnyAsync()
     {
-        if (SettingsScrim.Visibility == Visibility.Visible) return;
-        if (ContentFrame.Content is Pages.LibraryPage lp && lp.CanStepForward) { await lp.StepForwardAsync(); return; }
-        if (ContentFrame.CanGoForward) ContentFrame.GoForward();
+        if (SettingsScrim.Visibility == Visibility.Visible) return Task.CompletedTask;
+        CaptureCurrent();
+        if (_history.Forward() is { } p) Show(p);
+        SyncNav();
+        return Task.CompletedTask;
     }
+
+    // ---- History: every screen actually visited, with the Library's search and filters and its scroll position at the time ----
+    /// <summary>A place in the history. Library places carry the Library's state, the viewer its file; Scroll is where the grid was.</summary>
+    public sealed record Place(string Page, Pages.LibraryState? Library = null, Pages.ViewerRequest? Viewer = null, double Scroll = 0);
+
+    private static bool SamePlace(Place a, Place b) => a.Page == b.Page && a.Page switch
+    {
+        "library" => a.Library?.Key == b.Library?.Key,
+        "viewer" => a.Viewer?.Item.Id == b.Viewer?.Item.Id,
+        _ => true,
+    };
+
+    private readonly FileMind.Core.NavHistory<Place> _history = new(SamePlace);
+
+    /// <summary>Remembers where the Library grid is scrolled, so coming back lands in the same spot.</summary>
+    private void CaptureCurrent()
+    {
+        if (_history.Current is { Page: "library" } cur && ContentFrame.Content is Pages.LibraryPage lp && lp.IsLoaded)
+            _history.ReplaceCurrent(cur with { Scroll = lp.ScrollOffset });
+    }
+
+    private void Go(Place p)
+    {
+        CaptureCurrent();
+        _history.Visit(p);
+        Show(p);
+        SyncNav();
+    }
+
+    private void Show(Place p)
+    {
+        switch (p.Page)
+        {
+            case "library":
+                if (ContentFrame.Content is not Pages.LibraryPage) ContentFrame.Navigate(typeof(Pages.LibraryPage));
+                Pages.LibraryPage.Current?.Present(p.Library, p.Scroll);
+                break;
+            case "discover": ContentFrame.Navigate(typeof(Pages.DiscoverPage)); break;
+            case "spaces": ContentFrame.Navigate(typeof(Pages.SpacesPage)); break;
+            case "duplicates": ContentFrame.Navigate(typeof(Pages.DuplicatesPage)); break;
+            case "viewer" when p.Viewer is not null: ContentFrame.Navigate(typeof(Pages.ViewerPage), p.Viewer); break;
+        }
+        _current = p.Page == "viewer" ? _current : p.Page;
+        MarkNav(_current);
+    }
+
+    /// <summary>The Library shows this state, as a new step in the history (a search, a filter, a space opened).</summary>
+    public void GoLibrary(Pages.LibraryState state) => Go(new Place("library", state));
+
+    /// <summary>Opens a file in the viewer; Back returns to the grid it came from at the same scroll position.</summary>
+    public void OpenViewer(Pages.ViewerRequest request) => Go(new Place("viewer", Viewer: request));
+
+    /// <summary>The viewer stepped to another file: the current place follows, without a new step.</summary>
+    public void ViewerMoved(Pages.ViewerRequest request)
+    {
+        if (_history.Current is { Page: "viewer" } cur) _history.ReplaceCurrent(cur with { Viewer = request });
+    }
+
+    /// <summary>The Library's home: no search, no filters, scrolled to the top.</summary>
+    public void GoHome() => Go(new Place("library", Pages.LibraryState.Home(Pages.LibraryPage.Current?.CurrentSort ?? "mtime")));
 
     private void SyncRail(Type page)
     {
         var tag = page == typeof(Pages.LibraryPage) ? "library" : page == typeof(Pages.DiscoverPage) ? "discover" : page == typeof(Pages.SpacesPage) ? "spaces" : page == typeof(Pages.DuplicatesPage) ? "duplicates" : null;
-        if (tag is null || tag == _current) return;
+        if (tag is null) return;
         _current = tag;
         MarkNav(tag);
     }
@@ -459,17 +485,6 @@ public sealed partial class MainWindow : Window
     {
         if (ReferenceEquals(SidebarHost.Content, content)) return;
         SidebarHost.Content = content;
-        if (content is null) return;
-        // The new content eases in, so changing page reads as one surface changing rather than a jump.
-        try
-        {
-            var sb = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
-            var fade = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation { From = 0, To = 1, Duration = TimeSpan.FromMilliseconds(160) };
-            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(fade, SidebarHost);
-            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(fade, "Opacity");
-            sb.Children.Add(fade); sb.Begin();
-        }
-        catch (Exception) { SidebarHost.Opacity = 1; }
     }
 
     /// <summary>Full screen for the viewer: the window fills the display and the title bar and sidebar step aside.</summary>
@@ -479,7 +494,7 @@ public sealed partial class MainWindow : Window
         {
             AppWindow.SetPresenter(on ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Overlapped);
             TitleBar.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
-            RailColumn.Width = new GridLength(on ? 0 : 268);
+            RailColumn.Width = new GridLength(on ? 0 : 256);
             RailCard.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
             TopBar.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
             QueueTitleRegions();
@@ -488,20 +503,20 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Other pages hand the Library a request (set on LibraryPage.Request) and bring it to the front.</summary>
-    public void ShowLibrary() => Select("library");
+    public void ShowLibrary()
+    {
+        if (Pages.LibraryPage.Request is { } r) { Pages.LibraryPage.Request = null; GoLibrary(Pages.LibraryState.From(r)); }
+        else GoHome();
+    }
     public void ShowPage(string tag) => Select(tag);
 
-    private void Rail_Click(object sender, RoutedEventArgs e) => Select((string)((FrameworkElement)sender).Tag);
 
     private void Select(string tag)
     {
-        if (tag is not ("settings" or "quick")) { _current = tag; MarkNav(tag); }
         switch (tag)
         {
             case "library": ShowLibraryPage(); break;
-            case "discover": ContentFrame.Navigate(typeof(Pages.DiscoverPage)); break;
-            case "spaces": ContentFrame.Navigate(typeof(Pages.SpacesPage)); break;
-            case "duplicates": ContentFrame.Navigate(typeof(Pages.DuplicatesPage)); break;
+            case "discover" or "spaces" or "duplicates": if (SettingsScrim.Visibility == Visibility.Visible) CloseSettings(); Go(new Place(tag)); break;
             case "settings": OpenSettings(); break;
             case "quick": App.Launcher?.Toggle(); break;
         }
@@ -509,41 +524,40 @@ public sealed partial class MainWindow : Window
 
     private void MarkNav(string tag)
     {
-        foreach (var item in Nav.MenuItems.OfType<NavigationViewItem>())
-            if ((string)item.Tag == tag) { if (!ReferenceEquals(Nav.SelectedItem, item)) Nav.SelectedItem = item; return; }
-    }
-
-    private void Nav_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
-    {
-        if (args.InvokedItemContainer?.Tag is string tag) Select(tag);
+        foreach (var (key, b) in _dest) b.IsChecked = key == tag;
     }
 
     private string _current = "library";
 
-    private static readonly (string Key, string Label)[] Destinations =
-        [("library", "Library"), ("discover", "Discover"), ("spaces", "Spaces"), ("duplicates", "Duplicates")];
+    private static readonly (string Key, string Label, string Icon)[] Destinations =
+        [("library", "Library", "library"), ("discover", "Discover", "discover"), ("spaces", "Spaces", "spaces"), ("duplicates", "Duplicates", "duplicates")];
 
     private readonly Dictionary<string, TextBlock> _counts = [];
+    private readonly Dictionary<string, Microsoft.UI.Xaml.Controls.Primitives.ToggleButton> _dest = [];
 
-    /// <summary>Builds the four destinations: an accent-coloured icon, the name, and a quiet count on the right.</summary>
+    /// <summary>Builds the four destinations once: icon, name and a quiet count, 32 px rows. Library is the home button.</summary>
     public void BuildRail()
     {
-        Nav.MenuItems.Clear(); _counts.Clear();
-        var glyphs = new Dictionary<string, string> { ["library"] = "", ["discover"] = "", ["spaces"] = "", ["duplicates"] = "" };
-        foreach (var (key, label) in Destinations)
+        DestList.Children.Clear(); _counts.Clear(); _dest.Clear();
+        foreach (var (key, label, icon) in Destinations)
         {
-            var row = new Grid { ColumnSpacing = 8 };
+            var row = new Grid { ColumnSpacing = 10 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
-            var count = new TextBlock { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)Application.Current.Resources["GlassTextTertiaryBrush"] };
-            Grid.SetColumn(count, 1); row.Children.Add(count);
+            row.Children.Add(new Pages.LineIcon { Kind = icon, Size = 15, Inherit = true, VerticalAlignment = VerticalAlignment.Center });
+            var name = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(name, 1); row.Children.Add(name);
+            var count = new TextBlock { FontSize = 12, Opacity = 0.62, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(count, 2); row.Children.Add(count);
             _counts[key] = count;
-            var icon = new FontIcon { Glyph = glyphs[key], FontSize = 16, Foreground = (Brush)Application.Current.Resources["AccentBrush"] };
-            Nav.MenuItems.Add(new NavigationViewItem { Tag = key, Content = row, Icon = icon });
+            var b = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Style = (Style)Application.Current.Resources["RailItem"], Content = row, Tag = key };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, label);
+            b.Click += (_, _) => { b.IsChecked = _current == key; Select(key); };
+            _dest[key] = b;
+            DestList.Children.Add(b);
         }
         MarkNav(_current);
-        _ = FillCountsAsync();
     }
 
     /// <summary>Shows a count next to a destination ("" hides it). Pages call this when they learn a better number.</summary>
@@ -565,27 +579,20 @@ public sealed partial class MainWindow : Window
 
     private void Quick_Click(object sender, RoutedEventArgs e) => App.Launcher?.Toggle();
 
-    /// <summary>The sidebar is the Library's filter panel; using it from another page brings the Library forward.</summary>
-    public void EnsureLibrary() { if (_current != "library" || ContentFrame.Content is not Pages.LibraryPage) Select("library"); }
-
-    /// <summary>Shows the Library once: from a viewer or another page it steps back to the Library already in history instead of stacking another.</summary>
+    /// <summary>Library is the home button: it always shows the Library with no search and no filters, at the top.</summary>
     private void ShowLibraryPage()
     {
-        for (var i = 0; i < 6 && ContentFrame.Content is not Pages.LibraryPage && ContentFrame.CanGoBack
-                         && ContentFrame.BackStack.Any(e => e.SourcePageType == typeof(Pages.LibraryPage)); i++)
-            ContentFrame.GoBack();
-        if (ContentFrame.Content is Pages.LibraryPage lp) _ = lp.ShowAgainAsync();
-        else
+        if (SettingsScrim.Visibility == Visibility.Visible) CloseSettings();
+        GoHome();
+        if (!_devPageDone && AppRuntime.Current.Api is not null)
         {
-            ContentFrame.Navigate(typeof(Pages.LibraryPage));
-            // Screenshot helper: land on another page, with the Library already built behind it.
+            // Screenshot helpers: land on another page, with the Library already built behind it.
             var dev = Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE");
             if (!_devPageDone && dev is "discover" or "spaces" or "duplicates")
             {
                 _devPageDone = true;
-                var page = dev switch { "discover" => typeof(Pages.DiscoverPage), "spaces" => typeof(Pages.SpacesPage), _ => typeof(Pages.DuplicatesPage) };
                 _ = Pages.LibraryPage.Current?.PrimeAsync();
-                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => ContentFrame.Navigate(page));
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => Select(dev));
             }
             else if (!_devPageDone && dev == "voice")
             {
@@ -593,14 +600,6 @@ public sealed partial class MainWindow : Window
                 _devPageDone = true;
                 var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
                 t.Tick += (_, _) => { t.Stop(); Pages.LibraryPage.Current?.ToggleVoice(); };
-                t.Start();
-            }
-            else if (!_devPageDone && dev == "library-scroll")
-            {
-                // Screenshot helper: scrolls the sidebar so the overlap between filters and destinations can be checked.
-                _devPageDone = true;
-                var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(9) };
-                t.Tick += (_, _) => { t.Stop(); if (SidebarHost.Content is Border { Child: ScrollViewer sv }) sv.ChangeView(null, 500, null, true); };
                 t.Start();
             }
             else if (!_devPageDone && dev is "new-space" or "quick" or "quick-empty")
@@ -611,7 +610,7 @@ public sealed partial class MainWindow : Window
                 t.Tick += (_, _) =>
                 {
                     t.Stop();
-                    if (dev == "new-space") { ContentFrame.Navigate(typeof(Pages.SpacesPage)); var t2 = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) }; t2.Tick += (_, _) => { t2.Stop(); (ContentFrame.Content as Pages.SpacesPage)?.DevNewSpace(); }; t2.Start(); }
+                    if (dev == "new-space") { Select("spaces"); var t2 = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) }; t2.Tick += (_, _) => { t2.Stop(); (ContentFrame.Content as Pages.SpacesPage)?.DevNewSpace(); }; t2.Start(); }
                     else { if (dev == "quick") App.Launcher?.DevQuery("drum"); App.Launcher?.Toggle(); }
                 };
                 t.Start();
@@ -671,7 +670,7 @@ public sealed partial class MainWindow : Window
         try
         {
             var page = await AppRuntime.Current.Api!.GetFilesAsync(new Core.FileQuery { Kind = video ? "video" : "all" }, 40, 0);
-            if (page.Files.Count > 0) ContentFrame.Navigate(typeof(Pages.ViewerPage), new Pages.ViewerRequest(page.Files[0], page.Files));
+            if (page.Files.Count > 0) OpenViewer(new Pages.ViewerRequest(page.Files[0], page.Files));
         }
         catch (Exception ex) { App.Log("dev-viewer", ex, ex.Message); }
     }
