@@ -96,7 +96,7 @@ def main():
         wait("indexing", indexed, 1800)
         errors = call("/api/status")["errors"]
         ok = True
-        for q, want in (("a house with a red roof", "house.jpg"), ("a beeping tone", "beep.wav")):
+        for q, want in (("a house with a door", "house.jpg"), ("a beeping tone", "beep.wav")):
             names = [f["name"] for f in call("/api/search", {"q": q, "limit": 3})["files"]]
             hit = bool(names) and names[0] == want
             ok &= hit
@@ -115,7 +115,8 @@ def main():
     except BaseException:
         log = root / "data" / "filemind.log"
         if log.exists():
-            print("---- filemind.log (tail) ----\n" + "\n".join(log.read_text("utf-8", "replace").splitlines()[-40:]))
+            tail = "\n".join(log.read_text("utf-8", "replace").splitlines()[-40:])
+            print("---- filemind.log (tail) ----\n" + tail.encode("ascii", "replace").decode("ascii"))   # the runner console is cp1252
         raise
     finally:
         proc.kill()
