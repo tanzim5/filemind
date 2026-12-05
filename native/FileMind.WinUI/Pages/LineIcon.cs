@@ -127,15 +127,19 @@ public sealed class LineIcon : UserControl
         ActualThemeChanged += (_, _) => FollowTheme();
     }
 
-    // Without an explicit colour the icon is ink on light themes and white on dark ones, so it is readable on every theme.
+    // Without an explicit colour the icon takes the theme's text colour (a shared brush, so a theme change recolours it in place).
+    // Inside a button or chip it can instead inherit the button's own text colour (Inherit), so it turns light on a dark selected pill.
     private void FollowTheme()
     {
+        if (Inherit) return;
         if (!_auto && ReadLocalValue(ForegroundProperty) != DependencyProperty.UnsetValue) return;
         _auto = true;
-        Foreground = new SolidColorBrush(ActualTheme == ElementTheme.Light ? Windows.UI.Color.FromArgb(0xE6, 24, 24, 28) : Windows.UI.Color.FromArgb(0xE6, 255, 255, 255));
+        if (Ui.Brush("GlassTextPrimaryBrush") is { } b && !ReferenceEquals(Foreground, b)) Foreground = b;
     }
     private bool _auto;
-    /// <summary>Back to the automatic ink/white colour after a temporary tint.</summary>
+    /// <summary>Takes its colour from the control it sits in (the selected pill's light text, for example).</summary>
+    public bool Inherit { get; set; }
+    /// <summary>Back to the automatic text colour after a temporary tint.</summary>
     public void ResetColor() { _auto = true; FollowTheme(); }
 
     public string Kind
