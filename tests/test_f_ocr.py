@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+import unittest.mock
 
 _tmp = tempfile.mkdtemp()
 os.environ.setdefault("FILEMIND_DATA", _tmp)
@@ -18,6 +19,17 @@ class OcrTests(unittest.TestCase):
             c.execute("INSERT INTO files(id, root_id, path, name, ext, kind, size, mtime, status) VALUES(?,?,?,?,?,?,?,?,?)",
                       (i, 1, f"C:/x/Screenshots/{i}{ext}" if i == 1 else f"C:/x/{i}{ext}", f"{i}{ext}", ext, kind, 9, 9, "done"))
         c.commit()
+        self.gone = set()
+        real = os.path.exists
+        patcher = unittest.mock.patch("os.path.exists", lambda q: (str(q).startswith("C:/x/") and str(q) not in self.gone) or real(q))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_pictures_gone_from_disk_are_not_offered_and_not_asked_again(self):
+        self.gone.add("C:/x/2.jpg")
+        self.assertEqual([f["id"] for f in main.ocr_pending(mode="all")["files"]], [1])
+        self.gone.clear()
+        self.assertEqual([f["id"] for f in main.ocr_pending(mode="all")["files"]], [1])    # 2 was marked as looked-at
 
     def test_pending_depends_on_mode_and_a_stored_result_is_not_asked_for_again(self):
         self.assertEqual([f["id"] for f in main.ocr_pending(mode="screens")["files"]], [1])

@@ -53,6 +53,7 @@ public partial class App : Application
         if (!first) { _showSignal.Set(); FocusRunningInstance(); Environment.Exit(0); return; }
         try
         {
+            AppRuntime.Current.StartEngineEarly();
             Window = new MainWindow();
             if (!Environment.GetCommandLineArgs().Contains("--hidden")) Window.Activate();
             StartLauncher();

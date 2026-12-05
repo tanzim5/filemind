@@ -38,6 +38,19 @@ from . import sequences as sequences_mod
 app = FastAPI(title="Local File Brain")
 
 
+embedder._busy = lambda: bool(indexer.state.get("running"))
+
+
+class _ClientGone(logging.Filter):
+    """asyncio logs a full traceback each time a browser or the app drops a connection; that is not an error."""
+    def filter(self, record):
+        e = record.exc_info[1] if record.exc_info else None
+        return not isinstance(e, (ConnectionResetError, ConnectionAbortedError))
+
+
+logging.getLogger("asyncio").addFilter(_ClientGone())
+
+
 @app.on_event("startup")
 def _startup():
     """Only opens the database, so the app answers at once; everything else settles in the background."""
@@ -1079,7 +1092,21 @@ def ocr_pending(limit: int = 20, mode: str = "screens"):
     else:                                           # screenshots: by name, by folder, or by an exact screen size
         rows = [r for r in db.conn().execute(f"SELECT id, name, path, width, height FROM files WHERE {where} ORDER BY mtime DESC LIMIT 3000")
                 if names_mod.source_of_row(r) == "screenshot"][:limit]
-    return {"files": [{"id": r["id"], "path": r["path"]} for r in rows]}
+    return {"files": _ocr_existing(rows)}
+
+
+def _ocr_existing(rows) -> list[dict]:
+    """Only pictures that are still on disk: a moved or deleted one is marked as looked-at, so Windows OCR is not
+    asked to open it (it throws FileNotFound) and it is not offered again until it changes."""
+    out, gone = [], []
+    for r in rows:
+        (out if os.path.exists(r["path"]) else gone).append(r)
+    if gone:
+        c = db.conn()
+        for r in gone:
+            c.execute("UPDATE files SET ocr_key=(size || ':' || mtime) WHERE id=?", (r["id"],))
+        c.commit()
+    return [{"id": r["id"], "path": r["path"]} for r in out]
 
 
 @app.post("/api/ocr")
@@ -1177,7 +1204,7 @@ def wave(fid: int):
         raise HTTPException(404)
     cache_dir = db.DATA_DIR / "waves"
     cache_dir.mkdir(exist_ok=True)
-    cf = cache_dir / f"{fid}_{r['size']}_{int(r['mtime'])}.json"
+    cf = cache_dir / f"{fid}_{r['size']}_{int(r['mtime'])}_v2.json"
     if cf.exists():
         return json.loads(cf.read_text())
     N = 48
@@ -1185,10 +1212,12 @@ def wave(fid: int):
     try:
         p = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", r["path"]],
                            capture_output=True, text=True, timeout=30)
-        dur = float(p.stdout.strip() or 0)
+        dur = media_meta.parse_duration(p.stdout) or 0.0      # 'N/A' for some files: measured from the decode below
         raw = subprocess.run(["ffmpeg", "-v", "error", "-t", "1800", "-i", r["path"], "-ac", "1", "-ar", "2000", "-f", "s16le", "-"],
                              capture_output=True, timeout=120).stdout
         a = np.abs(np.frombuffer(raw, dtype=np.int16).astype(np.float32))
+        if not dur and len(a):
+            dur = round(len(a) / 2000, 3)
         if len(a) >= N:
             bins = np.array_split(a, N)
             pk = np.array([b.max() for b in bins])

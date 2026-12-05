@@ -100,7 +100,7 @@ public sealed class EngineHost : IDisposable
             try { if ((await http.GetAsync(new Uri(BaseUri, "/api/health"), ct)).IsSuccessStatusCode) return; }
             catch (HttpRequestException) { }
             catch (TaskCanceledException) when (!ct.IsCancellationRequested) { }
-            await Task.Delay(250, ct);
+            await Task.Delay(60, ct);
         }
         throw new TimeoutException("The engine did not start in time.");
     }

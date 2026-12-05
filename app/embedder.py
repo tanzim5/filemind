@@ -1,5 +1,6 @@
 """Wrapper around google/embeddinggemma-2 (text, image, video, audio -> one 768d space)."""
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -36,26 +37,91 @@ def model_ready() -> bool:
     return (_LOCAL / "model.safetensors").exists() and (_LOCAL / "modules.json").exists()
 
 
+IDLE_SECONDS = 600                 # the model is dropped after this long without use; the next use reloads it
+_last_used = time.monotonic()
+_loader = None                     # tests inject a fake loader; None means the real one below
+_busy = lambda: False              # main.py sets this to "an index run is going", so a long run never loses its model
+_watchdog = None
+
+
+def _load_real():
+    global DEVICE, ON_CPU
+    if not ready():
+        raise RuntimeError("The AI model isn't downloaded yet")
+    import torch
+    from sentence_transformers import SentenceTransformer
+    cuda = _cuda_works(torch)
+    use_bf16 = cuda and torch.cuda.is_bf16_supported()
+    dtype = torch.bfloat16 if use_bf16 else torch.float32  # never float16 (NaNs)
+    device = "cuda" if cuda else "cpu"
+    DEVICE = f"{torch.cuda.get_device_name(0)} (CUDA)" if cuda else "CPU"
+    print(f"File Mind: the model runs on {DEVICE}", flush=True)
+    m = SentenceTransformer(MODEL_ID, device=device, model_kwargs={"torch_dtype": dtype})
+    ON_CPU = not cuda
+    if ON_CPU:
+        _set_image_tokens(m, CPU_IMAGE_TOKENS)
+    return m
+
+
 def get_model():
-    global _model, DEVICE, ON_CPU
+    """The model, loaded on first use (one load at a time) and again after an idle unload."""
+    global _model, _last_used
     with _lock:
         if _model is None:
-            if not ready():
-                raise RuntimeError("The AI model isn't downloaded yet")
-            import torch
-            from sentence_transformers import SentenceTransformer
-            cuda = _cuda_works(torch)
-            use_bf16 = cuda and torch.cuda.is_bf16_supported()
-            dtype = torch.bfloat16 if use_bf16 else torch.float32  # never float16 (NaNs)
-            device = "cuda" if cuda else "cpu"
-            DEVICE = f"{torch.cuda.get_device_name(0)} (CUDA)" if cuda else "CPU"
-            print(f"File Mind: the model runs on {DEVICE}", flush=True)
-            m = SentenceTransformer(MODEL_ID, device=device, model_kwargs={"torch_dtype": dtype})
-            ON_CPU = not cuda
-            if ON_CPU:
-                _set_image_tokens(m, CPU_IMAGE_TOKENS)
-            _model = m
+            _model = (_loader or _load_real)()
+            _start_watchdog()
+        _last_used = time.monotonic()
         return _model
+
+
+def touch():
+    global _last_used
+    _last_used = time.monotonic()
+
+
+def loaded() -> bool:
+    return _model is not None
+
+
+def unload_if_idle(now: float | None = None, idle: float | None = None) -> bool:
+    """Drops the model when nothing has used it for `idle` seconds (and no index run is going). True if it did."""
+    global _model
+    now = time.monotonic() if now is None else now
+    limit = IDLE_SECONDS if idle is None else idle
+    with _lock:
+        if _model is None or now - _last_used < limit or _busy():
+            return False
+        _model = None
+    _release_memory()
+    print("File Mind: the model was idle and has been unloaded", flush=True)
+    return True
+
+
+def _release_memory():
+    import gc
+    gc.collect()
+    torch = sys.modules.get("torch")
+    try:
+        if torch is not None and torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+
+
+def _start_watchdog():
+    global _watchdog
+    if _watchdog is not None and _watchdog.is_alive():
+        return
+
+    def run():
+        while True:
+            time.sleep(30)
+            try:
+                unload_if_idle()
+            except Exception as exc:
+                print(f"File Mind: idle unload failed: {exc}", flush=True)
+    _watchdog = threading.Thread(target=run, daemon=True, name="model-idle")
+    _watchdog.start()
 
 
 def _set_image_tokens(m, tokens: int):
@@ -147,6 +213,7 @@ def is_gpu_error(e: BaseException) -> bool:
 def _encode(m, *a, **kw):
     """model.encode, retried once if the GPU hiccups (a failed CUDA call can be transient). A second failure raises
     GPUError, so a broken GPU is reported once instead of being blamed on every file."""
+    touch()
     try:
         return m.encode(*a, **kw)
     except Exception as e:

@@ -64,6 +64,18 @@ public sealed class AppRuntime
         return EngineLocator.FindBundled(AppContext.BaseDirectory, Paths, accel);
     }
 
+    private Task? _early;
+
+    /// <summary>Starts the engine at once, before the window exists, so it boots while the first screen is drawn.
+    /// The opening page picks this up instead of starting a second one.</summary>
+    public void StartEngineEarly()
+    {
+        try { if (ResolveLaunch() is { } launch) _early = Task.Run(() => StartEngineAsync(launch, CancellationToken.None)); }
+        catch (Exception) { _early = null; }
+    }
+
+    public Task? TakeEarlyEngine() { var t = _early; _early = null; return t; }
+
     public async Task StartEngineAsync(EngineLaunch launch, CancellationToken ct)
     {
         await Host.StartAsync(launch, Paths, TimeSpan.FromMinutes(3), ct);
