@@ -14,6 +14,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        SystemBackdrop = Backdrop(ThemeEngine.Find(AppRuntime.Current.Settings.Theme));
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
@@ -28,8 +29,7 @@ public sealed partial class MainWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "filemind.ico"));
         RestorePlacement();
         AddShortcuts();
-        BuildRail();
-        ApplyTheme();
+        ApplyGlass();
         // The only accelerators are Ctrl+digits, Alt+arrows and Esc; none of them should pop a key-name tooltip over the page.
         Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
 
@@ -46,7 +46,7 @@ public sealed partial class MainWindow : Window
         _ui.ColorValuesChanged += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
             var st = AppRuntime.Current.Settings;
-            if (st.Theme == "system" || st.Accent == "system") ApplyTheme();
+            if (st.Theme == "system" || st.Accent == "system") ApplyGlass();
         });
         ContentFrame.Navigated += (_, e) =>
         {
@@ -155,21 +155,60 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { App.Log("title-regions", ex, ex.Message); }
     }
 
-    /// <summary>Applies the theme and accent: the shared brushes change colour in place, so nothing is rebuilt and nothing flashes.</summary>
-    public void ApplyTheme()
+    /// <summary>Cheap update for the transparency slider: only colours change, so dragging is smooth (no backdrop swap,
+    /// no rail rebuild).</summary>
+    public void ApplyGlassLight()
     {
         try
         {
             var st = AppRuntime.Current.Settings;
+            var p = ThemeEngine.Find(st.Theme);
+            if (p.Key == "black") return;
+            byte a(double v) => (byte)(Math.Clamp(v, 0.05, 1) * 255);
             ThemeEngine.Apply(st, Root);
-            var p = ThemeEngine.Current;
+            RailCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.RailOpacity(st)), p.Rail.R, p.Rail.G, p.Rail.B));
+            PanelCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.PanelOpacity(st)), p.Panel.R, p.Panel.G, p.Panel.B));
+        }
+        catch (Exception ex) { App.Log("glass", ex, ""); }
+    }
+
+    private readonly GlassBackdrop _glass = new();
+
+    /// <summary>The clear, thin acrylic behind the window (Mica on PCs without acrylic).</summary>
+    private SystemBackdrop Backdrop(Palette p)
+    {
+        if (!DesktopAcrylicController.IsSupported()) return new MicaBackdrop();
+        _glass.Update(p.Dark);
+        return _glass;
+    }
+
+    /// <summary>Applies the theme, accent and the frosted glass: the shared brushes change colour in place. Black is always solid.</summary>
+    public void ApplyGlass()
+    {
+        try
+        {
+            var st = AppRuntime.Current.Settings;
+            byte a(double v) => (byte)(Math.Clamp(v, 0.05, 1) * 255);
+            var p = ThemeEngine.Find(st.Theme);
+            ThemeEngine.Apply(st, Root);
+            Pages.LibraryPage.Current?.ApplySurface();
+            (ContentFrame.Content as Pages.ViewerPage)?.ApplySurface();
             App.Launcher?.ApplyTheme();
             var bar = AppWindow.TitleBar;
-            bar.ButtonForegroundColor = p.Text; bar.ButtonHoverForegroundColor = p.Text; bar.ButtonPressedForegroundColor = p.Text;
-            bar.ButtonInactiveForegroundColor = p.Text3;
-            bar.ButtonHoverBackgroundColor = p.Hover; bar.ButtonPressedBackgroundColor = p.Pressed;
+            var fg = p.Dark ? Colors.White : Windows.UI.Color.FromArgb(255, 24, 24, 28);
+            bar.ButtonForegroundColor = fg; bar.ButtonHoverForegroundColor = fg; bar.ButtonPressedForegroundColor = fg;
+            bar.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(0x80, fg.R, fg.G, fg.B);
+            var hov = Windows.UI.Color.FromArgb(p.Dark ? (byte)0x24 : (byte)0x1A, fg.R, fg.G, fg.B);
+            bar.ButtonHoverBackgroundColor = hov; bar.ButtonPressedBackgroundColor = hov;
+            var black = p.Key == "black";
+            SystemBackdrop = black || !st.Glass ? null : Backdrop(p);
+            Root.Background = new SolidColorBrush(black ? Colors.Black : st.Glass ? Colors.Transparent : p.Panel);
+            if (black) { RailCard.Background = new SolidColorBrush(Colors.Black); PanelCard.Background = new SolidColorBrush(Colors.Black); BuildRail(); return; }
+            RailCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.RailOpacity(st)), p.Rail.R, p.Rail.G, p.Rail.B));
+            PanelCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.PanelOpacity(st)), p.Panel.R, p.Panel.G, p.Panel.B));
+            BuildRail();
         }
-        catch (Exception ex) { App.Log("theme", ex, ""); }
+        catch (Exception ex) { App.Log("glass", ex, ""); }
     }
 
     // Opens where it was closed, as long as that spot is still on a connected display.
@@ -494,7 +533,7 @@ public sealed partial class MainWindow : Window
         {
             AppWindow.SetPresenter(on ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Overlapped);
             TitleBar.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
-            RailColumn.Width = new GridLength(on ? 0 : 256);
+            RailColumn.Width = new GridLength(on ? 0 : 268);
             RailCard.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
             TopBar.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
             QueueTitleRegions();
@@ -524,40 +563,41 @@ public sealed partial class MainWindow : Window
 
     private void MarkNav(string tag)
     {
-        foreach (var (key, b) in _dest) b.IsChecked = key == tag;
+        foreach (var item in Nav.MenuItems.OfType<NavigationViewItem>())
+            if ((string)item.Tag == tag) { if (!ReferenceEquals(Nav.SelectedItem, item)) Nav.SelectedItem = item; return; }
+    }
+
+    private void Nav_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    {
+        if (args.InvokedItemContainer?.Tag is string tag) Select(tag);
     }
 
     private string _current = "library";
 
-    private static readonly (string Key, string Label, string Icon)[] Destinations =
-        [("library", "Library", "library"), ("discover", "Discover", "discover"), ("spaces", "Spaces", "spaces"), ("duplicates", "Duplicates", "duplicates")];
+    private static readonly (string Key, string Label)[] Destinations =
+        [("library", "Library"), ("discover", "Discover"), ("spaces", "Spaces"), ("duplicates", "Duplicates")];
 
     private readonly Dictionary<string, TextBlock> _counts = [];
-    private readonly Dictionary<string, Microsoft.UI.Xaml.Controls.Primitives.ToggleButton> _dest = [];
 
-    /// <summary>Builds the four destinations once: icon, name and a quiet count, 32 px rows. Library is the home button.</summary>
+    /// <summary>Builds the four destinations: an accent-coloured icon, the name, and a quiet count on the right. Library is the home button.</summary>
     public void BuildRail()
     {
-        DestList.Children.Clear(); _counts.Clear(); _dest.Clear();
-        foreach (var (key, label, icon) in Destinations)
+        Nav.MenuItems.Clear(); _counts.Clear();
+        var glyphs = new Dictionary<string, string> { ["library"] = "", ["discover"] = "", ["spaces"] = "", ["duplicates"] = "" };
+        foreach (var (key, label) in Destinations)
         {
-            var row = new Grid { ColumnSpacing = 10 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var row = new Grid { ColumnSpacing = 8 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.Children.Add(new Pages.LineIcon { Kind = icon, Size = 15, Inherit = true, VerticalAlignment = VerticalAlignment.Center });
-            var name = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(name, 1); row.Children.Add(name);
-            var count = new TextBlock { FontSize = 12, Opacity = 0.62, VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(count, 2); row.Children.Add(count);
+            row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
+            var count = new TextBlock { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)Application.Current.Resources["GlassTextTertiaryBrush"] };
+            Grid.SetColumn(count, 1); row.Children.Add(count);
             _counts[key] = count;
-            var b = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Style = (Style)Application.Current.Resources["RailItem"], Content = row, Tag = key };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, label);
-            b.Click += (_, _) => { b.IsChecked = _current == key; Select(key); };
-            _dest[key] = b;
-            DestList.Children.Add(b);
+            var icon = new FontIcon { Glyph = glyphs[key], FontSize = 16, Foreground = (Brush)Application.Current.Resources["AccentBrush"] };
+            Nav.MenuItems.Add(new NavigationViewItem { Tag = key, Content = row, Icon = icon });
         }
         MarkNav(_current);
+        _ = FillCountsAsync();
     }
 
     /// <summary>Shows a count next to a destination ("" hides it). Pages call this when they learn a better number.</summary>
