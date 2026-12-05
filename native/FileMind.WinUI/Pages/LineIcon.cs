@@ -120,54 +120,22 @@ public sealed class LineIcon : UserControl
         _host.Children.Add(_path);
         _box.Child = _host;
         Content = _box;
-        // The colour is copied by hand (not bound twice over), so it also follows a Foreground that is itself bound to a button's presenter.
-        RegisterPropertyChangedCallback(ForegroundProperty, (_, _) => SyncColour());
+        _path.SetBinding(Shape.StrokeProperty, new Binding { Source = this, Path = new PropertyPath(nameof(Foreground)) });
+        _glyph.SetBinding(FontIcon.ForegroundProperty, new Binding { Source = this, Path = new PropertyPath(nameof(Foreground)) });
         Size = 16;
-        Loaded += (_, _) => { FollowTheme(); SyncColour(); };
-        ActualThemeChanged += (_, _) => { FollowTheme(); SyncColour(); };
+        Loaded += (_, _) => FollowTheme();
+        ActualThemeChanged += (_, _) => FollowTheme();
     }
 
-    // Without an explicit colour the icon takes the theme's text colour (a shared brush, so a theme change recolours it in place).
-    // Inside a button or chip it can instead inherit the button's own text colour (Inherit), so it turns light on a dark selected pill.
+    // Without an explicit colour the icon is ink on light themes and white on dark ones, so it is readable on every theme.
     private void FollowTheme()
     {
-        if (Inherit) { FollowPresenter(); return; }
         if (!_auto && ReadLocalValue(ForegroundProperty) != DependencyProperty.UnsetValue) return;
         _auto = true;
-        if (Ui.Brush("GlassTextPrimaryBrush") is { } b && !ReferenceEquals(Foreground, b)) Foreground = b;
+        Foreground = new SolidColorBrush(ActualTheme == ElementTheme.Light ? Windows.UI.Color.FromArgb(0xE6, 24, 24, 28) : Windows.UI.Color.FromArgb(0xE6, 255, 255, 255));
     }
     private bool _auto;
-
-    private void SyncColour()
-    {
-        var b = Foreground;
-        _glyph.Foreground = b;
-        if (_filled) _path.Fill = b; else _path.Stroke = b;
-    }
-
-    // A control's own default style sets Foreground, so plain inheritance never reaches the icon. The colour a button gives its content
-    // (light on a selected pill, dimmed when disabled) lives on the ContentPresenter in its template, so follow that one.
-    private bool _following;
-    private void FollowPresenter()
-    {
-        if (_following) return;
-        for (DependencyObject? d = VisualTreeHelper.GetParent(this); d is not null; d = VisualTreeHelper.GetParent(d))
-        {
-            if (d is ContentPresenter cp)
-            {
-                _following = true;
-                void Pull() { if (cp.Foreground is { } f) Foreground = f; }
-                Pull();
-                cp.RegisterPropertyChangedCallback(ContentPresenter.ForegroundProperty, (_, _) => Pull());
-                return;
-            }
-        }
-        _auto = true;
-        if (Ui.Brush("GlassTextPrimaryBrush") is { } b) Foreground = b;
-    }
-    /// <summary>Takes its colour from the control it sits in (the selected pill's light text, for example).</summary>
-    public bool Inherit { get; set; }
-    /// <summary>Back to the automatic text colour after a temporary tint.</summary>
+    /// <summary>Back to the automatic ink/white colour after a temporary tint.</summary>
     public void ResetColor() { _auto = true; FollowTheme(); }
 
     public string Kind
@@ -182,7 +150,7 @@ public sealed class LineIcon : UserControl
                 if (Glyphs.TryGetValue(value ?? "", out var g))
                 {
                     _glyph.Glyph = g; _glyph.FontSize = _box.Width * 0.95;
-                    Content = _glyph; SyncColour(); return;
+                    Content = _glyph; return;
                 }
                 Content = _box;
                 var filled = Filled.TryGetValue(value ?? "", out var d);
@@ -192,9 +160,9 @@ public sealed class LineIcon : UserControl
                     _filled = filled;
                     _host.Width = _host.Height = filled ? 256 : 24;
                     _path.ClearValue(filled ? Shape.StrokeProperty : Shape.FillProperty);
+                    _path.SetBinding(filled ? Shape.FillProperty : Shape.StrokeProperty, new Binding { Source = this, Path = new PropertyPath(nameof(Foreground)) });
                     Restroke();
                 }
-                SyncColour();
                 _path.Data = (Geometry)XamlBindingHelper.ConvertValue(typeof(Geometry), d);
             }
             catch (Exception ex) { App.Log("icon", ex, value); }

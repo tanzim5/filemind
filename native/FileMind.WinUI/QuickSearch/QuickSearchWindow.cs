@@ -31,9 +31,10 @@ public sealed class QuickSearchWindow : Window
     private readonly StackPanel _info;
     private readonly DispatcherTimer _debounce = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private readonly SpeechInput _speech = new();
+    private readonly GlassBackdrop _glass = new();
     private CancellationTokenSource? _searchCts;
     private string _lastQuery = "";
-    private bool _listening, _shown, _activated;
+    private bool _listening, _shown, _activated, _liquidBackdrop;
     private long _shownAt;
     private readonly Border _frame;
 
@@ -62,6 +63,7 @@ public sealed class QuickSearchWindow : Window
     {
         Title = "File Mind quick search";
         Hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        SystemBackdrop = _glass;
 
         if (AppWindow.Presenter is OverlappedPresenter p)
         {
@@ -164,7 +166,7 @@ public sealed class QuickSearchWindow : Window
         Grid.SetRow(_body, 2); root.Children.Add(_body);
         Grid.SetRow(_footer, 3); root.Children.Add(_footer);
         // The window wears the app's surface: opaque for frosted, translucent over acrylic for liquid, with a hairline.
-        _frame = new Border { Child = root, BorderThickness = new Thickness(1), BorderBrush = Res("FieldBorderBrush") };
+        _frame = new Border { Child = root, BorderThickness = new Thickness(1), BorderBrush = Res("GlassStrokeBrush") };
         ApplyTheme();
         Content = _frame;
 
@@ -200,7 +202,14 @@ public sealed class QuickSearchWindow : Window
     {
         var p = ThemeEngine.Find(AppRuntime.Current.Settings.Theme);
         _frame.RequestedTheme = p.Dark ? ElementTheme.Dark : ElementTheme.Light;
-        _frame.Background = Res("PageBrush");
+        _frame.Background = Res(ThemeEngine.Liquid ? "OverlayBrush" : "SurfaceBrush");
+        var liquid = ThemeEngine.Liquid;
+        if (liquid != _liquidBackdrop || SystemBackdrop is null && liquid)
+        {
+            _liquidBackdrop = liquid;
+            _glass.Update(p.Dark);
+            SystemBackdrop = liquid ? _glass : null;
+        }
     }
 
     private string KindFilter => (_kind.SelectedItem as ComboBoxItem)?.Tag as string ?? "all";
