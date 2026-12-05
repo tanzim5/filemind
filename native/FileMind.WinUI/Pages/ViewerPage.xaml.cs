@@ -52,16 +52,9 @@ public sealed partial class ViewerPage : Page
     private readonly Slider VolumeSlider = new() { Minimum = 0, Maximum = 100, Value = 50, Width = 150, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock VolumeText = new() { Text = "50%", FontSize = 12, Width = 36, VerticalAlignment = VerticalAlignment.Center };
 
-    /// <summary>Frosted or liquid look for the pills drawn over the stage.</summary>
-    public void ApplySurface()
-    {
-        Ui.Surface(ZoomPill, 20); Ui.Surface(TransportPill, 20); Ui.Surface(ToolsPill, 20); Ui.Surface(ToastBox, 18);
-    }
-
     public ViewerPage()
     {
         InitializeComponent();
-        ApplySurface();
         AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(Page_Wheel), true);
         DragHelper.Attach(StageHost, () => _item.Path, null);          // drag the picture, clip or track itself out of the viewer
         var esc = new KeyboardAccelerator { Key = Windows.System.VirtualKey.Escape };
@@ -1152,7 +1145,7 @@ public sealed partial class ViewerPage : Page
     private Button Pill(string icon, string text, RoutedEventHandler click, bool accent = false)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
-        row.Children.Add(new LineIcon { Kind = icon, Size = 14 });
+        row.Children.Add(new LineIcon { Kind = icon, Size = 14, Foreground = accent ? Ui.Brush("AccentFillTextBrush") : Ui.Brush("GlassTextPrimaryBrush") });
         row.Children.Add(new TextBlock { Text = text, FontSize = 12 });
         var b = new Button { Style = Ui.Style(accent ? "GlassAccentButton" : "GlassButton"), Padding = new Thickness(13, 7, 13, 7), CornerRadius = new CornerRadius(6), Content = row };
         b.Click += click;
@@ -1315,7 +1308,7 @@ public sealed partial class ViewerPage : Page
         _slot.Children.Add(Divider());
         _slot.Children.Add(Header("text", "New name", "applied only when you commit"));
         var name = new TextBox { Text = info.Proposed ?? _item.Name, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
-        var go = new Button { Style = Ui.Style("GlassAccentButton"), Width = 32, Height = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(6), Content = new LineIcon { Kind = "check", Size = 14 } };
+        var go = new Button { Style = Ui.Style("GlassAccentButton"), Width = 32, Height = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(6), Content = new LineIcon { Kind = "check", Size = 14, Foreground = Ui.Brush("AccentFillTextBrush") } };
         ToolTipService.SetToolTip(go, "Save this as the proposed name");
         async void Save()
         {

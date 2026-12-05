@@ -30,8 +30,8 @@
             <local:LineIcon Kind="check" Size="13" Foreground="White" Visibility="{x:Bind RingVisibleCheck, Mode=OneWay}"/>
           </Grid>
         </Border>
-        <Border BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1" CornerRadius="8" IsHitTestVisible="False"/>
-        <Border BorderBrush="{StaticResource AccentBrush}" BorderThickness="2.5" CornerRadius="8" IsHitTestVisible="False"
+        <Border BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1" CornerRadius="6" IsHitTestVisible="False"/>
+        <Border BorderBrush="{StaticResource AccentBrush}" BorderThickness="2.5" CornerRadius="6" IsHitTestVisible="False"
                 Visibility="{x:Bind RingVisible, Mode=OneWay}"/>
       </Grid>
     </DataTemplate>
@@ -87,8 +87,8 @@
             <StackPanel x:Name="SecSpaces" Spacing="8">
               <Grid>
                 <TextBlock Text="Spaces" Style="{StaticResource SectionLabel}" VerticalAlignment="Center"/>
-                <Button Style="{StaticResource GlassButton}" HorizontalAlignment="Right" Padding="6,1" CornerRadius="4" Click="NewSpace_Click" ToolTipService.ToolTip="New space">
-                  <local:LineIcon Kind="plus" Size="11"/></Button>
+                <Button Style="{StaticResource GlassButton}" HorizontalAlignment="Right" Padding="6,1" CornerRadius="4" Click="NewSpace_Click" ToolTipService.ToolTip="New space" AutomationProperties.Name="New space">
+                  <local:LineIcon Kind="plus" Size="11" Inherit="True"/></Button>
               </Grid>
               <StackPanel x:Name="SpaceList" Spacing="2"/>
             </StackPanel>
@@ -173,7 +173,7 @@
         <!-- Floating bar for whatever is ticked: icons with short labels on frosted glass -->
         <Border x:Name="ActionBar" Visibility="Collapsed" CornerRadius="8" Padding="10,7" Translation="0,0,24"
                 HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,22"
-                Background="{StaticResource ToolbarGlassBrush}" BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1">
+                Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource FieldBorderBrush}" BorderThickness="1">
           <Border.Shadow><ThemeShadow/></Border.Shadow>
           <StackPanel Orientation="Horizontal" Spacing="4">
             <TextBlock x:Name="SelCount" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" Margin="6,0,8,0"/>
@@ -184,7 +184,7 @@
             <Border Width="1" Height="18" Background="{StaticResource DividerBrush}" Margin="4,0"/>
             <ComboBox x:Name="SpacePick" MinWidth="130" PlaceholderText="Choose a space" VerticalAlignment="Center" FontSize="12.5"/>
             <Button Style="{StaticResource GlassAccentButton}" Click="AddToSpace_Click" Padding="9,5">
-              <StackPanel Orientation="Horizontal" Spacing="6"><local:LineIcon Kind="plus" Size="12" Foreground="White"/><TextBlock Text="Add" FontSize="12.5"/></StackPanel></Button>
+              <StackPanel Orientation="Horizontal" Spacing="6"><local:LineIcon Kind="plus" Size="12" Foreground="{StaticResource AccentFillTextBrush}"/><TextBlock Text="Add" FontSize="12.5"/></StackPanel></Button>
             <Button Style="{StaticResource GlassButton}" Click="NewSpaceFromSel_Click" Padding="9,5" ToolTipService.ToolTip="Make a new space from these files">
               <StackPanel Orientation="Horizontal" Spacing="6"><local:LineIcon Kind="folderplus" Size="13"/><TextBlock Text="New space" FontSize="12.5"/></StackPanel></Button>
             <Button x:Name="RemoveFromSpaceBtn" Style="{StaticResource GlassButton}" Content="Remove" FontSize="12.5" Click="RemoveFromSpace_Click" Padding="9,5" Visibility="Collapsed"/>
@@ -285,8 +285,8 @@
       <StackPanel x:Name="ToolButtons" Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
         <Button x:Name="FiltersBtn" Style="{StaticResource BoxButton}" Padding="10,0" ToolTipService.ToolTip="Filters (Ctrl+Shift+F)" AutomationProperties.Name="Filters">
           <StackPanel Orientation="Horizontal" Spacing="7"><local:LineIcon Kind="filter" Size="14"/><TextBlock Text="Filters" FontSize="12.5"/>
-            <Border x:Name="FilterBadge" Visibility="Collapsed" CornerRadius="8" MinWidth="16" Height="16" Padding="5,0" Background="{StaticResource AccentBrush}" VerticalAlignment="Center">
-              <TextBlock x:Name="FilterBadgeText" FontSize="10.5" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border></StackPanel>
+            <Border x:Name="FilterBadge" Visibility="Collapsed" CornerRadius="8" MinWidth="16" Height="16" Padding="5,0" Background="{StaticResource AccentFillBrush}" VerticalAlignment="Center">
+              <TextBlock x:Name="FilterBadgeText" FontSize="10.5" Foreground="{StaticResource AccentFillTextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border></StackPanel>
         </Button>
         <Button x:Name="SortBtn" Style="{StaticResource BoxButton}" Padding="10,0" ToolTipService.ToolTip="Sort" AutomationProperties.Name="Sort">
           <StackPanel Orientation="Horizontal" Spacing="7"><local:LineIcon Kind="sort" Size="14"/><TextBlock x:Name="SortText" Text="Newest" FontSize="12.5"/></StackPanel>
@@ -314,12 +314,12 @@
         <Button Style="{StaticResource BoxButton}" Click="SizeDown_Click" ToolTipService.ToolTip="Smaller tiles" AutomationProperties.Name="Smaller tiles"><local:LineIcon Kind="minus" Size="15"/></Button>
         <Button Style="{StaticResource BoxButton}" Click="SizeUp_Click" ToolTipService.ToolTip="Bigger tiles" AutomationProperties.Name="Bigger tiles"><local:LineIcon Kind="plus" Size="15"/></Button>
         <Button Style="{StaticResource BoxAccentButton}" Padding="12,0" Click="AddFolder_Click" ToolTipService.ToolTip="Add a folder" AutomationProperties.Name="Add folder">
-          <StackPanel Orientation="Horizontal" Spacing="7"><local:LineIcon Kind="folderplus" Size="14" Foreground="White"/><TextBlock Text="Add folder" FontSize="12.5"/></StackPanel></Button>
+          <StackPanel Orientation="Horizontal" Spacing="7"><local:LineIcon Kind="folderplus" Size="14" Foreground="{StaticResource AccentFillTextBrush}"/><TextBlock Text="Add folder" FontSize="12.5"/></StackPanel></Button>
       </StackPanel>
     </Grid>
 
     <!-- Row 2 of the bar: the page title with its counts, the active filters, and indexing progress. -->
-    <Border x:Name="TopBand" VerticalAlignment="Top" Margin="0,54,0,0" MinHeight="36" Background="{StaticResource ToolbarGlassBrush}" Padding="12,0,12,0" SizeChanged="TopBand_SizeChanged">
+    <Border x:Name="TopBand" VerticalAlignment="Top" Margin="0,54,0,0" MinHeight="36" Background="{StaticResource ToolbarGlassBrush}" BorderBrush="{StaticResource DividerBrush}" BorderThickness="0,0,0,1" Padding="12,0,12,0" SizeChanged="TopBand_SizeChanged">
       <Grid ColumnSpacing="14" MinHeight="36">
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <TextBlock x:Name="PageTitle" Text="Library" Style="{StaticResource TitleText}" FontSize="24" VerticalAlignment="Center" Margin="0,0,0,3"/>

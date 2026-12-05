@@ -95,7 +95,7 @@
                   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                   <TextBlock x:Name="TrimInfo" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"/>
                   <Button x:Name="ExportClipBtn" Grid.Column="1" Style="{StaticResource GlassAccentButton}" Padding="12,5" CornerRadius="6" Click="Export_Click" ToolTipService.ToolTip="Export just this part (E)" AutomationProperties.Name="Export clip">
-                    <StackPanel Orientation="Horizontal" Spacing="6"><local:LineIcon Kind="export" Size="13" Foreground="White"/><TextBlock Text="Export clip" FontSize="12.5"/></StackPanel></Button>
+                    <StackPanel Orientation="Horizontal" Spacing="6"><local:LineIcon Kind="export" Size="13" Foreground="{StaticResource AccentFillTextBrush}"/><TextBlock Text="Export clip" FontSize="12.5"/></StackPanel></Button>
                   <Button x:Name="TrimClear" Grid.Column="2" Style="{StaticResource BarButton}" Width="28" Click="TrimClear_Click" ToolTipService.ToolTip="Clear the clip range" AutomationProperties.Name="Clear the clip range"><local:LineIcon Kind="close" Size="11"/></Button>
                 </Grid>
                 </StackPanel>

@@ -5,8 +5,9 @@
   <Page.Resources>
     <!-- One look for a card: icon and title on top, then rows. A row is the label (with a helper line under it) on the left and its control on the right. -->
     <Style x:Key="CardTitle" TargetType="TextBlock">
-      <Setter Property="FontSize" Value="16"/>
-      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="FontFamily" Value="{StaticResource SerifFont}"/>
+      <Setter Property="FontSize" Value="26"/>
+      <Setter Property="Foreground" Value="{StaticResource GlassTextPrimaryBrush}"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
     <Style x:Key="RowLabel" TargetType="TextBlock">
@@ -28,19 +29,13 @@
 
         <Border x:Name="SecAppearance" Style="{StaticResource GlassCard}">
           <StackPanel Spacing="4">
-            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,8"><local:LineIcon Kind="f-discover" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Appearance" Style="{StaticResource CardTitle}"/></StackPanel>
+            <TextBlock Text="Appearance" Style="{StaticResource CardTitle}" Margin="0,0,0,8"/>
             <StackPanel Spacing="10" Padding="0,8"><TextBlock Text="Theme" Style="{StaticResource RowLabel}"/><local:WrapPanel x:Name="ThemeChips" Spacing="10"/></StackPanel>
             <StackPanel Spacing="10" Padding="0,8"><TextBlock Text="Accent colour" Style="{StaticResource RowLabel}"/><StackPanel x:Name="AccentRow" Orientation="Horizontal" Spacing="10"/></StackPanel>
             <Grid Style="{StaticResource SettingRow}">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Frosted glass" Style="{StaticResource RowLabel}"/><TextBlock Text="Let the desktop show through the window. Off makes it solid. The Black theme is always solid." Style="{StaticResource Helper}"/></StackPanel>
-              <ToggleSwitch x:Name="GlassSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="GlassSwitch_Toggled"/>
-            </Grid>
-            <Grid Style="{StaticResource SettingRow}">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="48"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Transparency" Style="{StaticResource RowLabel}"/><TextBlock Text="Lower shows more of your desktop." Style="{StaticResource Helper}"/></StackPanel>
-              <Slider x:Name="GlassSlider" Grid.Column="1" Width="220" VerticalAlignment="Center" Minimum="0" Maximum="100" StepFrequency="5" ValueChanged="Glass_Changed"/>
-              <TextBlock x:Name="GlassValue" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource SecondaryText}"/>
+              <StackPanel Spacing="2"><TextBlock Text="Mica background" Style="{StaticResource RowLabel}"/><TextBlock Text="The sidebar takes a soft tint from your wallpaper, as in File Explorer. Off makes the window solid. The Black theme is always solid." Style="{StaticResource Helper}"/></StackPanel>
+              <ToggleSwitch x:Name="MicaSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Mica_Toggled"/>
             </Grid>
             <Grid Style="{StaticResource SettingRow}">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -52,7 +47,7 @@
 
         <Border x:Name="SecLibrary" Style="{StaticResource GlassCard}">
           <StackPanel Spacing="0">
-            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,8"><local:LineIcon Kind="f-library" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Library" Style="{StaticResource CardTitle}"/></StackPanel>
+            <TextBlock Text="Library" Style="{StaticResource CardTitle}" Margin="0,0,0,8"/>
             <Grid Style="{StaticResource SettingRow}">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <StackPanel Spacing="2"><TextBlock Text="Layout" Style="{StaticResource RowLabel}"/><TextBlock Text="How tiles are arranged." Style="{StaticResource Helper}"/></StackPanel>
@@ -109,7 +104,7 @@
 
         <Border x:Name="SecSearch" Style="{StaticResource GlassCard}">
           <StackPanel Spacing="0">
-            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,8"><local:LineIcon Kind="search" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Search &amp; voice" Style="{StaticResource CardTitle}"/></StackPanel>
+            <TextBlock Text="Search &amp; voice" Style="{StaticResource CardTitle}" Margin="0,0,0,8"/>
             <Grid Style="{StaticResource SettingRow}">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <StackPanel Spacing="2"><TextBlock Text="Quick search shortcut" Style="{StaticResource RowLabel}"/><TextBlock Text="Opens over any app, anywhere in Windows." Style="{StaticResource Helper}"/></StackPanel>
@@ -169,7 +164,7 @@
 
         <Border x:Name="SecUpdates" Style="{StaticResource GlassCard}">
           <StackPanel Spacing="0">
-            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,8"><local:LineIcon Kind="refresh" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Updates" Style="{StaticResource CardTitle}"/></StackPanel>
+            <TextBlock Text="Updates" Style="{StaticResource CardTitle}" Margin="0,0,0,8"/>
             <Grid Style="{StaticResource SettingRow}">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <StackPanel Spacing="2"><TextBlock x:Name="VersionLine" Style="{StaticResource RowLabel}"/><TextBlock x:Name="UpdateStatus" Style="{StaticResource Helper}"/></StackPanel>
@@ -188,7 +183,7 @@
 
         <Border x:Name="SecFolders" Style="{StaticResource GlassCard}">
           <StackPanel Spacing="8">
-            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,2"><local:LineIcon Kind="f-spaces" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Folders" Style="{StaticResource CardTitle}"/></StackPanel>
+            <TextBlock Text="Folders" Style="{StaticResource CardTitle}" Margin="0,0,0,2"/>
             <TextBlock Text="File Mind only reads these. Removing one forgets it in File Mind and never touches the files." Style="{StaticResource Helper}"/>
             <ItemsControl x:Name="Roots">
               <ItemsControl.ItemTemplate>
@@ -202,13 +197,13 @@
 
         <Border x:Name="SecPrivacy" Style="{StaticResource GlassCard}">
           <StackPanel x:Name="PrivacyBody" Spacing="10">
-            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,2"><local:LineIcon Kind="eye" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Privacy" Style="{StaticResource CardTitle}"/></StackPanel>
+            <TextBlock Text="Privacy" Style="{StaticResource CardTitle}" Margin="0,0,0,2"/>
           </StackPanel>
         </Border>
 
         <Border x:Name="SecAbout" Style="{StaticResource GlassCard}">
           <StackPanel Spacing="10">
-            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,2"><local:LineIcon Kind="info" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="About" Style="{StaticResource CardTitle}"/></StackPanel>
+            <TextBlock Text="About" Style="{StaticResource CardTitle}" Margin="0,0,0,2"/>
             <TextBlock x:Name="About" Style="{StaticResource Helper}" IsTextSelectionEnabled="True"/>
             <TextBlock Text="On this PC" Style="{StaticResource SectionLabel}" Margin="0,8,0,0"/>
             <TextBlock x:Name="StorageTotal" Style="{StaticResource Helper}" Text="Adding it up…"/>

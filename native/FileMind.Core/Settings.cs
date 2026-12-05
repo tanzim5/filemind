@@ -16,12 +16,9 @@ public sealed class AppSettings
     public int WinW { get; set; }
     public int WinH { get; set; }
     public bool WinMax { get; set; }
-    public double Transparency { get; set; } = 0.6;   // 0 solid … 1 most glass
     /// <summary>Colour theme key (see ThemeEngine) and the accent colour as #RRGGBB.</summary>
     public string Theme { get; set; } = "system";
     public string Accent { get; set; } = "#D97757";
-    /// <summary>Surface style: "frosted" (frosted glass, the default) or "liquid" (clearer, brighter glass with bright edges).</summary>
-    public string Surface { get; set; } = "frosted";
     public double TileGap { get; set; } = 10;
     /// <summary>Volume the viewer starts at (0 to 1).</summary>
     public double Volume { get; set; } = 0.8;
@@ -31,8 +28,8 @@ public sealed class AppSettings
     public string VoiceHotkey { get; set; } = "Ctrl+Alt+Space";
     /// <summary>"whisper" (on this PC, a one-time download of about 145 MB) or "windows" (Windows speech: no download, but Windows may send the audio to Microsoft).</summary>
     public string VoiceEngine { get; set; } = "whisper";
-    /// <summary>The window is glass (the desktop shows through); off makes it solid.</summary>
-    public bool Glass { get; set; } = true;
+    /// <summary>The window background is Mica (Windows 11 takes a soft tint from the wallpaper); off makes it solid. Black is always solid.</summary>
+    public bool Mica { get; set; } = true;
     /// <summary>Closing the window keeps File Mind in the notification area so the shortcut keeps working.</summary>
     public bool KeepRunning { get; set; } = true;
     /// <summary>How hard indexing works the PC: "quiet" (one helper, gentle on fans), "balanced" or "fast".</summary>

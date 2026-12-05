@@ -29,8 +29,7 @@ public sealed partial class SettingsPage : Page
         SimilarBox.SelectedIndex = St.SimilarFiles == "side" ? 1 : 0;
         SizeSlider.Value = St.TileSize;
         GapSlider.Value = St.TileGap;
-        GlassSlider.Value = St.Transparency * 100; GlassSwitch.IsOn = St.Glass; GlassSlider.IsEnabled = St.Glass;
-        NamesSwitch.IsOn = St.ShowNames;
+        NamesSwitch.IsOn = St.ShowNames; MicaSwitch.IsOn = St.Mica;
         VolumeSlider.Value = St.Volume * 100;
         BuildAll(); BuildSections(); BuildPrivacy();
         _ready = true;
@@ -195,13 +194,13 @@ public sealed partial class SettingsPage : Page
         else { HotkeyNote.Text = $"{combo.Replace("+", " + ")} is already used by another app. Pick a different one."; HotkeyNote.Visibility = Visibility.Visible; }
         ShowHotkey();
     }
+    private void Mica_Toggled(object sender, RoutedEventArgs e) { if (!_ready) return; St.Mica = MicaSwitch.IsOn; Save(); App.Window?.ApplyTheme(); }
     private void Keep_Toggled(object sender, RoutedEventArgs e) { if (!_ready) return; St.KeepRunning = KeepSwitch.IsOn; Save(); }
 
     private void Save() { try { St.Save(AppRuntime.Current.Paths); } catch (Exception ex) { FileMind.Core.Diag.Log("Settings.save", ex); } }
 
     private void Labels()
     {
-        GlassValue.Text = $"{GlassSlider.Value:0} %";
         SizeLabel.Text = $"{St.TileSize:0}px";
         GapLabel.Text = $"{St.TileGap:0}px";
         VolumeLabel.Text = $"{St.Volume * 100:0}%";
@@ -224,7 +223,7 @@ public sealed partial class SettingsPage : Page
             var rail = new StackPanel { Background = new SolidColorBrush(p.Rail), Padding = new Thickness(6, 8, 6, 0), Spacing = 5 };
             rail.Children.Add(new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = accent });
             for (var i = 0; i < 3; i++) rail.Children.Add(new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = new SolidColorBrush(ink) });
-            var page = new Grid { Background = new SolidColorBrush(p.Panel), Padding = new Thickness(7) };
+            var page = new Grid { Background = new SolidColorBrush(p.Page), Padding = new Thickness(7) };
             var tiles = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
             tiles.ColumnDefinitions.Add(new ColumnDefinition()); tiles.ColumnDefinitions.Add(new ColumnDefinition());
             tiles.RowDefinitions.Add(new RowDefinition()); tiles.RowDefinitions.Add(new RowDefinition());
@@ -244,7 +243,7 @@ public sealed partial class SettingsPage : Page
             col.Children.Add(Label(p.Name, selected));
             var btn = new Button { Content = col, Padding = new Thickness(0), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
             AutomationProperties.SetName(btn, p.Name + " theme");
-            btn.Click += (_, _) => { St.Theme = p.Key; Save(); App.Window?.ApplyGlass(); BuildThemes(); BuildAccents(); };
+            btn.Click += (_, _) => { St.Theme = p.Key; Save(); App.Window?.ApplyTheme(); BuildThemes(); BuildAccents(); };
             ThemeChips.Children.Add(btn);
         }
     }
@@ -260,28 +259,9 @@ public sealed partial class SettingsPage : Page
             var b = new Button { Width = 28, Height = 28, Padding = new Thickness(0), CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(c),
                 BorderBrush = new SolidColorBrush(selected ? (ThemeEngine.Find(St.Theme).Dark ? Colors.White : Windows.UI.Color.FromArgb(255, 24, 24, 28)) : Colors.Transparent), BorderThickness = new Thickness(2.5) };
             ToolTipService.SetToolTip(b, hex == "system" ? "Windows accent colour" : hex);
-            b.Click += (_, _) => { St.Accent = hex; Save(); App.Window?.ApplyGlass(); BuildAccents(); };
+            b.Click += (_, _) => { St.Accent = hex; Save(); App.Window?.ApplyTheme(); BuildAccents(); };
             AccentRow.Children.Add(b);
         }
-    }
-
-    private Microsoft.UI.Xaml.DispatcherTimer? _glassSave;
-    private void GlassSaveTick(object? s, object e) { _glassSave?.Stop(); Save(); }
-
-    private void GlassSwitch_Toggled(object sender, RoutedEventArgs e)
-    {
-        if (!_ready) return;
-        St.Glass = GlassSwitch.IsOn; GlassSlider.IsEnabled = St.Glass; Save(); App.Window?.ApplyGlass();
-    }
-
-    private void Glass_Changed(object sender, RangeBaseValueChangedEventArgs e)
-    {
-        if (!_ready) return;
-        St.Transparency = GlassSlider.Value / 100;
-        GlassValue.Text = $"{GlassSlider.Value:0} %";
-        App.Window?.ApplyGlassLight();
-        _glassSave ??= new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
-        _glassSave.Tick -= GlassSaveTick; _glassSave.Tick += GlassSaveTick; _glassSave.Stop(); _glassSave.Start();
     }
 
     private void ShowVoiceNote() => VoiceEngineNote.Text = St.VoiceEngine == "windows"
@@ -378,15 +358,14 @@ public sealed partial class SettingsPage : Page
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
         var d = new AppSettings();
-        St.Theme = d.Theme; St.Accent = d.Accent; St.Glass = d.Glass; St.Transparency = d.Transparency;
+        St.Theme = d.Theme; St.Accent = d.Accent; St.Mica = d.Mica;
         St.Layout = d.Layout; St.TileSize = d.TileSize; St.TileGap = d.TileGap; St.ShowNames = d.ShowNames; St.Volume = d.Volume; St.SimilarFiles = d.SimilarFiles;
         Save();
         _ready = false;
-        SizeSlider.Value = St.TileSize; GapSlider.Value = St.TileGap; NamesSwitch.IsOn = St.ShowNames; VolumeSlider.Value = St.Volume * 100;
-        GlassSwitch.IsOn = St.Glass; GlassSlider.Value = St.Transparency * 100; GlassSlider.IsEnabled = St.Glass;
+        SizeSlider.Value = St.TileSize; GapSlider.Value = St.TileGap; NamesSwitch.IsOn = St.ShowNames; MicaSwitch.IsOn = St.Mica; VolumeSlider.Value = St.Volume * 100;
         SimilarBox.SelectedIndex = St.SimilarFiles == "side" ? 1 : 0;
         BuildAll(); _ready = true; Labels();
-        App.Window?.ApplyGlass(); LibraryPage.Current?.ApplyLook(); ViewerPage.SetDefaultVolume(St.Volume);
+        App.Window?.ApplyTheme(); LibraryPage.Current?.ApplyLook(); ViewerPage.SetDefaultVolume(St.Volume);
     }
 
     // ---- Engine, folders, about ----

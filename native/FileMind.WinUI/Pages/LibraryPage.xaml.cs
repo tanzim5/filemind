@@ -175,16 +175,9 @@ public sealed partial class LibraryPage : Page
         sec.Children.Add(ex);
     }
 
-    /// <summary>Frosted or liquid look for the floating pieces: the search pill and the selection bar.</summary>
-    public void ApplySurface()
-    {
-        Ui.Surface(SearchPill, 16); Ui.Surface(ActionBar, 22);
-    }
-
     public LibraryPage()
     {
         InitializeComponent();
-        ApplySurface();
         foreach (var (sec, key) in new (StackPanel, string)[] { (SecLabels, "labels"), (SecSources, "sources"), (SecSpaces, "spaces"), (SecDetails, "refine"),
                                                                (SecColours, "colours"), (SecMoods, "moods"), (SecFolders, "folders") })
             MakeCollapsible(sec, key);
@@ -462,12 +455,12 @@ public sealed partial class LibraryPage : Page
         {
             var b = new Button { Width = 24, Height = 24, Padding = new Thickness(0), CornerRadius = new CornerRadius(12), Background = bg ?? new SolidColorBrush(Color.FromArgb(0x99, 0, 0, 0)),
                 BorderThickness = new Thickness(0), HorizontalAlignment = h, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(5),
-                Content = new LineIcon { Kind = icon, Size = 12, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White) } };
+                Content = new LineIcon { Kind = icon, Size = 12, Foreground = bg is null ? new SolidColorBrush(Microsoft.UI.Colors.White) : Ui.Brush("AccentFillTextBrush") } };
             ToolTipService.SetToolTip(b, tip);
             AutomationProperties.SetName(b, tip);
             return b;
         }
-        var yes = Round("check", Ui.Brush("AccentBrush"), "Add to this space", HorizontalAlignment.Left);
+        var yes = Round("check", Ui.Brush("AccentFillBrush"), "Add to this space", HorizontalAlignment.Left);
         var no = Round("close", null, "Not this one", HorizontalAlignment.Right);
         yes.Click += async (_, _) => await AcceptSuggestionsAsync([f.Id]);
         no.Click += async (_, _) => await DismissSuggestionAsync(f.Id);
@@ -1057,7 +1050,7 @@ public sealed partial class LibraryPage : Page
         var label = new TextBlock { Text = m.Label, FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(Hex(text)), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1, VerticalAlignment = VerticalAlignment.Center };
         var b = new ToggleButton
         {
-            Content = label, IsChecked = on, Style = Ui.Style("GlassChip"), Background = brush, BorderThickness = new Thickness(1),
+            Content = label, IsChecked = on, Style = Ui.Style("RingChip"), Background = brush, BorderThickness = new Thickness(1),
             BorderBrush = new SolidColorBrush(Color.FromArgb(0x33, 0x80, 0x80, 0x80)), HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 0, 10, 0), MinHeight = 30, Height = 30, CornerRadius = new CornerRadius(7),
         };
@@ -1070,7 +1063,7 @@ public sealed partial class LibraryPage : Page
     private FrameworkElement TypeTile(string label, string icon, bool on, string kind, int count)
     {
         var col = new StackPanel { Spacing = 2, HorizontalAlignment = HorizontalAlignment.Center };
-        col.Children.Add(new LineIcon { Kind = icon, Size = 18, Foreground = Ui.Brush("AccentBrush"), HorizontalAlignment = HorizontalAlignment.Center });
+        col.Children.Add(new LineIcon { Kind = icon, Size = 18, Foreground = Ui.Brush("AccentTextBrush"), HorizontalAlignment = HorizontalAlignment.Center });
         col.Children.Add(new TextBlock { Text = label, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center });
         col.Children.Add(new TextBlock { Text = count.ToString("N0"), FontSize = 10.5, Opacity = 0.62, HorizontalAlignment = HorizontalAlignment.Center });
         var b = new ToggleButton { Content = col, IsChecked = on, Style = Ui.Style("GlassChip"), HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(4, 7, 4, 6), CornerRadius = new CornerRadius(7) };
@@ -1096,7 +1089,7 @@ public sealed partial class LibraryPage : Page
     {
         var b = new Button
         {
-            Content = new TextBlock { Text = text, FontSize = 12.5, Foreground = Ui.Brush("AccentBrush"), TextAlignment = TextAlignment.Left },
+            Content = new TextBlock { Text = text, FontSize = 12.5, Foreground = Ui.Brush("AccentTextBrush"), TextAlignment = TextAlignment.Left },
             Padding = new Thickness(6, 3, 6, 3), HorizontalAlignment = HorizontalAlignment.Left, HorizontalContentAlignment = HorizontalAlignment.Left, MinHeight = 0, CornerRadius = new CornerRadius(6),
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0),
         };
