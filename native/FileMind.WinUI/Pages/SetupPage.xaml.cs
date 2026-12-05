@@ -28,14 +28,13 @@ public sealed partial class SetupPage : Page
         {
             try
             {
-                rt.DetectHardware();
+                await Task.Run(rt.DetectHardware);   // the GPU probe can take a moment; keep the window responsive
                 if (_forceCpu) rt.ChooseEdition(EngineManifest.Cpu);
 
                 var launch = rt.ResolveLaunch() ?? throw new InvalidOperationException(
                     "The engine folder is missing next to FileMind.exe. Unzip the whole download again and start File Mind from there.");
 
                 ShowBusy("Starting the engine", rt.SourceLabel is null ? "Waking the engine…" : $"Waking the engine ({rt.SourceLabel})…");
-                await Task.Delay(300);   // let the setup page draw before the engine process is spawned
                 await Task.Run(() => rt.StartEngineAsync(launch, CancellationToken.None));
                 await EnsureModelAsync();
                 return;

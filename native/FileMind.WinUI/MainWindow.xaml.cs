@@ -290,7 +290,7 @@ public sealed partial class MainWindow : Window
         var tag = page == typeof(Pages.LibraryPage) ? "library" : page == typeof(Pages.DiscoverPage) ? "discover" : page == typeof(Pages.SpacesPage) ? "spaces" : page == typeof(Pages.DuplicatesPage) ? "duplicates" : null;
         if (tag is null || tag == _current) return;
         _current = tag;
-        foreach (var b in RailButtons) b.IsChecked = (string)b.Tag == tag;
+        MarkNav(tag);
     }
 
     private static Windows.UI.Color Color(byte a, byte r, byte g, byte b) => Windows.UI.Color.FromArgb(a, r, g, b);
@@ -310,6 +310,7 @@ public sealed partial class MainWindow : Window
             SetupFrame.Navigate(typeof(Pages.SetupPage));
             await ((Pages.SetupPage)SetupFrame.Content).RunAsync();
             if (Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") == "opening") await Task.Delay(60000);   // screenshot helper: hold the opening screen
+            try { Pages.TileVm.DiskThumbs = Path.Combine(AppRuntime.Current.StorageFolders().Data, "thumbs"); } catch (Exception) { }
             Shell.Visibility = Visibility.Visible;
             QueueTitleRegions();
             // The Library is created first, even when something else is shown, so its filters already sit in the sidebar.
@@ -464,7 +465,7 @@ public sealed partial class MainWindow : Window
 
     private void Select(string tag)
     {
-        if (tag is not ("settings" or "quick")) { _current = tag; foreach (var b in RailButtons) b.IsChecked = (string)b.Tag == tag; }
+        if (tag is not ("settings" or "quick")) { _current = tag; MarkNav(tag); }
         switch (tag)
         {
             case "library": ShowLibraryPage(); break;
@@ -476,8 +477,17 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private readonly List<Microsoft.UI.Xaml.Controls.Primitives.ToggleButton> _rail = [];
-    private Microsoft.UI.Xaml.Controls.Primitives.ToggleButton[] RailButtons => [.. _rail];
+    private void MarkNav(string tag)
+    {
+        foreach (var item in Nav.MenuItems.OfType<NavigationViewItem>())
+            if ((string)item.Tag == tag) { if (!ReferenceEquals(Nav.SelectedItem, item)) Nav.SelectedItem = item; return; }
+    }
+
+    private void Nav_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    {
+        if (args.InvokedItemContainer?.Tag is string tag) Select(tag);
+    }
+
     private string _current = "library";
 
     private static readonly (string Key, string Label)[] Destinations =
@@ -488,25 +498,21 @@ public sealed partial class MainWindow : Window
     /// <summary>Builds the four destinations: an accent-coloured icon, the name, and a quiet count on the right.</summary>
     public void BuildRail()
     {
-        NavStack.Children.Clear(); _rail.Clear(); _counts.Clear();
+        Nav.MenuItems.Clear(); _counts.Clear();
+        var glyphs = new Dictionary<string, string> { ["library"] = "", ["discover"] = "", ["spaces"] = "", ["duplicates"] = "" };
         foreach (var (key, label) in Destinations)
         {
-            // Finder-style rows: a solid glyph in the accent colour, the name, a dim count. The selected row gets a
-            // soft fill; nothing else competes for attention.
-            var row = new Grid { ColumnSpacing = 10 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var row = new Grid { ColumnSpacing = 8 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.Children.Add(new Pages.LineIcon { Kind = "f-" + key, Size = 16, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)Application.Current.Resources["AccentBrush"] });
-            var name = new TextBlock { Text = label, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(name, 1); row.Children.Add(name);
+            row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
             var count = new TextBlock { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)Application.Current.Resources["GlassTextTertiaryBrush"] };
-            Grid.SetColumn(count, 2); row.Children.Add(count);
+            Grid.SetColumn(count, 1); row.Children.Add(count);
             _counts[key] = count;
-            var b = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Style = (Style)Application.Current.Resources["RailItem"], Tag = key, Content = row, IsChecked = key == _current, MinHeight = 30, Height = 30, CornerRadius = new CornerRadius(6) };
-            b.Click += Rail_Click;
-            _rail.Add(b); NavStack.Children.Add(b);
+            var icon = new FontIcon { Glyph = glyphs[key], FontSize = 16, Foreground = (Brush)Application.Current.Resources["AccentBrush"] };
+            Nav.MenuItems.Add(new NavigationViewItem { Tag = key, Content = row, Icon = icon });
         }
+        MarkNav(_current);
         _ = FillCountsAsync();
     }
 
@@ -550,6 +556,14 @@ public sealed partial class MainWindow : Window
                 var page = dev switch { "discover" => typeof(Pages.DiscoverPage), "spaces" => typeof(Pages.SpacesPage), _ => typeof(Pages.DuplicatesPage) };
                 _ = Pages.LibraryPage.Current?.PrimeAsync();
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => ContentFrame.Navigate(page));
+            }
+            else if (!_devPageDone && dev == "voice")
+            {
+                // Test helper: starts listening on its own a few seconds after launch (the log shows what happened).
+                _devPageDone = true;
+                var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
+                t.Tick += (_, _) => { t.Stop(); Pages.LibraryPage.Current?.ToggleVoice(); };
+                t.Start();
             }
             else if (!_devPageDone && dev == "library-scroll")
             {

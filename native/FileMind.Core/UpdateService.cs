@@ -178,18 +178,30 @@ public static class UpdateService
         Process.Start(new ProcessStartInfo("powershell.exe")
         {
             ArgumentList = { "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script,
-                             "-ProcId", processId.ToString(), "-Msi", msiFile, "-Launch", relaunch ? "1" : "0" },
+                             "-ProcId", processId.ToString(), "-Msi", msiFile, "-Launch", relaunch ? "1" : "0", "-Exe", Environment.ProcessPath ?? "" },
             UseShellExecute = false, CreateNoWindow = true,
         });
     }
 
     public const string MsiScript = """
-        param($ProcId, $Msi, $Launch)
-        try { Wait-Process -Id $ProcId -Timeout 120 -ErrorAction SilentlyContinue } catch {}
-        $args = @('/i', ('"' + $Msi + '"'), '/passive', '/norestart')
-        if ($Launch -eq '1') { $args += 'LAUNCHAFTER=1' }
-        Start-Process msiexec.exe -ArgumentList $args -Wait
-        Remove-Item -LiteralPath $Msi -Force -ErrorAction SilentlyContinue
+        param($ProcId, $Msi, $Launch, $Exe)
+        try { Wait-Process -Id $ProcId -Timeout 60 -ErrorAction SilentlyContinue } catch {}
+        # Anything still running from the install folder (the engine shares the name) would block the upgrade.
+        if ($Exe) {
+            $dir = Split-Path $Exe -Parent
+            Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase) } |
+                ForEach-Object { try { $_.Kill() } catch {} }
+            Start-Sleep -Milliseconds 800
+        }
+        $log = Join-Path (Split-Path $Msi -Parent) 'update-msi.log'
+        $msiArgs = @('/i', ('"' + $Msi + '"'), '/passive', '/norestart', '/l*v', ('"' + $log + '"'))
+        if ($Launch -eq '1') { $msiArgs += 'LAUNCHAFTER=1' }
+        $p = Start-Process msiexec.exe -ArgumentList $msiArgs -Wait -PassThru
+        if ($p.ExitCode -eq 0 -or $p.ExitCode -eq 3010) {
+            Remove-Item -LiteralPath $Msi -Force -ErrorAction SilentlyContinue
+        } elseif ($Launch -eq '1' -and $Exe -and (Test-Path -LiteralPath $Exe)) {
+            Start-Process -FilePath $Exe   # the update failed; keep working with the version that is installed
+        }
         """;
 
     public const string SwapScript = """

@@ -66,7 +66,7 @@ public class UpdateServiceTests
     [Fact]
     public void MsiScript_relaunches_only_when_asked()
     {
-        Assert.Contains("param($ProcId, $Msi, $Launch)", UpdateService.MsiScript);
+        Assert.Contains("param($ProcId, $Msi, $Launch, $Exe)", UpdateService.MsiScript);
         Assert.Contains("if ($Launch -eq '1')", UpdateService.MsiScript);
     }
 }

@@ -53,7 +53,7 @@ public partial class App : Application
             _native.HotkeyPressed += () => Launcher.DispatcherQueue.TryEnqueue(Launcher.Toggle);
             _native.VoiceHotkeyPressed += () => Launcher.DispatcherQueue.TryEnqueue(() => _ = Launcher.ListenFromHotkeyAsync());
             _native.OpenRequested += () => Window?.DispatcherQueue.TryEnqueue(ShowMain);
-            _native.QuitRequested += () => Window?.DispatcherQueue.TryEnqueue(Quit);
+            _native.QuitRequested += () => Window?.DispatcherQueue.TryEnqueue(() => Quit());
             // The chosen shortcut first; if another app owns it, the first free fallback (not saved, so it is retried next time).
             var wanted = AppRuntime.Current.Settings.QuickSearchHotkey;
             ActiveHotkey = new[] { wanted, "Ctrl+Shift+Space", "Ctrl+Alt+Shift+Space", "Alt+Shift+F" }.Distinct()
@@ -97,10 +97,10 @@ public partial class App : Application
     }
 
     /// <summary>Really exit: tray menu "Quit", or closing the window when "keep running" is off.</summary>
-    public static void Quit()
+    public static void Quit(bool applyUpdate = true)
     {
         Quitting = true;
-        Updater.ApplyOnQuit();
+        if (applyUpdate) Updater.ApplyOnQuit();
         try { _native?.Dispose(); } catch (Exception) { }
         AppRuntime.Current.Shutdown();
         Environment.Exit(0);

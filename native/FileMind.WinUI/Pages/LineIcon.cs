@@ -34,6 +34,20 @@ public sealed class LineIcon : UserControl
         ["f-text"] = "M208,32H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32ZM184,96a8,8,0,0,1-16,0V88H136v88h12a8,8,0,0,1,0,16H108a8,8,0,0,1,0-16h12V88H88v8a8,8,0,0,1-16,0V80a8,8,0,0,1,8-8h96a8,8,0,0,1,8,8Z",
     };
 
+    // Segoe Fluent Icons (the font Windows itself uses; Segoe MDL2 Assets on older Windows). Names not listed here fall back to the drawn shapes below.
+    private static readonly Dictionary<string, string> Glyphs = new()
+    {
+        ["back"] = "", ["fwd"] = "", ["search"] = "", ["plus"] = "", ["minus"] = "", ["close"] = "",
+        ["trash"] = "", ["copy"] = "", ["duplicates"] = "", ["f-duplicates"] = "", ["export"] = "", ["download"] = "",
+        ["folderplus"] = "", ["folder"] = "", ["spaces"] = "", ["f-spaces"] = "", ["settings"] = "", ["f-settings"] = "",
+        ["filter"] = "", ["sort"] = "", ["refresh"] = "", ["mic"] = "", ["play"] = "", ["pause"] = "",
+        ["info"] = "", ["star"] = "", ["tag"] = "", ["photo"] = "", ["f-photo"] = "", ["video"] = "", ["f-video"] = "",
+        ["music"] = "", ["audio"] = "", ["sound"] = "", ["f-music"] = "", ["file"] = "", ["f-file"] = "",
+        ["grid"] = "", ["all"] = "", ["f-all"] = "", ["full"] = "", ["check"] = "", ["chevup"] = "", ["chevdown"] = "",
+        ["discover"] = "", ["f-discover"] = "", ["library"] = "", ["f-library"] = "", ["text"] = "", ["f-text"] = "",
+        ["more"] = "", ["eye"] = "", ["rows"] = "", ["keyboard"] = "", ["palette"] = "",
+    };
+
     private static readonly Dictionary<string, string> Paths = new()
     {
         ["back"] = "M15,18 L9,12 L15,6",
@@ -98,6 +112,7 @@ public sealed class LineIcon : UserControl
     private readonly Viewbox _box = new() { Stretch = Stretch.Uniform };
     private readonly Grid _host = new() { Width = 24, Height = 24 };
     private bool _filled;
+    private readonly FontIcon _glyph = new() { FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), IsTextScaleFactorEnabled = false };
 
     public LineIcon()
     {
@@ -106,6 +121,7 @@ public sealed class LineIcon : UserControl
         _box.Child = _host;
         Content = _box;
         _path.SetBinding(Shape.StrokeProperty, new Binding { Source = this, Path = new PropertyPath(nameof(Foreground)) });
+        _glyph.SetBinding(FontIcon.ForegroundProperty, new Binding { Source = this, Path = new PropertyPath(nameof(Foreground)) });
         Size = 16;
         Loaded += (_, _) => FollowTheme();
         ActualThemeChanged += (_, _) => FollowTheme();
@@ -131,6 +147,12 @@ public sealed class LineIcon : UserControl
             // An unknown name or a malformed path leaves the icon blank; it never takes the app down.
             try
             {
+                if (Glyphs.TryGetValue(value ?? "", out var g))
+                {
+                    _glyph.Glyph = g; _glyph.FontSize = _box.Width * 0.95;
+                    Content = _glyph; return;
+                }
+                Content = _box;
                 var filled = Filled.TryGetValue(value ?? "", out var d);
                 if (!filled && !Paths.TryGetValue(value ?? "", out d)) return;
                 if (filled != _filled)
@@ -154,5 +176,5 @@ public sealed class LineIcon : UserControl
     public double Stroke { get => _stroke; set { _stroke = value; Restroke(); } }
     private void Restroke() => _path.StrokeThickness = _filled ? 0 : _stroke * 24 / Math.Max(1, _box.Width);
 
-    public double Size { get => _box.Width; set { _box.Width = value; _box.Height = value; Restroke(); } }
+    public double Size { get => _box.Width; set { _box.Width = value; _box.Height = value; _glyph.FontSize = value * 0.95; Restroke(); } }
 }

@@ -6,6 +6,29 @@ using Windows.Media.Render;
 
 namespace FileMind;
 
+internal static class RawBuffer
+{
+    private delegate int GetBufferFn(IntPtr self, out IntPtr buffer, out uint capacity);
+    private static Guid _iid = new("5B0D3235-4DBA-4D44-865E-8F1D0E4FD04D");   // IMemoryBufferByteAccess
+
+    /// <summary>Copies the sound out of an audio buffer reference through its native byte-access interface.</summary>
+    public static byte[] Copy(object winrtBuffer, int length)
+    {
+        var unk = ((WinRT.IWinRTObject)winrtBuffer).NativeObject.ThisPtr;
+        System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(System.Runtime.InteropServices.Marshal.QueryInterface(unk, ref _iid, out var itf));
+        try
+        {
+            var vtbl = System.Runtime.InteropServices.Marshal.ReadIntPtr(itf);
+            var fn = System.Runtime.InteropServices.Marshal.GetDelegateForFunctionPointer<GetBufferFn>(System.Runtime.InteropServices.Marshal.ReadIntPtr(vtbl, 3 * IntPtr.Size));
+            System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(fn(itf, out var data, out var cap));
+            var bytes = new byte[Math.Min(length, (int)cap)];
+            System.Runtime.InteropServices.Marshal.Copy(data, bytes, 0, bytes.Length);
+            return bytes;
+        }
+        finally { System.Runtime.InteropServices.Marshal.Release(itf); }
+    }
+}
+
 /// <summary>The microphone as a stream of 16 kHz, mono, 16-bit sound in 100 ms pieces, plus its loudness. Nothing is stored.</summary>
 public sealed class MicStream : IDisposable
 {
@@ -24,7 +47,14 @@ public sealed class MicStream : IDisposable
     /// <summary>Starts listening. Throws <see cref="SpeechException"/> ("mic_denied" or "no_mic") when that is not possible.</summary>
     public async Task StartAsync()
     {
-        var created = await AudioGraph.CreateAsync(new AudioGraphSettings(AudioRenderCategory.Speech));
+        // Ask for plain mono float sound up front: left to itself the graph takes the speakers' format (8 channels here).
+        var settings = new AudioGraphSettings(AudioRenderCategory.Speech)
+        {
+            EncodingProperties = Windows.Media.MediaProperties.AudioEncodingProperties.CreatePcm(48000, 1, 32),
+            QuantumSizeSelectionMode = QuantumSizeSelectionMode.LowestLatency,
+        };
+        settings.EncodingProperties.Subtype = "Float";
+        var created = await AudioGraph.CreateAsync(settings);
         if (created.Status != AudioGraphCreationStatus.Success)
             throw new SpeechException("no_mic", $"No microphone could be opened ({created.Status}).");
         _graph = created.Graph;
@@ -46,14 +76,16 @@ public sealed class MicStream : IDisposable
     {
         try
         {
+            _quanta++;
             var node = _out;
             if (node is null || _graph is null) return;
             using var frame = node.GetFrame();
             byte[] bytes;
             using (var buffer = frame.LockBuffer(AudioBufferAccessMode.Read))
             {
-                if (buffer.Length < 4) return;
-                bytes = Windows.Storage.Streams.Buffer.CreateCopyFromMemoryBuffer(buffer).ToArray();
+                if (buffer.Length < 4) { _empty++; return; }
+                _full++;
+                using (var reference = buffer.CreateReference()) bytes = RawBuffer.Copy(reference, (int)buffer.Length);
             }
             var channels = Math.Max(1, (int)_graph.EncodingProperties.ChannelCount);
             var rate = Math.Max(8000, (int)_graph.EncodingProperties.SampleRate);
@@ -86,8 +118,9 @@ public sealed class MicStream : IDisposable
                 Chunk?.Invoke(pcm);
             }
         }
-        catch (Exception) { }
+        catch (Exception ex) { if (!_logged) { _logged = true; App.Log("mic", ex, ex.Message); } }
     }
+    private bool _logged; private int _quanta; public int Quanta => _quanta; private int _empty, _full; public string Stats => $"{_full} full / {_empty} empty";
 
     public void Dispose()
     {

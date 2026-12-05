@@ -74,8 +74,7 @@ public static class Updater
         if (ReadyMsi is not { } msi) return;
         UpdateService.RunInstallerAndRestart(msi, Environment.ProcessId, relaunch: true);
         ReadyMsi = null;
-        AppRuntime.Current.Host.Stop();
-        Application.Current.Exit();
+        App.Quit(false);
     }
 
     /// <summary>winget: opens a terminal running "winget upgrade". Zip: download, verify, swap the folder and restart. Store: nothing to do.</summary>
@@ -95,8 +94,7 @@ public static class Updater
             {
                 var msi = await UpdateService.DownloadMsiAsync(rt.Http, info, Path.Combine(Path.GetTempPath(), "filemind-update"), progress, CancellationToken.None);
                 UpdateService.RunInstallerAndRestart(msi, Environment.ProcessId);
-                rt.Host.Stop();
-                Application.Current.Exit();
+                App.Quit(false);
             }
             catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or HttpRequestException or IOException)
             {
@@ -109,8 +107,7 @@ public static class Updater
         {
             var zip = await UpdateService.DownloadAsync(rt.Http, info, Path.Combine(Path.GetTempPath(), "filemind-update"), progress, CancellationToken.None);
             UpdateService.StageAndRestart(zip, AppContext.BaseDirectory, Environment.ProcessId);
-            rt.Host.Stop();
-            Application.Current.Exit();
+            App.Quit(false);
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or InvalidOperationException or InvalidDataException or HttpRequestException)
         {

@@ -18,8 +18,8 @@ public sealed class AppSettings
     public bool WinMax { get; set; }
     public double Transparency { get; set; } = 0.6;   // 0 solid … 1 most glass
     /// <summary>Colour theme key (see ThemeEngine) and the accent colour as #RRGGBB.</summary>
-    public string Theme { get; set; } = "paper";
-    public string Accent { get; set; } = "#FF5A1F";
+    public string Theme { get; set; } = "system";
+    public string Accent { get; set; } = "#D97757";
     /// <summary>Surface style: "frosted" (frosted glass, the default) or "liquid" (clearer, brighter glass with bright edges).</summary>
     public string Surface { get; set; } = "frosted";
     public double TileGap { get; set; } = 10;
@@ -62,10 +62,21 @@ public sealed class AppSettings
 
     public static AppSettings Load(AppPaths paths)
     {
-        try { return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(paths.SettingsFile)) ?? new(); }
-        catch { return new(); }
+        foreach (var file in new[] { paths.SettingsFile, paths.SettingsFile + ".bak" })
+        {
+            try { if (File.Exists(file) && JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(file)) is { } s) return s; }
+            catch { /* unreadable: try the previous copy */ }
+        }
+        return new();
     }
 
-    public void Save(AppPaths paths) =>
-        File.WriteAllText(paths.SettingsFile, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+    /// <summary>Writes to a temporary file and swaps it in, keeping the previous copy as .bak, so a crash never leaves half a file.</summary>
+    public void Save(AppPaths paths)
+    {
+        var json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
+        var tmp = paths.SettingsFile + ".tmp";
+        File.WriteAllText(tmp, json);
+        if (File.Exists(paths.SettingsFile)) File.Replace(tmp, paths.SettingsFile, paths.SettingsFile + ".bak");
+        else File.Move(tmp, paths.SettingsFile);
+    }
 }
