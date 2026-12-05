@@ -82,6 +82,7 @@ public sealed partial class LibraryPage : Page
     {
         SectionStack.Children.Clear();
         _filtersStack.Children.Clear();
+        foreach (var sec in new UIElement[] { SecTypes, SecSources, SecSpaces }) { sec.Visibility = Visibility.Visible; SectionStack.Children.Add(sec); }
         var media = new ToggleSwitch { Header = "Only pictures and videos on All", IsOn = FileQuery.DefaultMediaOnly, OnContent = "", OffContent = "" };
         media.Toggled += async (_, _) =>
         {
@@ -174,10 +175,17 @@ public sealed partial class LibraryPage : Page
         sec.Children.Add(ex);
     }
 
+    /// <summary>Frosted or liquid look for the floating pieces: the search pill and the selection bar.</summary>
+    public void ApplySurface()
+    {
+        Ui.Surface(SearchPill, 16); Ui.Surface(ActionBar, 22);
+    }
+
     public LibraryPage()
     {
         InitializeComponent();
-        foreach (var (sec, key) in new (StackPanel, string)[] { (SecLabels, "labels"), (SecDetails, "refine"),
+        ApplySurface();
+        foreach (var (sec, key) in new (StackPanel, string)[] { (SecLabels, "labels"), (SecSources, "sources"), (SecSpaces, "spaces"), (SecDetails, "refine"),
                                                                (SecColours, "colours"), (SecMoods, "moods"), (SecFolders, "folders") })
             MakeCollapsible(sec, key);
         Current = this;
@@ -216,8 +224,8 @@ public sealed partial class LibraryPage : Page
         // The filters live in the app's left rail on every page; the buttons live in the shell's top bar while this page shows.
         BodyGrid.Children.Remove(FilterPanel);
         Host.Children.Remove(ToolbarRow);
-        BuildSidebar();
-        App.Window?.SetSidebar(_side);
+        App.Window?.SetSidebar(FilterPanel);
+        SideScroll.SizeChanged += (_, e) => { if (Math.Abs(e.NewSize.Height - e.PreviousSize.Height) > 0.5) FitSidebar(true); };
 
         NavigationCacheMode = NavigationCacheMode.Required;
         Loaded += async (_, _) =>
@@ -332,57 +340,11 @@ public sealed partial class LibraryPage : Page
     private void UpdateInsets()
     {
         var strip = SuggestStrip.Visibility == Visibility.Visible ? SuggestStrip.ActualHeight + 8 : 0;
-        if (MomentStrip.Visibility == Visibility.Visible) strip = Math.Max(strip, MomentStrip.ActualHeight + 8);
-        SuggestStrip.Margin = MomentStrip.Margin = new Thickness(0, _bandH + 4, 0, 0);
+        SuggestStrip.Margin = new Thickness(0, _bandH + 4, 0, 0);
         TileRepeater.Margin = new Thickness(0, _bandH + 4 + strip, 0, 24);
     }
 
     private void SuggestStrip_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateInsets();
-
-    private int _momentGen;
-
-    /// <summary>For a text search: also look inside the analysed videos and sounds, and offer the best moments above the results.</summary>
-    private async Task ShowMomentsAsync(IReadOnlyList<string> words)
-    {
-        var gen = ++_momentGen;
-        var text = string.Join(" ", words.Where(w => !w.StartsWith("voice:")));
-        if (text.Trim().Length < 2) { HideMoments(); return; }
-        List<MomentHit> hits;
-        try { hits = await Api.SearchMomentsAsync(text, 24); }
-        catch (Exception ex) { App.Log("moments", ex, null); return; }
-        if (gen != _momentGen) return;
-        // Only the clearly best ones: close to the strongest match, one or two per file.
-        var best = hits.Count > 0 ? hits.Max(h => h.Score) : 0;
-        var shown = hits.Where(h => best >= 0.15 && h.Score >= best * 0.85).GroupBy(h => h.FileId).SelectMany(g => g.Take(2)).Take(12).ToList();
-        if (shown.Count == 0) { HideMoments(); return; }
-        MomentRow.Children.Clear();
-        foreach (var m in shown) MomentRow.Children.Add(MomentCard(m));
-        MomentNote.Text = $"{shown.Count} found";
-        MomentStrip.Visibility = Visibility.Visible;
-        UpdateInsets();
-    }
-
-    private void HideMoments()
-    {
-        _momentGen++;
-        MomentRow.Children.Clear();
-        MomentStrip.Visibility = Visibility.Collapsed;
-        UpdateInsets();
-    }
-
-    private FrameworkElement MomentCard(MomentHit m)
-    {
-        var mid = (m.Start + m.End) / 2;
-        var img = new Grid { Width = 190, Height = 110, CornerRadius = new CornerRadius(6), Background = Ui.Brush("GlassFillBrush") };
-        img.Children.Add(new Image { Source = new BitmapImage(Api.MomentFrameUri(m.FileId, mid)) { DecodePixelWidth = 380 }, Stretch = Stretch.UniformToFill });
-        img.Children.Add(new Border { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(6), Padding = new Thickness(6, 1, 6, 1), CornerRadius = new CornerRadius(4), Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xB0, 0, 0, 0)), Child = new TextBlock { Text = m.TimeText, FontSize = 11, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White) } });
-        var card = new StackPanel { Spacing = 5, Width = 190, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
-        card.Children.Add(img);
-        card.Children.Add(new TextBlock { Text = m.File.Name, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis });
-        card.Tapped += (_, _) => App.Window?.OpenViewer(new ViewerRequest(m.File, [m.File], m.Start, m.End));
-        ToolTipService.SetToolTip(card, "Open at this moment");
-        return card;
-    }
 
     private void TopBand_SizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -546,7 +508,6 @@ public sealed partial class LibraryPage : Page
     {
         if (_loading || !_more) return;
         _loading = true;
-        if (_offset == 0 && _tags.Count == 0) HideMoments();
         Busy.IsActive = _tiles.Count == 0 || (_replace && _offset == 0 && _tiles.Count == 0);
         try
         {
@@ -565,7 +526,6 @@ public sealed partial class LibraryPage : Page
             {
                 items = await Api.SearchAsync(_tags.Select(t => t.Query), _q, PageSize, _offset, ct);
                 _more = items.Count == PageSize;
-                if (_offset == 0) _ = ShowMomentsAsync(_tags.Select(t => t.Query).ToList());
             }
             else
             {
@@ -1097,7 +1057,7 @@ public sealed partial class LibraryPage : Page
         var label = new TextBlock { Text = m.Label, FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(Hex(text)), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1, VerticalAlignment = VerticalAlignment.Center };
         var b = new ToggleButton
         {
-            Content = label, IsChecked = on, Style = Ui.Style("RingChip"), Background = brush, BorderThickness = new Thickness(1),
+            Content = label, IsChecked = on, Style = Ui.Style("GlassChip"), Background = brush, BorderThickness = new Thickness(1),
             BorderBrush = new SolidColorBrush(Color.FromArgb(0x33, 0x80, 0x80, 0x80)), HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 0, 10, 0), MinHeight = 30, Height = 30, CornerRadius = new CornerRadius(7),
         };
@@ -1110,7 +1070,7 @@ public sealed partial class LibraryPage : Page
     private FrameworkElement TypeTile(string label, string icon, bool on, string kind, int count)
     {
         var col = new StackPanel { Spacing = 2, HorizontalAlignment = HorizontalAlignment.Center };
-        col.Children.Add(new LineIcon { Kind = icon, Size = 16, Inherit = true, HorizontalAlignment = HorizontalAlignment.Center });
+        col.Children.Add(new LineIcon { Kind = icon, Size = 18, Foreground = Ui.Brush("AccentBrush"), HorizontalAlignment = HorizontalAlignment.Center });
         col.Children.Add(new TextBlock { Text = label, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center });
         col.Children.Add(new TextBlock { Text = count.ToString("N0"), FontSize = 10.5, Opacity = 0.62, HorizontalAlignment = HorizontalAlignment.Center });
         var b = new ToggleButton { Content = col, IsChecked = on, Style = Ui.Style("GlassChip"), HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(4, 7, 4, 6), CornerRadius = new CornerRadius(7) };
@@ -1127,134 +1087,98 @@ public sealed partial class LibraryPage : Page
         return new SolidColorBrush(Color.FromArgb(Convert.ToByte(hex[..2], 16), Convert.ToByte(hex[2..4], 16), Convert.ToByte(hex[4..6], 16), Convert.ToByte(hex[6..8], 16)));
     }
 
-    // ------------------------------------------------------------------ the sidebar: file types, Sources and Spaces, never scrolling
-    private readonly Grid _side = new();
-    private readonly Grid _lists = new();
-    private readonly StackPanel _srcRows = new() { Spacing = 2 }, _spcRows = new() { Spacing = 2 };
-    private readonly StackPanel _srcBox = new() { Spacing = 4 }, _spcBox = new() { Spacing = 4 };
-    private const double RowH = 30;
-    private int _fitSlots = -1;
-    private string _fitSig = "";
+    // ------------------------------------------------------------------ the sidebar: file types, Sources (a two-column chip grid) and Spaces
+    // Each of Sources and Spaces shows at most this many rows, then a "+N more" link that opens the rest. The sidebar must not scroll,
+    // so on a short window the number drops (see FitSidebar).
+    private int _sideRows = 3;
 
-    private void BuildSidebar()
+    private Button LinkRow(string text, UIElement? flyoutContent, Action? click)
     {
-        _side.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _side.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        SecTypes.Children.Remove(TypeChips);
-        TypeChips.Columns = 3; TypeChips.Spacing = 6;
-        _side.Children.Add(TypeChips);
-        Grid.SetRow(_lists, 1);
-        _lists.Margin = new Thickness(0, 18, 0, 0);
-        _side.Children.Add(_lists);
-
-        _srcBox.Children.Add(Heading("Sources", null));
-        _srcBox.Children.Add(_srcRows);
-        var add = new Button { Style = Ui.Style("BarButton"), Width = 24, Height = 24, Content = new LineIcon { Kind = "plus", Size = 12 } };
-        ToolTipService.SetToolTip(add, "New space"); AutomationProperties.SetName(add, "New space");
-        add.Click += NewSpace_Click;
-        _spcBox.Children.Add(Heading("Spaces", add));
-        _spcBox.Children.Add(_spcRows);
-        var stack = new StackPanel { Spacing = 16 };
-        stack.Children.Add(_srcBox); stack.Children.Add(_spcBox);
-        _lists.Children.Add(stack);
-        _lists.SizeChanged += (_, _) => FitLists();
+        var b = new Button
+        {
+            Content = new TextBlock { Text = text, FontSize = 12.5, Foreground = Ui.Brush("AccentBrush"), TextAlignment = TextAlignment.Left },
+            Padding = new Thickness(6, 3, 6, 3), HorizontalAlignment = HorizontalAlignment.Left, HorizontalContentAlignment = HorizontalAlignment.Left, MinHeight = 0, CornerRadius = new CornerRadius(6),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0),
+        };
+        AutomationProperties.SetName(b, text);
+        if (flyoutContent is not null)
+            b.Flyout = new Flyout { Content = flyoutContent, Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.RightEdgeAlignedTop };
+        if (click is not null) b.Click += (_, _) => click();
+        return b;
     }
 
-    private static Grid Heading(string text, UIElement? action)
+    /// <summary>The Sources chips (two columns): the active one first, then up to <c>_sideRows</c> rows, and "+N more" for the rest.</summary>
+    private void BuildSourceChips()
     {
-        var g = new Grid { Height = 24, Padding = new Thickness(10, 0, 2, 0) };
-        g.Children.Add(new TextBlock { Text = text, Style = Ui.Style("SectionLabel"), VerticalAlignment = VerticalAlignment.Center });
-        if (action is FrameworkElement fe) { fe.HorizontalAlignment = HorizontalAlignment.Right; fe.VerticalAlignment = VerticalAlignment.Center; g.Children.Add(fe); }
-        return g;
+        var srcAll = _sources.Where(x => x.Count > 0 || _q.Source == x.Key).OrderByDescending(x => x.Key == _q.Source).ThenByDescending(x => x.Count).ToList();
+        FrameworkElement SrcChip(SourceEntry x) => Chip(x.Label, _q.Source == x.Key, () => GoAsync(() => { _q.Source = _q.Source == x.Key ? null : x.Key; _title = ""; }), x.Color, x.Count, x.Label);
+        var cap = _sideRows * 2;
+        var srcShown = srcAll.Take(cap).Select(SrcChip).ToList();
+        SourceChips.ItemsSource = srcShown;
+        // The "+N more" link sits under the grid (left-aligned) and opens the remaining sources in a flyout.
+        SourceMore.Children.Clear();
+        if (srcAll.Count > cap)
+        {
+            var rest = new StackPanel { Spacing = 4, Width = 250 };
+            foreach (var x in srcAll.Skip(cap)) rest.Children.Add(SrcChip(x));
+            SourceMore.Children.Add(LinkRow($"+{srcAll.Count - cap:N0} more", new ScrollViewer { Content = rest, MaxHeight = 460, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, null));
+        }
+        SourceMore.Children.Add(LinkRow("By file name", null, () => NameGroups_Click(this, new RoutedEventArgs())));
     }
 
-    /// <summary>A 30 px sidebar row: a mark (dot or ring), the name, a quiet count. Solid high-contrast pill when it is the view shown.</summary>
-    private ToggleButton ListRow(string name, FrameworkElement? mark, int? count, bool on, Func<Task> click, string? tip = null)
+    /// <summary>The Spaces list: up to <c>_sideRows</c> rows (the open one first), "+N more" for the rest, and always "All spaces".</summary>
+    private void BuildSpaceList()
+    {
+        SpaceList.Children.Clear();
+        var spaces = _projects.OrderByDescending(p => p.Id == _q.Project).ToList();
+        ToggleButton Row(ProjectEntry sp) => SpaceRow(sp.Name, SpaceRing(sp.Id), sp.Count.ToString("N0"), _q.Project == sp.Id, () => GoAsync(() => { _q.Project = _q.Project == sp.Id ? null : sp.Id; _title = ""; }));
+        if (spaces.Count == 0) SpaceList.Children.Add(new TextBlock { Text = "No spaces yet", Style = Ui.Style("SecondaryText"), FontSize = 12.5, Margin = new Thickness(8, 2, 0, 2) });
+        foreach (var sp in spaces.Take(_sideRows)) SpaceList.Children.Add(Row(sp));
+        if (spaces.Count > _sideRows)
+        {
+            var rest = new StackPanel { Spacing = 2, Width = 250 };
+            foreach (var sp in spaces.Skip(_sideRows)) rest.Children.Add(Row(sp));
+            SpaceList.Children.Add(LinkRow($"+{spaces.Count - _sideRows:N0} more", new ScrollViewer { Content = rest, MaxHeight = 460, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, null));
+        }
+        SpaceList.Children.Add(LinkRow("All spaces", null, () => App.Window?.ShowPage("spaces")));
+    }
+
+    /// <summary>One space in the sidebar: a small coloured ring, the name, a quiet count. Clicking opens it in the Library.</summary>
+    private ToggleButton SpaceRow(string name, string? ring, string? count, bool on, Func<Task> click)
     {
         var row = new Grid { ColumnSpacing = 10 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        if (mark is not null) { mark.VerticalAlignment = VerticalAlignment.Center; mark.HorizontalAlignment = HorizontalAlignment.Center; row.Children.Add(mark); }
-        var label = new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
+        var dot = new Border { Width = 12, Height = 12, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(2), VerticalAlignment = VerticalAlignment.Center };
+        if (ring is null) { dot.BorderBrush = Ui.Brush("GlassTextTertiaryBrush"); dot.BorderThickness = new Thickness(1.5); }
+        else dot.BorderBrush = Brush(ring);
+        row.Children.Add(dot);
+        var label = new TextBlock { Text = name, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         Grid.SetColumn(label, 1); row.Children.Add(label);
-        if (count is { } n)
+        if (count is not null)
         {
-            var ct = new TextBlock { Text = n.ToString("N0"), FontSize = 12, Opacity = 0.62, VerticalAlignment = VerticalAlignment.Center };
+            var ct = new TextBlock { Text = count, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextTertiaryBrush") };
             Grid.SetColumn(ct, 2); row.Children.Add(ct);
         }
-        var b = new ToggleButton { Style = Ui.Style("RailItem"), Content = row, IsChecked = on, Height = RowH, MinHeight = RowH };
-        b.Click += async (_, _) => { b.IsChecked = on; await click(); };
-        ToolTipService.SetToolTip(b, tip ?? name);
-        AutomationProperties.SetName(b, name);
+        var b = new ToggleButton { Style = Ui.Style("RailItem"), Content = row, IsChecked = on, MinHeight = 30, Height = 30 };
+        b.Click += async (_, _) => await click();
         return b;
     }
 
-    private static FrameworkElement Dot(string hex) => new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 8, Height = 8, Fill = Brush(hex) };
-    private static FrameworkElement Ring(string hex) => new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 11, Height = 11, Stroke = Brush(hex), StrokeThickness = 2 };
 
-    private ToggleButton SourceRow(SourceEntry x) =>
-        ListRow(x.Label, Dot(x.Color ?? "#888888"), x.Count, _q.Source == x.Key, () => GoAsync(() => { _q.Source = _q.Source == x.Key ? null : x.Key; _title = ""; }));
-
-    private ToggleButton SpaceListRow(ProjectEntry p) =>
-        ListRow(p.Name, Ring(SpaceRing(p.Id)), p.Count, _q.Project == p.Id, () => GoAsync(() => { _q.Project = _q.Project == p.Id ? null : p.Id; _title = ""; }));
-
-    private Button MoreRow(string text, Action click)
+    /// <summary>The sidebar never scrolls: when what it holds is taller than the room it has, Sources and Spaces show fewer rows
+    /// (3, then 2, then 1). It starts from three whenever the room changes.</summary>
+    private void FitSidebar(bool reset)
     {
-        var b = new Button { Style = Ui.Style("BarButton"), Width = double.NaN, Height = RowH, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(32, 0, 10, 0),
-            Content = new TextBlock { Text = text, FontSize = 12.5, Foreground = Ui.Brush("GlassTextSecondaryBrush") } };
-        b.Click += (_, _) => click();
-        return b;
-    }
-
-    private List<SourceEntry> SidebarSources() => _sources.Where(x => x.Count > 0 || _q.Source == x.Key).OrderByDescending(x => x.Key == _q.Source).ThenByDescending(x => x.Count).ToList();
-
-    /// <summary>Fills Sources and Spaces with as many rows as fit the height left; the rest is one tap away ("+N more", "All spaces").
-    /// The sidebar never scrolls, at any window height.</summary>
-    private void FitLists()
-    {
-        var src = SidebarSources();
-        var spc = _projects.OrderByDescending(p => p.Id == _q.Project).ToList();
-        var h = _lists.ActualHeight;
-        if (h <= 0) return;
-        var head = 24 + 4;
-        var slots = Math.Max(2, (int)((h - 16 - head * 2) / (RowH + 2)));
-        var sig = slots + "|" + string.Join(",", src.Select(x => x.Key + x.Count + (_q.Source == x.Key))) + "|" + string.Join(",", spc.Select(p => p.Id + ":" + p.Name + p.Count + (_q.Project == p.Id)));
-        if (sig == _fitSig) return;
-        _fitSig = sig; _fitSlots = slots;
-
-        int s = src.Count, p = Math.Max(1, spc.Count);
-        int sSlots, pSlots;
-        if (s + p <= slots) { sSlots = s; pSlots = p; }
-        else
+        if (SideScroll.ViewportHeight <= 0 || SectionStack.ActualHeight <= 0) return;
+        if (reset) _sideRows = 3;
+        for (var i = 0; i < 3; i++)
         {
-            sSlots = Math.Min(s, Math.Max(1, slots / 2));
-            pSlots = slots - sSlots;
-            if (pSlots > p) { pSlots = p; sSlots = Math.Min(s, slots - p); }
-        }
-        _srcRows.Children.Clear();
-        _srcBox.Visibility = s == 0 ? Visibility.Collapsed : Visibility.Visible;
-        if (s > 0)
-        {
-            var show = sSlots < s ? Math.Max(0, sSlots - 1) : s;
-            foreach (var x in src.Take(show)) _srcRows.Children.Add(SourceRow(x));
-            if (show < s)
-            {
-                var more = MoreRow($"+{s - show:N0} more", () => { });
-                var all = new StackPanel { Spacing = 2, Width = 236 };
-                foreach (var x in src) all.Children.Add(SourceRow(x));
-                var fly = new Flyout { Content = new ScrollViewer { Content = all, MaxHeight = 460, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.RightEdgeAlignedBottom };
-                more.Flyout = fly;
-                _srcRows.Children.Add(more);
-            }
-        }
-        _spcRows.Children.Clear();
-        if (spc.Count == 0) _spcRows.Children.Add(new TextBlock { Text = "No spaces yet", Style = Ui.Style("SecondaryText"), FontSize = 12.5, Margin = new Thickness(10, 6, 0, 6) });
-        else
-        {
-            var show = Math.Min(spc.Count, Math.Max(0, pSlots - 1));      // the last slot is always "All spaces"
-            foreach (var x in spc.Take(show)) _spcRows.Children.Add(SpaceListRow(x));
-            _spcRows.Children.Add(MoreRow("All spaces", () => App.Window?.ShowPage("spaces")));
+            SectionStack.UpdateLayout();
+            if (SectionStack.ActualHeight <= SideScroll.ViewportHeight + 1 || _sideRows <= 1) break;
+            _sideRows--;
+            BuildSourceChips(); BuildSpaceList();
         }
     }
 
@@ -1300,8 +1224,8 @@ public sealed partial class LibraryPage : Page
 
             MoodChips.ItemsSource = _moods.Select(m => MoodChip(m, _tags.Any(t => t.Query == m.Query))).ToList();
 
-            _fitSig = "";
-            FitLists();
+            BuildSourceChips();
+            BuildSpaceList();
 
             // spaces picker in the action bar
             var picked = (SpacePick.SelectedItem as ComboBoxItem)?.Tag;
@@ -1560,7 +1484,7 @@ public sealed partial class LibraryPage : Page
             var found = await Api.GetSourcesAsync(scope.Where(kv => kv.Value is not null && kv.Key != "source").ToDictionary(kv => kv.Key, kv => kv.Value));
             if (gen != _refineGen) return;
             _sources = found;
-            _fitSig = ""; FitLists();
+            BuildSourceChips(); DispatcherQueue.TryEnqueue(() => FitSidebar(false));
         }
         catch (Exception ex) { App.Log("sources", ex, null); }
     }
@@ -1581,7 +1505,7 @@ public sealed partial class LibraryPage : Page
         // The same view again (a re-sort, a selection, a label on one file) needs no new counts from the engine.
         var sig = string.Join("|", scope.Where(kv => kv.Value is not null).Select(kv => kv.Key + "=" + kv.Value)) + "#" + _stats.Total
                   + (ids is null ? "" : "#" + _tiles.Count + ":" + (_tiles.Count > 0 ? _tiles[0].Item.Id + "," + _tiles[^1].Item.Id : ""));
-        if (sig == _refineSig && RefineGroups.Children.Count + _srcRows.Children.Count > 0) return;
+        if (sig == _refineSig && RefineGroups.Children.Count + (SourceChips.ItemsSource is System.Collections.ICollection { Count: > 0 } ? 1 : 0) > 0) return;
         _refineSig = sig;
         _ = RefreshSourcesAsync(scope, gen);
         FacetResult r;
