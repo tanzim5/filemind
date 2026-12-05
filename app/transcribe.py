@@ -1,6 +1,7 @@
 """On-demand, local multilingual speech transcription for indexed audio files."""
 import json
 import threading
+import time
 from pathlib import Path
 
 import requests
@@ -14,6 +15,8 @@ _lock = threading.Lock()
 _engine_lock = threading.Lock()
 _jobs = {}
 _model = None
+_model_used = 0.0
+_whisper_timer = None
 
 
 def _row(fid):
@@ -102,6 +105,35 @@ def _run(fid, path, cache):
     except Exception as exc:
         with _lock:
             _jobs[fid] = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
+    finally:
+        _schedule_unload()
+
+
+def unload_if_idle(now=None, idle=None) -> bool:
+    """Frees the transcription model after the same idle time as the search model."""
+    global _model
+    now = time.monotonic() if now is None else now
+    limit = embedder.IDLE_SECONDS if idle is None else idle
+    if not _engine_lock.acquire(blocking=False):          # a transcription is running
+        return False
+    try:
+        if _model is None or now - _model_used < limit:
+            return False
+        _model = None
+    finally:
+        _engine_lock.release()
+    embedder._release_memory()
+    return True
+
+
+def _schedule_unload():
+    global _whisper_timer, _model_used
+    _model_used = time.monotonic()
+    if _whisper_timer is not None:
+        _whisper_timer.cancel()
+    _whisper_timer = threading.Timer(embedder.IDLE_SECONDS + 1, unload_if_idle)
+    _whisper_timer.daemon = True
+    _whisper_timer.start()
 
 
 # --------------------------------------------------------------- the careful voice model (live dictation lives in voice_stream)

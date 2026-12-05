@@ -191,6 +191,7 @@ def unload():
     """Frees the models' memory (about a gigabyte) once nobody has spoken for a while."""
     with _models_lock:
         _models.clear()
+    embedder._release_memory()
 
 
 def _touch():

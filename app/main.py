@@ -38,6 +38,9 @@ from . import sequences as sequences_mod
 app = FastAPI(title="Local File Brain")
 
 
+embedder._busy = lambda: bool(indexer.state.get("running"))
+
+
 class _ClientGone(logging.Filter):
     """asyncio logs a full traceback each time a browser or the app drops a connection; that is not an error."""
     def filter(self, record):
