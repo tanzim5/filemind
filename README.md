@@ -97,7 +97,7 @@ Nothing to install: Python, ffmpeg and everything else are inside the download. 
 ## Privacy
 
 - Everything runs on your computer. Your files, the index and every search stay there.
-- File Mind's own network use is downloading models from Hugging Face (and PyTorch on first run). Voice search is local unless you choose Windows speech recognition in Settings: see *Search by voice* above. The speech model (~148 MB) downloads only if you choose **Transcribe audio**.
+- File Mind's own network use is downloading models from Hugging Face (and PyTorch on first run). Voice search is local unless you choose Windows speech recognition in Settings: see *Search by voice* above. The speech model (~485 MB) downloads only if you choose **Transcribe audio**.
 - Indexing only reads your folders. Staged renames and moves happen when you press commit and can be undone. Copy, Move and Delete act immediately; deleted files go to the Recycle Bin.
 - The index lives in a `data` folder next to the app. Forgetting a folder removes its files, tags and cached thumbnails from the index (never the files themselves). Delete `data` to forget everything.
 

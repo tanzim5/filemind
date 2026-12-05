@@ -38,9 +38,6 @@ from . import sequences as sequences_mod
 app = FastAPI(title="Local File Brain")
 
 
-embedder._busy = lambda: bool(indexer.state.get("running"))
-
-
 class _ClientGone(logging.Filter):
     """asyncio logs a full traceback each time a browser or the app drops a connection; that is not an error."""
     def filter(self, record):
@@ -76,7 +73,8 @@ def _settle():
         _drop_files(c, "root_id NOT IN (SELECT id FROM roots)")     # left behind by a folder that was forgotten long ago
         indexer.invalidate()
         import threading
-        threading.Thread(target=_warm_ideas, daemon=True).start()   # search ideas + model, once the first screen is up
+        threading.Thread(target=_load_search_model, daemon=True).start()   # loaded once, kept for good; never in front of a request
+        threading.Thread(target=_warm_ideas, daemon=True).start()   # search ideas, once the first screen is up
         time.sleep(3)
         indexer.backfill_colors()
         media_meta.backfill()
@@ -638,6 +636,15 @@ MOODS = [("neon", "Neon glow", "neon glowing lights at night, cyberpunk colours"
          ("earthy", "Earthy", "earthy natural tones, browns, olive and sand"),
          ("teal_orange", "Teal & orange", "cinematic teal and orange colour grade"),
          ("dreamy", "Dreamy haze", "dreamy hazy soft focus, misty atmosphere")]
+
+
+def _load_search_model():
+    if not embedder.ready():
+        return
+    try:
+        embedder.get_model()          # a search that arrives meanwhile waits on the same load instead of failing
+    except Exception:
+        import traceback; traceback.print_exc()
 
 
 def _warm_ideas():
