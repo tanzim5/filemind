@@ -1,6 +1,7 @@
 using FileMind.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI;
 using Windows.UI;
 
 namespace FileMind;
@@ -88,6 +89,12 @@ public static class ThemeEngine
         Set("ScrimBrush", Color.FromArgb(p.Dark ? (byte)0x99 : (byte)0x4D, 0, 0, 0));
 
         var ac = AccentColor(st);
+        // Stock controls (switches, sliders, focus rings) take their colour from the system accent names; point those at ours too.
+        // Controls opened later (a Settings panel, a dialog) pick it up; the shared brushes below recolour everything already on screen.
+        void Res(string key, Color c) { try { Application.Current.Resources[key] = c; } catch (Exception) { } }
+        Res("SystemAccentColor", ac);
+        Res("SystemAccentColorLight1", Mix(ac, Colors.White, 0.15)); Res("SystemAccentColorLight2", Mix(ac, Colors.White, 0.3)); Res("SystemAccentColorLight3", Mix(ac, Colors.White, 0.45));
+        Res("SystemAccentColorDark1", Mix(ac, Colors.Black, 0.15)); Res("SystemAccentColorDark2", Mix(ac, Colors.Black, 0.3)); Res("SystemAccentColorDark3", Mix(ac, Colors.Black, 0.45));
         Set("AccentBrush", ac); Set("AccentFillBrush", ac); Set("AccentOnStrokeBrush", ac);
         // Tints are solid mixes of the accent into the page, so they read the same on every surface.
         Set("AccentTintBrush", Mix(p.Page, ac, p.Dark ? 0.24 : 0.14));

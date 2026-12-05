@@ -88,7 +88,7 @@ public sealed partial class SettingsPage : Page
         ("", "There are no accounts, no analytics, no telemetry and no ads. File Mind does not collect or send information about you or about how you use it."),
         ("When File Mind uses the internet", ""),
         ("AI models, once.", "On first run File Mind downloads the AI model it searches with from Hugging Face (huggingface.co). The first time you use voice search with Whisper, or ask what is said in a video or sound, it downloads that model from Hugging Face too. The Windows build also downloads the PyTorch runtime from PyTorch's download server (download.pytorch.org); choosing the NVIDIA engine downloads the GPU version. These are file downloads: nothing about your files is sent."),
-        ("Updates.", "File Mind asks GitHub (api.github.com) for the latest release at start-up and then at most every 12 hours, and downloads new versions from GitHub Releases. You can turn this off in Settings > Updates; \"Check for updates\" then only runs when you press it. If File Mind was installed with winget, updating runs winget."),
+        ("Updates.", "File Mind asks GitHub (api.github.com) for the latest release shortly after start-up and then every 12 hours, and downloads new versions from GitHub Releases. You can turn this off in Settings > Updates; \"Check for updates\" then only runs when you press it. If File Mind was installed with winget, updating runs winget."),
         ("Windows speech, only if you choose it.", "Voice search uses Whisper, on this PC, unless you pick Windows speech in Settings. With Windows speech, Windows' own speech service handles your voice and may send the audio to Microsoft, under Microsoft's privacy statement."),
         ("", "Each download sends what any web request sends (such as your IP address) to that service, under its own privacy policy."),
         ("Contact", "Open an issue on GitHub: https://github.com/tanzim5/filemind/issues"),
@@ -120,17 +120,22 @@ public sealed partial class SettingsPage : Page
         {
             var chip = new ToggleButton { Style = Ui.Style("GlassChip"), Padding = new Thickness(12, 5, 12, 5), CornerRadius = new CornerRadius(6), Content = new TextBlock { Text = name, FontSize = 12.5 } };
             var c = card;
-            chip.Click += (_, _) =>
-            {
-                var y = c.TransformToVisual((UIElement)Scroller.Content).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
-                _jumping = true;
-                Scroller.ChangeView(null, Math.Max(0, y - 4), null, !Anim.On);
-                Highlight(c);
-            };
+            chip.Click += (_, _) => JumpTo(c);
             _sections.Add((name, card, chip)); SectionNav.Children.Add(chip);
         }
         Highlight(SecAppearance);
     }
+
+    private void JumpTo(FrameworkElement c)
+    {
+        var y = c.TransformToVisual((UIElement)Scroller.Content).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+        _jumping = true;
+        Scroller.ChangeView(null, Math.Max(0, y - 4), null, !Anim.On);
+        Highlight(c);
+    }
+
+    /// <summary>Screenshot helper: scrolls to a section by name.</summary>
+    public void DevJump(string name) { if (_sections.FirstOrDefault(x => x.Name.StartsWith(name, StringComparison.OrdinalIgnoreCase)).Card is { } c) JumpTo(c); }
 
     private void Highlight(FrameworkElement current) { foreach (var s in _sections) s.Chip.IsChecked = ReferenceEquals(s.Card, current); }
 

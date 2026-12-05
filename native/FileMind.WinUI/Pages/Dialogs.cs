@@ -112,7 +112,7 @@ internal sealed class ChipGroup
             var chip = new ToggleButton
             {
                 Style = Ui.Style("GlassChip"), Padding = new Thickness(12, 6, 12, 6), CornerRadius = new CornerRadius(6),
-                Content = new TextBlock { Text = label, FontSize = 12.5, Foreground = Ui.Brush("GlassTextPrimaryBrush") },
+                Content = new TextBlock { Text = label, FontSize = 12.5 },      // no colour of its own: it follows the chip, light on the selected pill
             };
             var k = key;
             chip.Click += (_, _) => Select(k);

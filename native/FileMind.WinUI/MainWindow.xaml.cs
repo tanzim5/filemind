@@ -615,6 +615,20 @@ public sealed partial class MainWindow : Window
                 };
                 t.Start();
             }
+            else if (!_devPageDone && dev is "settings-search" or "settings-updates" or "settings-privacy" or "settings-about")
+            {
+                // Screenshot helper: opens Settings and scrolls to one section.
+                _devPageDone = true;
+                var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(9) };
+                t.Tick += (_, _) =>
+                {
+                    t.Stop(); OpenSettings();
+                    var t2 = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+                    t2.Tick += (_, _) => { t2.Stop(); (SettingsFrame.Content as Pages.SettingsPage)?.DevJump(dev["settings-".Length..]); };
+                    t2.Start();
+                };
+                t.Start();
+            }
             else if (!_devPageDone && dev is "settings" or "first-run")
             {
                 // Screenshot helper: opens the Settings panel, or shows the first-run screen over the Library.
