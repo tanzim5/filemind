@@ -551,6 +551,14 @@ public sealed partial class MainWindow : Window
                 _ = Pages.LibraryPage.Current?.PrimeAsync();
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => ContentFrame.Navigate(page));
             }
+            else if (!_devPageDone && dev == "voice")
+            {
+                // Test helper: starts listening on its own a few seconds after launch (the log shows what happened).
+                _devPageDone = true;
+                var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
+                t.Tick += (_, _) => { t.Stop(); Pages.LibraryPage.Current?.ToggleVoice(); };
+                t.Start();
+            }
             else if (!_devPageDone && dev == "library-scroll")
             {
                 // Screenshot helper: scrolls the sidebar so the overlap between filters and destinations can be checked.

@@ -45,14 +45,17 @@ public sealed class SpeechInput : IDisposable
             _ws = new ClientWebSocket();
             try { await _ws.ConnectAsync(api.VoiceStreamUri, timeout.Token); }
             catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or HttpRequestException)
-            { throw new SpeechException("starting", "File Mind is still starting."); }
+            { App.Log("voice", ex, "connect failed"); throw new SpeechException("starting", "File Mind is still starting."); }
             var start = new Dictionary<string, object>(FileQuery.Clock()) { ["type"] = "start" };
             await SendAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(start)), WebSocketMessageType.Text, timeout.Token);
 
             _mic = new MicStream();
-            _mic.Level += l => Level?.Invoke(l);
-            _mic.Chunk += pcm => _ = SendAsync(pcm, WebSocketMessageType.Binary, CancellationToken.None);
+            int chunks = 0; double peak = 0;
+            _mic.Level += l => { if (l > peak) peak = l; Level?.Invoke(l); };
+            _mic.Chunk += pcm => { chunks++; _ = SendAsync(pcm, WebSocketMessageType.Binary, CancellationToken.None); };
             await _mic.StartAsync();
+            App.Log("voice", null, "microphone open, engine connected");
+            _ = Task.Run(async () => { await Task.Delay(2500); if (IsListening) App.Log("voice", null, $"after 2.5 s: {chunks} sound pieces sent, {_mic?.Quanta} callbacks ({_mic?.Stats}), loudest {peak:0.000000}"); });
 
             var buffer = new byte[16 * 1024];
             while (!timeout.IsCancellationRequested && _ws.State == WebSocketState.Open)
@@ -70,11 +73,12 @@ public sealed class SpeechInput : IDisposable
                 var root = doc.RootElement;
                 switch (root.GetProperty("type").GetString())
                 {
-                    case "partial": Partial?.Invoke(root.GetProperty("stable").GetString() ?? "", root.GetProperty("tentative").GetString() ?? ""); break;
+                    case "partial": App.Log("voice", null, "words: " + root.GetProperty("stable").GetString() + "|" + root.GetProperty("tentative").GetString()); Partial?.Invoke(root.GetProperty("stable").GetString() ?? "", root.GetProperty("tentative").GetString() ?? ""); break;
                     case "speech": Speech?.Invoke(root.GetProperty("on").GetBoolean()); break;
-                    case "error": throw new SpeechException(root.GetProperty("code").GetString() ?? "internal", root.GetProperty("message").GetString() ?? "");
+                    case "error": App.Log("voice", null, "engine error " + root.GetProperty("code").GetString()); throw new SpeechException(root.GetProperty("code").GetString() ?? "internal", root.GetProperty("message").GetString() ?? "");
                     case "final":
                         var text = root.GetProperty("text").GetString() ?? "";
+                        App.Log("voice", null, "final: " + text);
                         Understood? u = root.TryGetProperty("understood", out var uv) && uv.ValueKind == JsonValueKind.Object ? uv.Deserialize<Understood>() : null;
                         return new SpeechResult(text, u);
                 }
@@ -83,7 +87,7 @@ public sealed class SpeechInput : IDisposable
         }
         catch (OperationCanceledException) { return new SpeechResult("", null); }
         catch (WebSocketException) when (_cancelled) { return new SpeechResult("", null); }
-        catch (WebSocketException) { throw new SpeechException("internal", "The voice connection dropped."); }
+        catch (WebSocketException wx) { App.Log("voice", wx, "connection dropped"); throw new SpeechException("internal", "The voice connection dropped."); }
         finally
         {
             IsListening = false;
