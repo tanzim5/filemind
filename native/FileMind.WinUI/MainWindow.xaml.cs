@@ -249,7 +249,7 @@ public sealed partial class MainWindow : Window
         void Add(Windows.System.VirtualKey key, string tag)
         {
             var a = new KeyboardAccelerator { Key = key, Modifiers = Windows.System.VirtualKeyModifiers.Control };
-            a.Invoked += (_, e) => { if (Shell.Visibility == Visibility.Visible) Select(tag); e.Handled = true; };
+            a.Invoked += (_, e) => { if (Shell.Visibility == Visibility.Visible && Shell.IsHitTestVisible) Select(tag); e.Handled = true; };
             Root.KeyboardAccelerators.Add(a);
         }
         Add(Windows.System.VirtualKey.Number1, "library");
@@ -296,7 +296,7 @@ public sealed partial class MainWindow : Window
 
     private static Windows.UI.Color Color(byte a, byte r, byte g, byte b) => Windows.UI.Color.FromArgb(a, r, g, b);
 
-    private bool _booting, _devPageDone;
+    private bool _booting, _devPageDone, _firstBoot = true;
     private int _restarts;
     private DateTime _lastRestart = DateTime.MinValue;
     private readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromSeconds(4) };
@@ -307,16 +307,38 @@ public sealed partial class MainWindow : Window
         _booting = true;
         try
         {
-            SetupFrame.Visibility = Visibility.Visible;
+            // Second launch onwards: show the last Library view straight away while the engine starts behind it.
+            FileMind.Core.LibrarySnapshot? snap = null;
+            if (_firstBoot && Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") is not "opening")
+                snap = await Task.Run(() => FileMind.Core.LibrarySnapshot.Load(AppRuntime.Current.Paths));
+            _firstBoot = false;
             SetupFrame.Navigate(typeof(Pages.SetupPage));
-            await ((Pages.SetupPage)SetupFrame.Content).RunAsync();
+            var setup = (Pages.SetupPage)SetupFrame.Content;
+            if (snap is not null)
+            {
+                Pages.TileVm.DiskThumbs = snap.ThumbsDir;
+                Pages.LibraryPage.Seed = snap;
+                setup.NeedsAttention += () => DispatcherQueue.TryEnqueue(() => SetupFrame.Visibility = Visibility.Visible);
+                Shell.IsHitTestVisible = false;
+                Shell.Visibility = Visibility.Visible;
+                QueueTitleRegions();
+                Select("library");
+                SetCount("library", snap.Total > 0 ? snap.Total.ToString("N0") : "");
+                SetCount("spaces", snap.Spaces > 0 ? snap.Spaces.ToString("N0") : "");
+                BootClock.Mark("snapshot");
+            }
+            else SetupFrame.Visibility = Visibility.Visible;
+            await setup.RunAsync();
             if (Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") == "opening") await Task.Delay(60000);   // screenshot helper: hold the opening screen
             try { Pages.TileVm.DiskThumbs = Path.Combine(AppRuntime.Current.StorageFolders().Data, "thumbs"); } catch (Exception) { }
+            Shell.IsHitTestVisible = true;
             Shell.Visibility = Visibility.Visible;
             BootClock.Mark("shell");
             QueueTitleRegions();
             // The Library is created first, even when something else is shown, so its filters already sit in the sidebar.
             Select("library");
+            if (snap is not null) { try { if (Pages.LibraryPage.Current is { } lib) await lib.GoLiveAsync(); } catch (Exception ex) { App.Log("boot", ex, ex.Message); } _ = FillCountsAsync(); }
+            Pages.LibraryPage.Seed = null;
             Updater.StartBackground();
             OcrService.Start();
             // The opening screen fades away over the Library (about a quarter of a second); nothing waits for it.

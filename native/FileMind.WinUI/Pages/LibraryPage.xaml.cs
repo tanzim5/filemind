@@ -155,15 +155,47 @@ public sealed partial class LibraryPage : Page
         hit.Tapped += (_, e) => { var f = !IsFolded(key); SetFolded(key, f); apply(f); e.Handled = true; };
     }
 
-    /// <summary>Makes a sidebar section foldable: everything under its heading moves into one body that can be hidden.</summary>
+    /// <summary>Makes a sidebar section foldable with a stock Expander: the heading becomes its header, everything under it the body. The choice is remembered.</summary>
     private static void MakeCollapsible(StackPanel sec, string key)
     {
         var body = new StackPanel { Spacing = sec.Spacing };
         while (sec.Children.Count > 1) { var c = sec.Children[1]; sec.Children.RemoveAt(1); body.Children.Add(c); }
-        sec.Children.Add(body);
-        var first = (FrameworkElement)sec.Children[0];
-        var label = first as TextBlock ?? ((Grid)first).Children.OfType<TextBlock>().First();
-        Foldable(label, key, folded => body.Visibility = folded ? Visibility.Collapsed : Visibility.Visible);
+        var header = (FrameworkElement)sec.Children[0];
+        sec.Children.Clear();
+        var none = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        var ex = new Expander
+        {
+            Header = header, Content = body, IsExpanded = !IsFolded(key),
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(0), BorderThickness = new Thickness(0), Background = none, CornerRadius = new CornerRadius(6),
+        };
+        foreach (var k in new[] { "ExpanderHeaderBackground", "ExpanderHeaderBackgroundPointerOver", "ExpanderHeaderBackgroundPressed", "ExpanderContentBackground",
+                                  "ExpanderHeaderBorderBrush", "ExpanderContentBorderBrush", "ExpanderHeaderBorderBrushPointerOver", "ExpanderHeaderBorderBrushPressed" })
+            ex.Resources[k] = none;
+        ex.Resources["ExpanderMinHeight"] = 28.0;
+        ex.Resources["ExpanderHeaderPadding"] = new Thickness(0, 2, 4, 2);
+        ex.Resources["ExpanderContentPadding"] = new Thickness(0, 4, 0, 4);
+        ex.Resources["ExpanderChevronMargin"] = new Thickness(0, 0, 0, 0);
+        // The stock template's header is a tall, indented toggle; trim it to a compact sidebar heading.
+        ex.Loaded += (_, _) =>
+        {
+            var stack = new Stack<DependencyObject>(); stack.Push(ex);
+            while (stack.Count > 0)
+            {
+                var d = stack.Pop();
+                for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(d); i++)
+                {
+                    var c = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(d, i);
+                    if (c is Microsoft.UI.Xaml.Controls.Primitives.ToggleButton tb && tb.Name == "ExpanderHeader") { tb.MinHeight = 26; tb.Padding = new Thickness(0, 2, 6, 2); tb.CornerRadius = new CornerRadius(6); }
+                    else if (c is Microsoft.UI.Xaml.Controls.ContentPresenter cp && cp.Name == "ExpanderContent") cp.Padding = new Thickness(0, 4, 0, 4);
+                    if (c is FrameworkElement m && m is not Microsoft.UI.Xaml.Controls.Primitives.ToggleButton && m.MinHeight >= 40) m.MinHeight = 0;
+                    stack.Push(c);
+                }
+            }
+        };
+        ex.Expanding += (_, _) => SetFolded(key, false);
+        ex.Collapsed += (_, _) => SetFolded(key, true);
+        sec.Children.Add(ex);
     }
 
     /// <summary>Frosted or liquid look for the floating pieces: the search pill, the selection bar and the toast.</summary>
@@ -228,6 +260,7 @@ public sealed partial class LibraryPage : Page
             PushTitle();
             App.Window?.SyncNav();
             if (_cts.IsCancellationRequested) _cts = new CancellationTokenSource();
+            if (AppRuntime.Current.Api is null) { SeedFromSnapshot(); return; }   // launch: the engine is still starting, show the last view
             _timer.Start();
             if (_ready) return;          // coming back from the viewer: everything is exactly where it was
             _ready = true;
@@ -238,7 +271,40 @@ public sealed partial class LibraryPage : Page
         Unloaded += (_, _) => { _timer.Stop(); _cts.Cancel(); };
     }
 
-    private bool _ready, _pending;
+    private bool _ready, _pending, _fromSnapshot;
+
+    /// <summary>The last launch's first page, shown until the engine has started (see MainWindow.BootAsync).</summary>
+    public static LibrarySnapshot? Seed { get; set; }
+
+    private void SeedFromSnapshot()
+    {
+        if (_fromSnapshot || Seed is not { } snap) return;
+        _fromSnapshot = true;
+        _stats = new LibraryStats { Total = snap.Total, Kinds = new Dictionary<string, int>(snap.Kinds) };
+        _total = snap.Total;
+        foreach (var item in snap.Items) _tiles.Add(new TileVm(item, null));
+        UpdateTitle();
+        UpdateInsets();
+    }
+
+    /// <summary>The engine is up: do what Loaded does when there is no snapshot, replacing the snapshot tiles without a blank frame.</summary>
+    public async Task GoLiveAsync()
+    {
+        if (_ready) return;
+        _timer.Start();
+        _ready = true;
+        ApplyRequest();
+        await RefreshFacetsAsync();
+        await ReloadAsync();
+    }
+
+    private void SaveSnapshot(List<FileItem> items)
+    {
+        if (_title.Length > 0 || _tags.Count > 0 || _similarTo > 0 || _imagePath is not null || _q.ToQueryString(1, 0) != new FileQuery().ToQueryString(1, 0)) return;
+        var snap = new LibrarySnapshot { ThumbsDir = TileVm.DiskThumbs, Total = _total, Kinds = new Dictionary<string, int>(_stats.Kinds), Spaces = _projects.Count, Items = items.Take(LibrarySnapshot.MaxItems).ToList() };
+        var paths = AppRuntime.Current.Paths;
+        _ = Task.Run(() => LibrarySnapshot.Save(paths, snap));
+    }
 
     // The toolbar band floats over the tiles, so everything beneath starts just below it, however tall it gets
     // (active filter chips can wrap onto more lines).
@@ -339,6 +405,7 @@ public sealed partial class LibraryPage : Page
         {
             if (!evenInTextBox && FocusManager.GetFocusedElement(XamlRoot) is TextBox) return;
             e.Handled = true;
+            if (AppRuntime.Current.Api is null) return;      // launch snapshot: nothing works until the engine is up
             await action();
         };
         a.ScopeOwner = null;
@@ -384,8 +451,7 @@ public sealed partial class LibraryPage : Page
     {
         _cts.Cancel();
         _cts = new CancellationTokenSource();
-        foreach (var t in _tiles) t.PropertyChanged -= null!;
-        _tiles.Clear();
+        if (!_fromSnapshot) _tiles.Clear();      // snapshot tiles stay until the live page replaces them
         _offset = 0;
         _more = true;
         _loading = false;
@@ -523,6 +589,8 @@ public sealed partial class LibraryPage : Page
                 _more = _offset + items.Count < page.Total;
             }
             if (ct.IsCancellationRequested) return;
+            if (_fromSnapshot) { _tiles.Clear(); _fromSnapshot = false; }
+            if (_offset == 0) SaveSnapshot(items);
             foreach (var item in items)
             {
                 var vm = new TileVm(item, Api) { AnyChecked = _sel.Count > 0, AlwaysName = Layout.Mode == TileMode.Story || Settings.ShowNames, Checked = _sel.Contains(item.Id) };
@@ -537,6 +605,7 @@ public sealed partial class LibraryPage : Page
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
             _more = false;
+            if (_fromSnapshot) { _tiles.Clear(); _fromSnapshot = false; }
             ShowEmpty(e is EngineException ? "That didn't work" : "Can't reach the engine", e.Message, false);
         }
         finally

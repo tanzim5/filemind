@@ -6,7 +6,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 namespace FileMind.Pages;
 
 /// <summary>One tile in the grid. The thumbnail is only requested when the tile is actually shown on screen.</summary>
-public sealed class TileVm(FileItem item, ApiClient api) : INotifyPropertyChanged
+public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChanged
 {
     private BitmapImage? _thumb;
     private bool _checked, _hover, _focused, _anyChecked, _always;
@@ -74,8 +74,9 @@ public sealed class TileVm(FileItem item, ApiClient api) : INotifyPropertyChange
             if (!Item.HasThumb) return null;
             if (_thumb is not null) return _thumb;
             // The previews sit on this PC already: read the file directly instead of going through the engine.
-            Uri uri = Item.ThumbFile is { Length: > 0 } f && DiskThumbs is { } dir && System.IO.File.Exists(System.IO.Path.Combine(dir, f))
-                ? new Uri(System.IO.Path.Combine(dir, f)) : api.ThumbUri(Item.Id);
+            Uri? uri = Item.ThumbFile is { Length: > 0 } f && DiskThumbs is { } dir && System.IO.File.Exists(System.IO.Path.Combine(dir, f))
+                ? new Uri(System.IO.Path.Combine(dir, f)) : api?.ThumbUri(Item.Id);
+            if (uri is null) return null;   // launch snapshot and no preview file on disk: the dominant colour stands in
             return _thumb = new BitmapImage(uri) { DecodePixelWidth = DecodeWidth };
         }
     }

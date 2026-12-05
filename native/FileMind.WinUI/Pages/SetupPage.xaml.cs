@@ -11,6 +11,9 @@ public sealed partial class SetupPage : Page
     private bool _forceCpu;
     private string? _lastAccel;
 
+    /// <summary>Raised when the person has to see this page (an error, or a download to wait for) even though the Library is already showing.</summary>
+    public event Action? NeedsAttention;
+
     public SetupPage()
     {
         InitializeComponent();
@@ -61,6 +64,7 @@ public sealed partial class SetupPage : Page
             if (m.Error is { Length: > 0 }) throw new InvalidOperationException(m.Error);
             if (!m.Running)
             {
+                NeedsAttention?.Invoke();
                 if (started) throw new InvalidOperationException("The download finished, but the model is not ready. Please try again.");
                 await api.StartModelDownloadAsync();
                 BootClock.Note("(model downloaded)");
@@ -87,6 +91,7 @@ public sealed partial class SetupPage : Page
 
     private async Task ShowErrorAsync(string message)
     {
+        NeedsAttention?.Invoke();
         Headline.Text = "That didn't work";
         Detail.Text = "";
         Detail.Text = "";
