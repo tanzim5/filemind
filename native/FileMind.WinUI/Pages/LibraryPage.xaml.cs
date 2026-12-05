@@ -271,6 +271,7 @@ public sealed partial class LibraryPage : Page
 
     /// <summary>Where the grid is scrolled to (kept in the history so Back lands in the same spot).</summary>
     public double ScrollOffset => TileScroll.VerticalOffset;
+    public void DevScroll() => TileScroll.ChangeView(null, 1800, null, true);
     public string CurrentSort => _q.Sort;
 
     /// <summary>Shows this state (the shell calls it for every Library place in the history). The same view only scrolls.</summary>
@@ -1251,9 +1252,9 @@ public sealed partial class LibraryPage : Page
         if (spc.Count == 0) _spcRows.Children.Add(new TextBlock { Text = "No spaces yet", Style = Ui.Style("SecondaryText"), FontSize = 12.5, Margin = new Thickness(10, 6, 0, 6) });
         else
         {
-            var show = pSlots < spc.Count ? Math.Max(0, pSlots - 1) : spc.Count;
+            var show = Math.Min(spc.Count, Math.Max(0, pSlots - 1));      // the last slot is always "All spaces"
             foreach (var x in spc.Take(show)) _spcRows.Children.Add(SpaceListRow(x));
-            if (show < spc.Count) _spcRows.Children.Add(MoreRow("All spaces", () => App.Window?.ShowPage("spaces")));
+            _spcRows.Children.Add(MoreRow("All spaces", () => App.Window?.ShowPage("spaces")));
         }
     }
 

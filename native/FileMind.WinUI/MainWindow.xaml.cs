@@ -623,6 +623,14 @@ public sealed partial class MainWindow : Window
                 t.Tick += (_, _) => { t.Stop(); if (dev == "settings") OpenSettings(); else Pages.LibraryPage.Current?.DevFirstRun(); };
                 t.Start();
             }
+            else if (!_devPageDone && dev == "library-scroll")
+            {
+                // Screenshot helper: scrolls the grid down so the top bar sits over the tiles.
+                _devPageDone = true;
+                var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(9) };
+                t.Tick += (_, _) => { t.Stop(); Pages.LibraryPage.Current?.DevScroll(); };
+                t.Start();
+            }
             else if (!_devPageDone && dev == "library-ref")
             {
                 // Screenshot helper: shows a reference-picture search with words added to it.
