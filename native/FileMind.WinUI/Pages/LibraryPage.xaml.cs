@@ -27,7 +27,7 @@ public sealed record ViewerRequest(FileItem Item, IReadOnlyList<FileItem> Siblin
 public sealed record LibraryState(FileQuery Q, List<(string Label, string Query)> Tags, int Similar, string SimilarName, string? ImagePath, string Title)
 {
     /// <summary>Equal keys mean the same view (the history uses it to tell places apart).</summary>
-    public string Key => Q.ToQueryString(1, 0) + "|" + string.Join("+", Tags.Select(t => t.Query)) + "|" + Similar + "|" + ImagePath + "|" + Title;
+    public string Key => Q.ToQueryString(1, 0) + "|" + string.Join("+", Tags.Select(t => t.Query)) + "|" + Similar + "|" + ImagePath + "|" + Title + "|" + string.Join(",", Q.SoftChips);
 
     /// <summary>The Library's home: nothing searched or filtered (the sort order stays as chosen).</summary>
     public static LibraryState Home(string sort) => new(new FileQuery { Sort = sort }, [], 0, "", null, "");
@@ -834,6 +834,19 @@ public sealed partial class LibraryPage : Page
             label.Children.Add(new LineIcon { Kind = "close", Size = 11 });
             var b = new Button { Content = label, Style = Ui.Style("GlassButton"), Padding = new Thickness(10, 3, 10, 3), CornerRadius = new CornerRadius(5), Background = Ui.Brush("AccentTintBrush") };
             b.Click += async (_, _) => await GoAsync(() => _tags.RemoveAt(index));
+            QueryTags.Children.Add(b);
+        }
+        // Soft hints ("Around March") only rank text results, so they belong to a text search; they look quieter than a filter: an outline, no fill.
+        if (_tags.Count == 0 && _q.Soft is not null) _q.ClearSoft();
+        foreach (var soft in _q.SoftChips)
+        {
+            var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            label.Children.Add(new TextBlock { Text = soft, FontSize = 12, MaxWidth = 160, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
+            label.Children.Add(new LineIcon { Kind = "close", Size = 10, Foreground = Ui.Brush("GlassTextTertiaryBrush") });
+            var b = new Button { Content = label, Style = Ui.Style("GlassButton"), Padding = new Thickness(10, 3, 10, 3), CornerRadius = new CornerRadius(5), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+            ToolTipService.SetToolTip(b, "A hint: matches that fit rank higher, nothing is left out. Click to remove.");
+            AutomationProperties.SetName(b, soft + ", a hint. Remove");
+            b.Click += async (_, _) => await GoAsync(() => _q.ClearSoft());
             QueryTags.Children.Add(b);
         }
     }

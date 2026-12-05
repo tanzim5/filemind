@@ -32,4 +32,37 @@ public class FileQueryTests
         Assert.True(body.ContainsKey("utc_offset_min"));
         Assert.True(body.ContainsKey("day_first"));
     }
+
+    [Fact] public void SoftHintsRideAlongWithWordsAndShowAsChips()
+    {
+        var u = JsonSerializer.Deserialize<Understood>("""
+            {"text":"beach","filters":{},"kinds":[],"color":null,"soft":{"after":100.0,"before":200.0,"color":"red"},
+             "chips":[{"key":"date","label":"Date","value":"Around March","soft":true},{"key":"color","label":"Colour (preferred)","value":"Red","soft":true},{"key":"text","label":"Text","value":"beach"}]}
+            """)!;
+        var q = new FileQuery();
+        Assert.Equal("beach", q.Apply(u));
+        Assert.Null(q.After);
+        Assert.Equal(["Around March", "Red preferred"], q.SoftChips);
+        var body = q.ToSearchBody(["beach"], 10, 0);
+        var soft = Assert.IsType<Dictionary<string, object>>(body["soft"]);
+        Assert.Equal(100.0, soft["after"]);
+        Assert.Equal("red", soft["color"]);
+    }
+
+    [Fact] public void SoftHintsBecomeFiltersWhenThereAreNoWords()
+    {
+        var u = JsonSerializer.Deserialize<Understood>("""{"text":"","filters":{},"soft":{"after":100.0,"before":200.0}}""")!;
+        var q = new FileQuery();
+        Assert.Equal("", q.Apply(u));
+        Assert.Equal(100.0, q.After); Assert.Equal(200.0, q.Before);
+        Assert.Null(q.Soft);
+    }
+
+    [Fact] public void EnginesWithoutSoftStillWork()
+    {
+        var u = JsonSerializer.Deserialize<Understood>("""{"text":"a cat","filters":{}}""")!;
+        var q = new FileQuery();
+        Assert.Equal("a cat", q.Apply(u));
+        Assert.False(q.ToSearchBody(["a cat"], 10, 0).ContainsKey("soft"));
+    }
 }
