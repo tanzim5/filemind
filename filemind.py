@@ -49,8 +49,10 @@ PORT = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else 
 def main():
     import uvicorn
     from app.main import app
-    with socket.socket() as s:
-        if s.connect_ex(("127.0.0.1", PORT)) == 0:
+    with socket.socket() as s:              # bind, not connect: connecting to a closed port takes 2 s on Windows
+        try:
+            s.bind(("127.0.0.1", PORT))
+        except OSError:
             print(f"Port {PORT} is already in use.", file=sys.stderr)
             sys.exit(1)
     print(f"File Mind engine: http://127.0.0.1:{PORT}", flush=True)
