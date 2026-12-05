@@ -13,6 +13,7 @@ public sealed class FileItem
     [JsonPropertyName("size")] public long Size { get; set; }
     [JsonPropertyName("mtime")] public double Mtime { get; set; }
     [JsonPropertyName("has_thumb")] public bool HasThumb { get; set; }
+    [JsonPropertyName("thumb")] public string? ThumbFile { get; set; }
     [JsonPropertyName("width")] public int? Width { get; set; }
     [JsonPropertyName("height")] public int? Height { get; set; }
     [JsonPropertyName("duration")] public double? Duration { get; set; }

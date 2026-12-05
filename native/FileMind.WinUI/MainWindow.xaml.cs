@@ -310,6 +310,7 @@ public sealed partial class MainWindow : Window
             SetupFrame.Navigate(typeof(Pages.SetupPage));
             await ((Pages.SetupPage)SetupFrame.Content).RunAsync();
             if (Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") == "opening") await Task.Delay(60000);   // screenshot helper: hold the opening screen
+            try { Pages.TileVm.DiskThumbs = Path.Combine(AppRuntime.Current.StorageFolders().Data, "thumbs"); } catch (Exception) { }
             Shell.Visibility = Visibility.Visible;
             QueueTitleRegions();
             // The Library is created first, even when something else is shown, so its filters already sit in the sidebar.

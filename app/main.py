@@ -97,7 +97,7 @@ def _thumb_dims(name):
 def _file_dict(r, score=None):
     dm = _thumb_dims(r["thumb"])
     d = {"tw": dm[0] if dm else None, "th": dm[1] if dm else None, "id": r["id"], "name": r["name"], "path": r["path"], "ext": r["ext"], "kind": r["kind"],
-         "size": r["size"], "mtime": r["mtime"], "has_thumb": bool(r["thumb"]),
+         "size": r["size"], "mtime": r["mtime"], "has_thumb": bool(r["thumb"]), "thumb": r["thumb"] or None,
          "status": r["status"], "mode": r["embed_mode"], "snippet": r["snippet"],
          "dom": r["dom"] or None, "src": names_mod.source_of_row(r)}
     d.update({key: r[key] for key in ("width", "height", "duration", "fps", "codec") if key in r.keys()})
