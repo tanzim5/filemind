@@ -699,9 +699,10 @@ def name_groups(min_count: int = 4):
     return {"groups": out}
 
 
-def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None, neg=None):
+def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None, neg=None, boost=None):
     """qvec is one query vector, or several stacked (k x 768): then a file must fit every one of
-    them, so the weakest match counts most (several search tags narrow the results)."""
+    them, so the weakest match counts most (several search tags narrow the results).
+    boost(row) adds to a file's rank for soft hints ("around March", "probably on my desktop")."""
     ids, mat = indexer.matrix()
     if len(ids) == 0:
         return []
@@ -724,7 +725,7 @@ def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None,
         batch = candidates[start:start + 512]
         batch_ids = [int(ids[idx]) for idx in batch]
         rows = {r["id"]: r for r in c.execute(
-            f"SELECT id,name,root_id,kind,size,width,height,duration,fps,mtime,taken,codec,pal FROM files "
+            f"SELECT id,name,path,root_id,kind,size,width,height,duration,fps,mtime,taken,codec,pal FROM files "
             f"WHERE id IN ({','.join('?' for _ in batch_ids)})", batch_ids)}
         for idx, fid in zip(batch, batch_ids):
             if exclude_id and fid == exclude_id:
@@ -737,6 +738,8 @@ def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None,
             score, key = float(sims[idx]), float(rank_by[idx])
             if tokens and all(t in r["name"].lower() for t in tokens):
                 key += 1.0   # exact filename hits float to the top
+            if boost:
+                key += boost(r)
             out.append((key, score, fid))
             if keep and len(out) >= limit * 3:
                 break
@@ -747,7 +750,7 @@ def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None,
     for fid in _ocr_matches(tokens):
         if fid in seen_ids or (exclude_id and fid == exclude_id):
             continue
-        r = c.execute("SELECT id,name,root_id,kind,size,width,height,duration,fps,mtime,taken,codec,pal FROM files WHERE id=? AND status='done'", (fid,)).fetchone()
+        r = c.execute("SELECT id,name,path,root_id,kind,size,width,height,duration,fps,mtime,taken,codec,pal FROM files WHERE id=? AND status='done'", (fid,)).fetchone()
         if not r or (root and r["root_id"] != root) or (kinds and r["kind"] not in kinds) or (keep and not keep(r)):
             continue
         out.append((1.5, 0.3, fid))
@@ -875,9 +878,12 @@ def search(body: dict = Body(...)):
         return {"files": []}
     its = [understand_mod.understand(q, **_ask_context(body)) for q in qs]
     merged, flt = dict(body), dict(body.get("filters") or {})
+    soft = dict(body.get("soft") or {})              # soft hints: rank higher, never exclude
     for it in its:                                   # what was said joins what was already chosen; chosen filters win
         for k, v in it["filters"].items():
             flt.setdefault(k, v)
+        for k, v in it.get("soft", {}).items():
+            soft.setdefault(k, v)
         if it["color"] and not merged.get("color"):
             merged["color"] = it["color"]
         if it["source"] and not merged.get("source"):
@@ -886,10 +892,23 @@ def search(body: dict = Body(...)):
             merged["tag"] = FAVOURITE
         if it["kinds"] and not kinds:
             kinds = it["kinds"]
+    if "after" in flt or "before" in flt:            # an exact date wins over a vague one
+        soft.pop("after", None); soft.pop("before", None)
+    if merged.get("color"):
+        soft.pop("color", None)
+    place_roots = _place_roots(soft.get("place"))
+    has_text = any(it["text"] for it in its)
+    if not has_text:                                 # nothing to rank by meaning: the soft hints become the filters
+        if "after" in soft:
+            flt.setdefault("after", soft["after"]); flt.setdefault("before", soft["before"])
+        if soft.get("color") and not merged.get("color"):
+            merged["color"] = soft["color"]
+        if len(place_roots) == 1 and not root:
+            root = merged["place_root"] = next(iter(place_roots))
     merged["filters"] = flt
     keep = _search_filter(merged)
     chips = [c for it in its for c in it["chips"]]
-    if not any(it["text"] for it in its) and (kinds or flt or merged.get("color") or merged.get("source") or merged.get("tag")):
+    if not has_text and (kinds or flt or merged.get("color") or merged.get("source") or merged.get("tag") or merged.get("place_root")):
         # "files from 1 month ago", "red photos": nothing to look for by meaning, so these are just the matching files
         params = {k: v for k, v in flt.items() if k in _DETAIL_PARAMS}
         found = files(kind=kinds[0] if kinds and len(kinds) == 1 else None, color=merged.get("color"), source=merged.get("source"),
@@ -905,8 +924,49 @@ def search(body: dict = Body(...)):
     neg = None
     if negs:
         neg = np.mean(negs, axis=0); neg /= np.linalg.norm(neg) or 1
-    found = _rank(qvec, root, kinds, limit + offset, query_text=texts[0] if len(vecs) == 1 and texts else None, keep=keep, neg=neg)[offset:]
+    found = _rank(qvec, root, kinds, limit + offset, query_text=texts[0] if len(vecs) == 1 and texts else None, keep=keep, neg=neg,
+                  boost=_soft_boost(soft, place_roots))[offset:]
     return {"files": found, "understood": chips}
+
+
+def _place_roots(place: str | None) -> set[int]:
+    """Indexed folders whose path names the place ("desktop" -> C:/Users/me/Desktop)."""
+    if not place:
+        return set()
+    out = set()
+    for r in db.conn().execute("SELECT id, path FROM roots"):
+        parts = [p for p in re.split(r"[\\/]+", (r["path"] or "").lower()) if p]
+        if any(p == place or p.startswith(place) for p in parts):
+            out.add(r["id"])
+    return out
+
+
+def _soft_boost(soft: dict, place_roots: set[int]):
+    """Extra rank for files that fit the soft hints: inside a vague date window (most near its middle),
+    showing the colour, or sitting in the named place. Nothing is excluded."""
+    after, before, color, place = soft.get("after"), soft.get("before"), soft.get("color"), soft.get("place")
+    if after is None and not color and not place:
+        return None
+    mid = half = None
+    if after is not None and before is not None and before > after:
+        mid, half = (after + before) / 2, (before - after) / 2
+    segment = re.compile(rf"/{re.escape(place)}[^/]*/") if place else None
+
+    def boost(r):
+        add = 0.0
+        if mid is not None:
+            gap = abs(_when(r) - mid)
+            if gap <= half:
+                add += 0.4 + 0.3 * (1 - gap / half)
+        if color:
+            share = colors_mod.shares(r["pal"]).get(color, 0)
+            if share >= 0.05:
+                add += 0.7 * min(share / 0.3, 1.0)
+        if place and (r["root_id"] in place_roots or
+                      segment.search("/" + (r["path"] or "").lower().replace("\\", "/"))):
+            add += 0.4
+        return add
+    return boost
 
 
 _DETAIL_PARAMS = {"after", "before", "min_size", "max_size", "min_width", "min_height", "min_pixels", "min_duration", "max_duration", "min_fps", "aspect", "codec"}
