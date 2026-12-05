@@ -213,10 +213,8 @@
         </Border>
 
         <!-- A short message that fades by itself -->
-        <Border x:Name="Toast" Visibility="Collapsed" Style="{StaticResource GlassCard}" CornerRadius="8" Padding="18,10"
-                HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,96,0,0" Background="{StaticResource OverlayBrush}">
-          <TextBlock x:Name="ToastText" FontSize="13"/>
-        </Border>
+        <InfoBar x:Name="Toast" IsOpen="False" IsClosable="True" Severity="Informational" HorizontalAlignment="Center" VerticalAlignment="Top"
+                 Margin="0,96,0,0" MaxWidth="560" CornerRadius="8"/>
       </Grid>
 
       <!-- Inspector -->

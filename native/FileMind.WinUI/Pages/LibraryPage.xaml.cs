@@ -169,7 +169,7 @@ public sealed partial class LibraryPage : Page
     /// <summary>Frosted or liquid look for the floating pieces: the search pill, the selection bar and the toast.</summary>
     public void ApplySurface()
     {
-        Ui.Surface(SearchPill, 16); Ui.Surface(ActionBar, 22); Ui.Surface(Toast, 18);
+        Ui.Surface(SearchPill, 16); Ui.Surface(ActionBar, 22);
     }
 
     public LibraryPage()
@@ -187,7 +187,7 @@ public sealed partial class LibraryPage : Page
         Layout.Target = Settings.TileSize; Layout.Gap = Settings.TileGap;
         Layout.Mode = ParseMode(Settings.Layout);
         _timer.Tick += async (_, _) => await PollAsync();
-        _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); Toast.Visibility = Visibility.Collapsed; };
+        _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); Toast.IsOpen = false; };
         _detailDebounce.Tick += async (_, _) => { _detailDebounce.Stop(); await ApplyDetailFieldsAsync(); };
 
         AddAccelerator(VirtualKey.Left, VirtualKeyModifiers.Menu, async () => await GoBackAsync(), true);
@@ -642,8 +642,8 @@ public sealed partial class LibraryPage : Page
 
     private void ShowToast(string text)
     {
-        ToastText.Text = text;
-        Toast.Visibility = Visibility.Visible;
+        Toast.Message = text;
+        Toast.IsOpen = true;
         _toastTimer.Stop();
         _toastTimer.Start();
     }
