@@ -59,12 +59,13 @@ jobs:
         shell: pwsh
         run: |
           dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.Util.wixext/5.0.2
           $ver = ([xml](Get-Content native/FileMind.WinUI/FileMind.WinUI.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
           if ($ver -notmatch '^\d+\.\d+\.\d+$') { throw "csproj Version '$ver' must look like 1.2.3" }
           $tag = if ('${{ inputs.release_tag }}') { '${{ inputs.release_tag }}' } elseif ('${{ github.ref }}' -like 'refs/tags/*') { '${{ github.ref_name }}' } else { '' }
           if ($tag -and $tag.TrimStart('v') -ne $ver) { throw "Tag $tag does not match the csproj Version $ver; bump <Version> before tagging." }
           $root = (Get-Location).Path
-          wix build -arch x64 -d Version=$ver -d "SourceDir=$root\dist\app\FileMind" -d "IconFile=$root\packaging\filemind.ico" -d "MarkerFile=$root\packaging\msi\installed-by-msi.txt" -o dist/FileMind-x64.msi packaging/msi/FileMind.wxs
+          wix build -ext WixToolset.Util.wixext -arch x64 -d Version=$ver -d "SourceDir=$root\dist\app\FileMind" -d "IconFile=$root\packaging\filemind.ico" -d "MarkerFile=$root\packaging\msi\installed-by-msi.txt" -o dist/FileMind-x64.msi packaging/msi/FileMind.wxs
 
       - name: Validate the download
         run: python packaging/validate_build.py windows

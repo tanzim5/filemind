@@ -2,6 +2,34 @@ using Microsoft.UI.Xaml;
 
 namespace FileMind;
 
+/// <summary>Where the start-up time goes: one line in app.log per launch, so a slow start can be pinned to a step.</summary>
+internal static class BootClock
+{
+    private static readonly System.Diagnostics.Stopwatch Watch = System.Diagnostics.Stopwatch.StartNew();
+    private static readonly List<string> Marks = new();
+    private static bool _done;
+    private static string _extra = "";
+
+    public static void Mark(string name)
+    {
+        if (_done) return;
+        if (Marks.Count == 0)
+        {
+            try { Marks.Add($"launch→{name} {(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds:0} ms"); return; } catch (Exception) { }
+        }
+        Marks.Add($"{name} {Watch.ElapsedMilliseconds}");
+    }
+
+    public static void Note(string text) { if (!_done) _extra += " " + text; }
+
+    public static void Done(string last)
+    {
+        if (_done) return;
+        Mark(last); _done = true;
+        App.Log("boot", null, string.Join(" · ", Marks) + _extra);
+    }
+}
+
 public partial class App : Application
 {
     public static MainWindow? Window { get; private set; }
@@ -9,6 +37,7 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
+        BootClock.Mark("app");
         // Anything that escapes is written next to the engine log, so a crash is never a mystery.
         // Logged and swallowed: a failed click or a bad value must never close the app.
         UnhandledException += (_, e) => { Log("UI", e.Exception, e.Message); e.Handled = true; };

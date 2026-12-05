@@ -531,6 +531,7 @@ public sealed partial class LibraryPage : Page
             _offset += items.Count;
             UpdateTitle();
             ShowEmptyIfNeeded();
+            if (_offset == items.Count) BootClock.Done(items.Count > 0 ? "tiles" : "empty");
         }
         catch (OperationCanceledException) { }
         catch (Exception e) when (!ct.IsCancellationRequested)

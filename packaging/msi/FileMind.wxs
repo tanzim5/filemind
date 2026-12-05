@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- File Mind installer (x64, per-user: no administrator prompt, updates can be applied by the app itself).
-     Build: wix build -arch x64 -d Version=0.15.0 -d SourceDir=dist\app\FileMind -o dist\FileMind-x64.msi packaging\msi\FileMind.wxs -->
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+     Build: wix build -ext WixToolset.Util.wixext -arch x64 -d Version=0.15.0 -d SourceDir=dist\app\FileMind -o dist\FileMind-x64.msi packaging\msi\FileMind.wxs -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package Name="File Mind" Manufacturer="Tanzim" Version="$(Version)" Language="1033" Scope="perUser"
            UpgradeCode="7C1B0E52-3F7A-4D5E-9A62-1E5B2D4C8F10" InstallerVersion="500" Compressed="yes">
     <SummaryInformation Description="File Mind: search your own files by meaning, on your PC" />
     <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of File Mind is already installed." />
+    <!-- Close the running app (and its engine, also FileMind.exe) so files are never "in use"; the app hides to the tray, so WM_CLOSE alone is not enough. -->
+    <util:CloseApplication Id="CloseFileMind" Target="FileMind.exe" CloseMessage="yes" TerminateProcess="1" Timeout="5" RebootPrompt="no" Description="Closing File Mind" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="mszip" MaximumUncompressedMediaSize="1000" />
     <Icon Id="filemind.ico" SourceFile="$(var.IconFile)" />
     <Property Id="ARPPRODUCTICON" Value="filemind.ico" />

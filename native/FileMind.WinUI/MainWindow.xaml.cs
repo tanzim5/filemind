@@ -68,7 +68,8 @@ public sealed partial class MainWindow : Window
             }
             App.Quit();
         };
-        Root.Loaded += async (_, _) => await BootAsync();
+        BootClock.Mark("window");
+        Root.Loaded += async (_, _) => { BootClock.Mark("loaded"); await BootAsync(); };
     }
 
     private readonly Windows.UI.ViewManagement.UISettings _ui = new();
@@ -312,6 +313,7 @@ public sealed partial class MainWindow : Window
             if (Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") == "opening") await Task.Delay(60000);   // screenshot helper: hold the opening screen
             try { Pages.TileVm.DiskThumbs = Path.Combine(AppRuntime.Current.StorageFolders().Data, "thumbs"); } catch (Exception) { }
             Shell.Visibility = Visibility.Visible;
+            BootClock.Mark("shell");
             QueueTitleRegions();
             // The Library is created first, even when something else is shown, so its filters already sit in the sidebar.
             Select("library");
@@ -358,10 +360,10 @@ public sealed partial class MainWindow : Window
     public void WatchExports()
     {
         if (!_exportHooked) { _exportHooked = true; _exportTimer.Tick += async (_, _) => await PollExportsAsync(); }
-        ExportTitle.Text = "Exporting"; ExportNote.Text = "";
+        ExportTray.Title = "Exporting"; ExportTray.Message = ""; ExportTray.Severity = InfoBarSeverity.Informational; ExportTray.IsClosable = false;
         ExportBar.Visibility = Visibility.Visible; ExportBar.IsIndeterminate = true;
-        ExportCancel.Visibility = Visibility.Visible; ExportShow.Visibility = ExportClose.Visibility = Visibility.Collapsed;
-        ExportTray.Visibility = Visibility.Visible;
+        ExportAction.Content = "Cancel"; ExportAction.Visibility = Visibility.Visible; _exportDone = false;
+        ExportTray.IsOpen = true;
         _exportTimer.Start();
         _ = PollExportsAsync();
     }
@@ -377,32 +379,38 @@ public sealed partial class MainWindow : Window
             if (active.Count > 0)
             {
                 var now = active.FirstOrDefault(j => j.Status != "queued") ?? active[0];
-                ExportTitle.Text = jobs.Count == 1 ? "Exporting" : $"Exporting {jobs.Count - active.Count + 1} of {jobs.Count}";
-                ExportNote.Text = now.Status == "cancelling" ? "Stopping…" : now.Name;
+                ExportTray.Title = jobs.Count == 1 ? "Exporting" : $"Exporting {jobs.Count - active.Count + 1} of {jobs.Count}";
+                ExportTray.Message = now.Status == "cancelling" ? "Stopping…" : now.Name;
                 ExportBar.IsIndeterminate = now.Progress <= 0;
                 ExportBar.Value = now.Progress;
                 return;
             }
             _exportTimer.Stop();
-            if (jobs.Count == 0) { ExportTray.Visibility = Visibility.Collapsed; return; }
+            if (jobs.Count == 0) { ExportTray.IsOpen = false; return; }
             var done = jobs.Where(j => j.Status == "done").ToList();
             var failed = jobs.Where(j => j.Status == "error").ToList();
-            ExportTitle.Text = failed.Count > 0 ? (done.Count > 0 ? $"Exported {done.Count:N0}, {failed.Count:N0} failed" : "Export failed")
+            ExportTray.Title = failed.Count > 0 ? (done.Count > 0 ? $"Exported {done.Count:N0}, {failed.Count:N0} failed" : "Export failed")
                 : done.Count == 1 ? "Exported" : done.Count > 1 ? $"Exported {done.Count:N0} files" : "Export cancelled";
-            ExportNote.Text = failed.Count > 0 ? $"{failed[0].Name}: {failed[0].Error}" : done.Count == 1 ? done[0].Name
+            ExportTray.Message = failed.Count > 0 ? $"{failed[0].Name}: {failed[0].Error}" : done.Count == 1 ? done[0].Name
                 : done.Count > 1 ? Path.GetDirectoryName(done[^1].Output) ?? "" : "Nothing was saved.";
             _exportLast = done.Count > 0 ? done[^1].Output : null;
-            ExportBar.Visibility = ExportCancel.Visibility = Visibility.Collapsed;
-            ExportShow.Visibility = _exportLast is null ? Visibility.Collapsed : Visibility.Visible;
-            ExportClose.Visibility = Visibility.Visible;
+            ExportBar.Visibility = Visibility.Collapsed;
+            ExportTray.Severity = failed.Count > 0 ? InfoBarSeverity.Error : done.Count > 0 ? InfoBarSeverity.Success : InfoBarSeverity.Informational;
+            _exportDone = true;
+            ExportAction.Content = "Show in folder";
+            ExportAction.Visibility = _exportLast is null ? Visibility.Collapsed : Visibility.Visible;
+            ExportTray.IsClosable = true;
             await api.ClearExportsAsync();
         }
         catch (Exception ex) { App.Log("export-poll", ex, ex.Message); }
         finally { _exportBusy = false; }
     }
 
-    private async void ExportCancel_Click(object sender, RoutedEventArgs e)
+    private bool _exportDone;
+
+    private async void ExportAction_Click(object sender, RoutedEventArgs e)
     {
+        if (_exportDone) { ExportShow(); return; }
         try
         {
             if (AppRuntime.Current.Api is not { } api) return;
@@ -411,7 +419,7 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { App.Log("export-cancel", ex, ex.Message); }
     }
 
-    private void ExportShow_Click(object sender, RoutedEventArgs e)
+    private void ExportShow()
     {
         try
         {
@@ -419,10 +427,10 @@ public sealed partial class MainWindow : Window
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{_exportLast}\"") { UseShellExecute = true });
         }
         catch (Exception ex) { App.Log("export-show", ex, ex.Message); }
-        ExportTray.Visibility = Visibility.Collapsed;
+        ExportTray.IsOpen = false;
     }
 
-    private void ExportClose_Click(object sender, RoutedEventArgs e) => ExportTray.Visibility = Visibility.Collapsed;
+    private void ExportClose_Click(InfoBar sender, object args) => ExportTray.IsOpen = false;
 
     /// <summary>Pages put their own sidebar content (the Library's filters) into the rail through this.</summary>
     public void SetSidebar(UIElement? content)

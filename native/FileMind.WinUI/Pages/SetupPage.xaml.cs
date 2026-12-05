@@ -29,6 +29,7 @@ public sealed partial class SetupPage : Page
             try
             {
                 await Task.Run(rt.DetectHardware);   // the GPU probe can take a moment; keep the window responsive
+                BootClock.Mark("hardware");
                 if (_forceCpu) rt.ChooseEdition(EngineManifest.Cpu);
 
                 var launch = rt.ResolveLaunch() ?? throw new InvalidOperationException(
@@ -36,7 +37,9 @@ public sealed partial class SetupPage : Page
 
                 ShowBusy("Starting the engine", rt.SourceLabel is null ? "Waking the engine…" : $"Waking the engine ({rt.SourceLabel})…");
                 await Task.Run(() => rt.StartEngineAsync(launch, CancellationToken.None));
+                BootClock.Mark("engine");
                 await EnsureModelAsync();
+                BootClock.Mark("model");
                 return;
             }
             catch (Exception e)
@@ -60,6 +63,7 @@ public sealed partial class SetupPage : Page
             {
                 if (started) throw new InvalidOperationException("The download finished, but the model is not ready. Please try again.");
                 await api.StartModelDownloadAsync();
+                BootClock.Note("(model downloaded)");
                 started = true;
             }
 
