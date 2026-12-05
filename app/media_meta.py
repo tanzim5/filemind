@@ -35,6 +35,15 @@ def _tag_taken(text) -> float | None:
         return None
 
 
+def parse_duration(value) -> float | None:
+    """ffprobe prints 'N/A' (or nothing) for some files; anything that is not a positive finite number is None."""
+    try:
+        d = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return d if 0 < d < float("inf") else None
+
+
 def probe(path: Path, kind: str) -> dict:
     out = {"width": None, "height": None, "duration": None, "fps": None, "codec": None, "taken": None}
     try:
@@ -47,13 +56,15 @@ def probe(path: Path, kind: str) -> dict:
             return out
         result = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries",
-             "format=duration:format_tags=creation_time:stream=codec_type,codec_name,width,height,r_frame_rate",
+             "format=duration:format_tags=creation_time:stream=codec_type,codec_name,width,height,r_frame_rate,duration",
              "-of", "json", str(path)], capture_output=True, text=True, timeout=15, check=True)
         data = json.loads(result.stdout)
-        out["duration"] = float(data.get("format", {}).get("duration") or 0) or None
+        out["duration"] = parse_duration(data.get("format", {}).get("duration"))
         out["taken"] = _tag_taken((data.get("format", {}).get("tags") or {}).get("creation_time"))
         stream = next((s for s in data.get("streams", []) if s.get("codec_type") == ("video" if kind == "video" else "audio")), None)
         if stream:
+            if out["duration"] is None:
+                out["duration"] = parse_duration(stream.get("duration"))
             out["codec"] = str(stream.get("codec_name") or "").lower() or None
             out["width"], out["height"] = stream.get("width"), stream.get("height")
             rate = str(stream.get("r_frame_rate") or "0/1").split("/")
