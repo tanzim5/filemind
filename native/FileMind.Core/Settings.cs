@@ -62,10 +62,21 @@ public sealed class AppSettings
 
     public static AppSettings Load(AppPaths paths)
     {
-        try { return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(paths.SettingsFile)) ?? new(); }
-        catch { return new(); }
+        foreach (var file in new[] { paths.SettingsFile, paths.SettingsFile + ".bak" })
+        {
+            try { if (File.Exists(file) && JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(file)) is { } s) return s; }
+            catch { /* unreadable: try the previous copy */ }
+        }
+        return new();
     }
 
-    public void Save(AppPaths paths) =>
-        File.WriteAllText(paths.SettingsFile, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+    /// <summary>Writes to a temporary file and swaps it in, keeping the previous copy as .bak, so a crash never leaves half a file.</summary>
+    public void Save(AppPaths paths)
+    {
+        var json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
+        var tmp = paths.SettingsFile + ".tmp";
+        File.WriteAllText(tmp, json);
+        if (File.Exists(paths.SettingsFile)) File.Replace(tmp, paths.SettingsFile, paths.SettingsFile + ".bak");
+        else File.Move(tmp, paths.SettingsFile);
+    }
 }
