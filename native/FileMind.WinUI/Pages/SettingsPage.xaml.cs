@@ -21,28 +21,25 @@ public sealed partial class SettingsPage : Page
     {
         InitializeComponent();
         Loaded += async (_, _) => await FillAsync();
-        GlassSlider.Value = St.Transparency * 100;
-        GlassSwitch.IsOn = St.Glass; GlassSlider.IsEnabled = St.Glass;
         VoiceEngineBox.SelectedIndex = St.VoiceEngine == "windows" ? 1 : 0; ShowVoiceNote();
         MinSideBox.SelectedIndex = Math.Max(0, new[] { 0, 256, 300, 512, 720, 1080 }.ToList().IndexOf(St.MinSide));
         MinSideModeBox.SelectedIndex = St.MinSideMode == "long" ? 1 : 0;
-        BuildOrder();
         _ = BuildStorageAsync();
         ShowHotkey(); KeepSwitch.IsOn = St.KeepRunning;
-        SimilarChoice.SelectedIndex = St.SimilarFiles == "side" ? 1 : 0;
+        SimilarBox.SelectedIndex = St.SimilarFiles == "side" ? 1 : 0;
         SizeSlider.Value = St.TileSize;
         GapSlider.Value = St.TileGap;
-        NamesSwitch.IsOn = St.ShowNames;
+        NamesSwitch.IsOn = St.ShowNames; MicaSwitch.IsOn = St.Mica; GlowSwitch.IsOn = St.Glow;
         VolumeSlider.Value = St.Volume * 100;
-        BuildAll(); BuildSections();
+        BuildAll(); BuildSections(); BuildPrivacy();
         _ready = true;
-        Labels(); GlassValue.Text = $"{GlassSlider.Value:0} %";
+        Labels();
     }
 
     private void Similar_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (!_ready) return;
-        St.SimilarFiles = SimilarChoice.SelectedIndex == 1 ? "side" : "below";
+        St.SimilarFiles = SimilarBox.SelectedIndex == 1 ? "side" : "below";
         Save();
     }
 
@@ -57,42 +54,10 @@ public sealed partial class SettingsPage : Page
 
     private async void Speed_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (!_ready || SpeedChoice.SelectedItem is not RadioButton r) return;
+        if (!_ready || SpeedBox.SelectedItem is not ComboBoxItem r) return;
         St.IndexSpeed = (string)r.Tag;
         Save();
         if (AppRuntime.Current.Api is { } api) await api.SetIndexSpeedAsync(St.IndexSpeed);
-    }
-
-    // ---- the order of the Library's sidebar sections: drag a row to move it ----
-    private void BuildOrder()
-    {
-        OrderList.Items.Clear();
-        foreach (var key in LibraryPage.OrderedSectionKeys())
-        {
-            var name = LibraryPage.SidebarSections.First(s => s.Key == key).Name;
-            var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(6, 8, 6, 8), Tag = key };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.Children.Add(new TextBlock { Text = "\uE76F", FontFamily = new FontFamily("Segoe Fluent Icons"), FontSize = 14, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextTertiaryBrush") });
-            var label = new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(label, 1); row.Children.Add(label);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, name);
-            OrderList.Items.Add(row);
-        }
-    }
-
-    private void Order_DragCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
-    {
-        var keys = OrderList.Items.OfType<FrameworkElement>().Select(r => (string)r.Tag).ToList();
-        if (keys.SequenceEqual(LibraryPage.OrderedSectionKeys())) return;
-        St.SidebarOrder = keys;
-        Save(); LibraryPage.Current?.ApplySections();
-    }
-
-    private void OrderReset_Click(object sender, RoutedEventArgs e)
-    {
-        St.SidebarOrder = [];
-        Save(); BuildOrder(); LibraryPage.Current?.ApplySections();
     }
 
     // A tile's name is always shown. The chosen tile gets the accent ring (set by the caller) and a small check in its corner.
@@ -116,27 +81,61 @@ public sealed partial class SettingsPage : Page
         Foreground = Ui.Brush(selected ? "GlassTextPrimaryBrush" : "GlassTextSecondaryBrush"),
     };
 
+    // ---- Privacy: the same text as PRIVACY.md in the repository ----
+    private static readonly (string Head, string Text)[] PrivacyParts =
+    [
+        ("", "File Mind runs on your PC. Your files, their previews, the search index, your searches and what you say to voice search stay on this computer. They are never uploaded."),
+        ("", "There are no accounts, no analytics, no telemetry and no ads. File Mind does not collect or send information about you or about how you use it."),
+        ("When File Mind uses the internet", ""),
+        ("AI models, once.", "On first run File Mind downloads the AI model it searches with from Hugging Face (huggingface.co). The first time you use voice search with Whisper, or ask what is said in a video or sound, it downloads that model from Hugging Face too. The Windows build also downloads the PyTorch runtime from PyTorch's download server (download.pytorch.org); choosing the NVIDIA engine downloads the GPU version. These are file downloads: nothing about your files is sent."),
+        ("Updates.", "File Mind asks GitHub (api.github.com) for the latest release shortly after start-up and then every 12 hours, and downloads new versions from GitHub Releases. You can turn this off in Settings > Updates; \"Check for updates\" then only runs when you press it. If File Mind was installed with winget, updating runs winget."),
+        ("Windows speech, only if you choose it.", "Voice search uses Whisper, on this PC, unless you pick Windows speech in Settings. With Windows speech, Windows' own speech service handles your voice and may send the audio to Microsoft, under Microsoft's privacy statement."),
+        ("", "Each download sends what any web request sends (such as your IP address) to that service, under its own privacy policy."),
+        ("Contact", "Open an issue on GitHub: https://github.com/tanzim5/filemind/issues"),
+        ("", "Last updated: 6 December 2026"),
+    ];
+
+    private void BuildPrivacy()
+    {
+        foreach (var (head, text) in PrivacyParts)
+        {
+            if (text.Length == 0) { PrivacyBody.Children.Add(new TextBlock { Text = head, Style = Ui.Style("SectionLabel"), Margin = new Thickness(0, 6, 0, 0) }); continue; }
+            var t = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = (Style)Resources["Helper"], IsTextSelectionEnabled = true, FontSize = 13 };
+            if (head.Length > 0)
+            {
+                t.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = head + " ", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Ui.Brush("GlassTextPrimaryBrush") });
+            }
+            t.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = text });
+            PrivacyBody.Children.Add(t);
+        }
+    }
+
     // ---- Section list: chips at the top that scroll to a card; the chip of the card in view is lit ----
     private readonly List<(string Name, FrameworkElement Card, ToggleButton Chip)> _sections = [];
     private bool _jumping;
 
     private void BuildSections()
     {
-        foreach (var (name, card) in new (string, FrameworkElement)[] { ("Appearance", SecAppearance), ("Library", SecLibrary), ("Quick search", SecQuick), ("Sidebar", SecSidebar), ("Viewer", SecViewer), ("Engine", SecEngine), ("Folders", SecFolders), ("Storage", SecStorage), ("About", SecAbout) })
+        foreach (var (name, card) in new (string, FrameworkElement)[] { ("Appearance", SecAppearance), ("Library", SecLibrary), ("Search & voice", SecSearch), ("Updates", SecUpdates), ("Folders", SecFolders), ("Privacy", SecPrivacy), ("About", SecAbout) })
         {
             var chip = new ToggleButton { Style = Ui.Style("GlassChip"), Padding = new Thickness(12, 5, 12, 5), CornerRadius = new CornerRadius(6), Content = new TextBlock { Text = name, FontSize = 12.5 } };
             var c = card;
-            chip.Click += (_, _) =>
-            {
-                var y = c.TransformToVisual((UIElement)Scroller.Content).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
-                _jumping = true;
-                Scroller.ChangeView(null, Math.Max(0, y - 4), null, !Anim.On);
-                Highlight(c);
-            };
+            chip.Click += (_, _) => JumpTo(c);
             _sections.Add((name, card, chip)); SectionNav.Children.Add(chip);
         }
         Highlight(SecAppearance);
     }
+
+    private void JumpTo(FrameworkElement c)
+    {
+        var y = c.TransformToVisual((UIElement)Scroller.Content).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+        _jumping = true;
+        Scroller.ChangeView(null, Math.Max(0, y - 4), null, !Anim.On);
+        Highlight(c);
+    }
+
+    /// <summary>Screenshot helper: scrolls to a section by name.</summary>
+    public void DevJump(string name) { if (_sections.FirstOrDefault(x => x.Name.StartsWith(name, StringComparison.OrdinalIgnoreCase)).Card is { } c) JumpTo(c); }
 
     private void Highlight(FrameworkElement current) { foreach (var s in _sections) s.Chip.IsChecked = ReferenceEquals(s.Card, current); }
 
@@ -153,7 +152,7 @@ public sealed partial class SettingsPage : Page
         Highlight(cur);
     }
 
-    private void BuildAll() { BuildThemes(); BuildSurfaces(); BuildAccents(); BuildLayouts(); }
+    private void BuildAll() { BuildThemes(); BuildAccents(); BuildLayouts(); }
 
     // ---- Quick search shortcut: click, then press the new combination ----
     private bool _recording;
@@ -195,6 +194,8 @@ public sealed partial class SettingsPage : Page
         else { HotkeyNote.Text = $"{combo.Replace("+", " + ")} is already used by another app. Pick a different one."; HotkeyNote.Visibility = Visibility.Visible; }
         ShowHotkey();
     }
+    private void Glow_Toggled(object sender, RoutedEventArgs e) { if (!_ready) return; St.Glow = GlowSwitch.IsOn; Save(); App.Window?.ApplyTheme(); }
+    private void Mica_Toggled(object sender, RoutedEventArgs e) { if (!_ready) return; St.Mica = MicaSwitch.IsOn; Save(); App.Window?.ApplyTheme(); }
     private void Keep_Toggled(object sender, RoutedEventArgs e) { if (!_ready) return; St.KeepRunning = KeepSwitch.IsOn; Save(); }
 
     private void Save() { try { St.Save(AppRuntime.Current.Paths); } catch (Exception ex) { FileMind.Core.Diag.Log("Settings.save", ex); } }
@@ -223,7 +224,7 @@ public sealed partial class SettingsPage : Page
             var rail = new StackPanel { Background = new SolidColorBrush(p.Rail), Padding = new Thickness(6, 8, 6, 0), Spacing = 5 };
             rail.Children.Add(new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = accent });
             for (var i = 0; i < 3; i++) rail.Children.Add(new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = new SolidColorBrush(ink) });
-            var page = new Grid { Background = new SolidColorBrush(p.Panel), Padding = new Thickness(7) };
+            var page = new Grid { Background = new SolidColorBrush(p.Page), Padding = new Thickness(7) };
             var tiles = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
             tiles.ColumnDefinitions.Add(new ColumnDefinition()); tiles.ColumnDefinitions.Add(new ColumnDefinition());
             tiles.RowDefinitions.Add(new RowDefinition()); tiles.RowDefinitions.Add(new RowDefinition());
@@ -243,43 +244,8 @@ public sealed partial class SettingsPage : Page
             col.Children.Add(Label(p.Name, selected));
             var btn = new Button { Content = col, Padding = new Thickness(0), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
             AutomationProperties.SetName(btn, p.Name + " theme");
-            btn.Click += (_, _) => { St.Theme = p.Key; Save(); App.Window?.ApplyGlass(); BuildThemes(); BuildSurfaces(); BuildAccents(); };
+            btn.Click += (_, _) => { St.Theme = p.Key; Save(); App.Window?.ApplyTheme(); BuildThemes(); BuildAccents(); };
             ThemeChips.Children.Add(btn);
-        }
-    }
-
-    // Two tiles: a small picture of a floating bar in each style, so the choice is visible before it is made.
-    private void BuildSurfaces()
-    {
-        SurfaceRow.Children.Clear();
-        var accent = (SolidColorBrush)Ui.Brush("AccentBrush")!;
-        foreach (var (key, name) in new[] { ("frosted", "Frosted glass"), ("liquid", "Liquid glass") })
-        {
-            var selected = St.Surface == key;
-            var liquid = key == "liquid";
-            var back = new LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(1, 1) };
-            back.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(255, 0x3B, 0x5B, 0xDB), Offset = 0 });
-            back.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(255, 0xFF, 0x7A, 0x45), Offset = 1 });
-            var stroke = new LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = liquid ? new Windows.Foundation.Point(0, 1) : new Windows.Foundation.Point(1, 1) };
-            stroke.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(liquid ? (byte)0xF0 : (byte)0x70, 255, 255, 255), Offset = 0 });
-            stroke.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(liquid ? (byte)0x30 : (byte)0x20, 255, 255, 255), Offset = 1 });
-            var bar = new Border { Height = 26, Width = 76, CornerRadius = new CornerRadius(liquid ? 13 : 7), BorderThickness = new Thickness(1), BorderBrush = stroke,
-                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(liquid ? (byte)0x30 : (byte)0x55, 255, 255, 255)),
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            var dots = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            for (var i = 0; i < 3; i++) dots.Children.Add(new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xE0, 255, 255, 255)) });
-            bar.Child = dots;
-            var pic = new Grid { Width = 128, Height = 64, Background = back };
-            pic.Children.Add(bar);
-            var frame = new Border { CornerRadius = new CornerRadius(6), Child = pic, BorderThickness = new Thickness(selected ? 2 : 1),
-                BorderBrush = selected ? accent : Ui.Brush("GlassStrokeBrush") };
-            var col = new StackPanel { Spacing = 6 };
-            col.Children.Add(Tile(frame, selected, accent));
-            col.Children.Add(Label(name, selected));
-            var btn = new Button { Content = col, Padding = new Thickness(0), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
-            AutomationProperties.SetName(btn, name);
-            btn.Click += (_, _) => { St.Surface = key; Save(); App.Window?.ApplyGlass(); BuildSurfaces(); };
-            SurfaceRow.Children.Add(btn);
         }
     }
 
@@ -294,18 +260,9 @@ public sealed partial class SettingsPage : Page
             var b = new Button { Width = 28, Height = 28, Padding = new Thickness(0), CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(c),
                 BorderBrush = new SolidColorBrush(selected ? (ThemeEngine.Find(St.Theme).Dark ? Colors.White : Windows.UI.Color.FromArgb(255, 24, 24, 28)) : Colors.Transparent), BorderThickness = new Thickness(2.5) };
             ToolTipService.SetToolTip(b, hex == "system" ? "Windows accent colour" : hex);
-            b.Click += (_, _) => { St.Accent = hex; Save(); App.Window?.ApplyGlass(); BuildAccents(); };
+            b.Click += (_, _) => { St.Accent = hex; Save(); App.Window?.ApplyTheme(); BuildAccents(); };
             AccentRow.Children.Add(b);
         }
-    }
-
-    private Microsoft.UI.Xaml.DispatcherTimer? _glassSave;
-    private void GlassSaveTick(object? s, object e) { _glassSave?.Stop(); Save(); }
-
-    private void GlassSwitch_Toggled(object sender, RoutedEventArgs e)
-    {
-        if (!_ready) return;
-        St.Glass = GlassSwitch.IsOn; GlassSlider.IsEnabled = St.Glass; Save(); App.Window?.ApplyGlass();
     }
 
     private void ShowVoiceNote() => VoiceEngineNote.Text = St.VoiceEngine == "windows"
@@ -316,16 +273,6 @@ public sealed partial class SettingsPage : Page
     {
         if (!_ready) return;
         St.VoiceEngine = VoiceEngineBox.SelectedIndex == 1 ? "windows" : "whisper"; Save(); ShowVoiceNote();
-    }
-
-    private void Glass_Changed(object sender, RangeBaseValueChangedEventArgs e)
-    {
-        if (!_ready) return;
-        St.Transparency = GlassSlider.Value / 100;
-        GlassValue.Text = $"{GlassSlider.Value:0} %";
-        App.Window?.ApplyGlassLight();
-        _glassSave ??= new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
-        _glassSave.Tick -= GlassSaveTick; _glassSave.Tick += GlassSaveTick; _glassSave.Stop(); _glassSave.Start();
     }
 
     // ---- Library look ----
@@ -359,16 +306,10 @@ public sealed partial class SettingsPage : Page
         St.Volume = VolumeSlider.Value / 100; Save(); Labels(); ViewerPage.SetDefaultVolume(St.Volume);
     }
 
-    private void SidebarStyle_Changed(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_ready || SidebarStyleChoice.SelectedItem is not RadioButton r) return;
-        St.SidebarStyle = (string)r.Tag; Save(); BuildOrder(); LibraryPage.Current?.ApplySections();
-    }
-
     private void Ocr_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (!_ready || OcrChoice.SelectedItem is not RadioButton r) return;
-        St.OcrMode = (string)r.Tag; Save();
+        if (!_ready || OcrBox.SelectedIndex < 0) return;
+        St.OcrMode = OcrBox.SelectedIndex switch { 1 => "all", 2 => "off", _ => "screens" }; Save();
     }
 
     private void MediaOnly_Toggled(object sender, RoutedEventArgs e)
@@ -418,15 +359,14 @@ public sealed partial class SettingsPage : Page
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
         var d = new AppSettings();
-        St.Theme = d.Theme; St.Surface = d.Surface; St.Accent = d.Accent; St.Transparency = d.Transparency;
+        St.Theme = d.Theme; St.Accent = d.Accent; St.Mica = d.Mica; St.Glow = d.Glow;
         St.Layout = d.Layout; St.TileSize = d.TileSize; St.TileGap = d.TileGap; St.ShowNames = d.ShowNames; St.Volume = d.Volume; St.SimilarFiles = d.SimilarFiles;
         Save();
         _ready = false;
-        GlassSlider.Value = St.Transparency * 100;
-        SizeSlider.Value = St.TileSize; GapSlider.Value = St.TileGap; NamesSwitch.IsOn = St.ShowNames; VolumeSlider.Value = St.Volume * 100;
-        SimilarChoice.SelectedIndex = St.SimilarFiles == "side" ? 1 : 0;
+        SizeSlider.Value = St.TileSize; GapSlider.Value = St.TileGap; NamesSwitch.IsOn = St.ShowNames; MicaSwitch.IsOn = St.Mica; GlowSwitch.IsOn = St.Glow; VolumeSlider.Value = St.Volume * 100;
+        SimilarBox.SelectedIndex = St.SimilarFiles == "side" ? 1 : 0;
         BuildAll(); _ready = true; Labels();
-        App.Window?.ApplyGlass(); LibraryPage.Current?.ApplyLook(); LibraryPage.Current?.ApplySections(); ViewerPage.SetDefaultVolume(St.Volume);
+        App.Window?.ApplyTheme(); LibraryPage.Current?.ApplyLook(); ViewerPage.SetDefaultVolume(St.Volume);
     }
 
     // ---- Engine, folders, about ----
@@ -443,10 +383,10 @@ public sealed partial class SettingsPage : Page
         GpuLine.Text = $"This PC: {gpu.Headline}. {gpu.Reason}";
 
         NvidiaRadio.IsEnabled = gpu.CudaUsable;
-        SpeedChoice.SelectedIndex = St.IndexSpeed switch { "quiet" => 0, "fast" => 2, _ => 1 };
-        foreach (RadioButton r in Choice.Items)
-            if ((string)r.Tag == rt.Settings.Engine) Choice.SelectedItem = r;
-        if (Choice.SelectedItem is null) Choice.SelectedIndex = 0;
+        SpeedBox.SelectedIndex = St.IndexSpeed switch { "quiet" => 0, "fast" => 2, _ => 1 };
+        foreach (ComboBoxItem r in EngineBox.Items)
+            if ((string)r.Tag == rt.Settings.Engine) EngineBox.SelectedItem = r;
+        if (EngineBox.SelectedItem is null) EngineBox.SelectedIndex = 0;
 
         var fromSource = rt.SourceLabel is not null;
         Apply.IsEnabled = !fromSource;
@@ -464,9 +404,10 @@ public sealed partial class SettingsPage : Page
         About.Text = $"File Mind {Updater.CurrentVersion} (native)\nData: {rt.Paths.Root}\nInstalled as: {Updater.Mode switch { InstallMode.Store => "Microsoft Store (the Store updates it)", InstallMode.Winget => "winget", InstallMode.Msi => "installer (updates itself)", _ => "unzipped folder" }}";
         UpdatesSwitch.IsOn = rt.Settings.CheckUpdates;
         MediaOnlySwitch.IsOn = rt.Settings.OnlyPicturesVideos;
-        OcrChoice.SelectedIndex = rt.Settings.OcrMode switch { "all" => 1, "off" => 2, _ => 0 };
-        SidebarStyleChoice.SelectedIndex = rt.Settings.SidebarStyle == "classic" ? 1 : 0;
+        OcrBox.SelectedIndex = rt.Settings.OcrMode switch { "all" => 1, "off" => 2, _ => 0 };
+        VersionLine.Text = $"File Mind {Updater.CurrentVersion}";
         UpdateCheckBtn.IsEnabled = Updater.Available;
+        if (Updater.Available && Updater.Pending is null) UpdateStatus.Text = "You are on the version installed now.";
         if (!Updater.Available) UpdateStatus.Text = "Updates are off while running from a source checkout.";
         else if (Updater.Pending is { } p) ShowUpdate(p);
     }
@@ -474,7 +415,7 @@ public sealed partial class SettingsPage : Page
     private async void Apply_Click(object sender, RoutedEventArgs e)
     {
         var rt = AppRuntime.Current;
-        rt.Settings.Engine = (Choice.SelectedItem as RadioButton)?.Tag as string ?? "auto";
+        rt.Settings.Engine = (EngineBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "auto";
         rt.Settings.Save(rt.Paths);
         Apply.IsEnabled = false;
         await App.Window!.RestartEngineAsync();

@@ -8,8 +8,9 @@ import requests
 
 from . import db, embedder
 
-REPO = "Systran/faster-whisper-base"
-MODEL_DIR = embedder._MODELS / "faster-whisper-base"
+REPO = "Systran/faster-whisper-small"          # the one speech model: live words, final text and file transcription
+MODEL_DIR = embedder._MODELS / "faster-whisper-small"
+IDLE_SECONDS = 600                                  # the speech model is released after this long unused (it is used rarely)
 FILES = ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt")
 _lock = threading.Lock()
 _engine_lock = threading.Lock()
@@ -110,10 +111,10 @@ def _run(fid, path, cache):
 
 
 def unload_if_idle(now=None, idle=None) -> bool:
-    """Frees the transcription model after the same idle time as the search model."""
+    """Frees the transcription model after ten idle minutes."""
     global _model
     now = time.monotonic() if now is None else now
-    limit = embedder.IDLE_SECONDS if idle is None else idle
+    limit = IDLE_SECONDS if idle is None else idle
     if not _engine_lock.acquire(blocking=False):          # a transcription is running
         return False
     try:
@@ -131,11 +132,6 @@ def _schedule_unload():
     _model_used = time.monotonic()
     if _whisper_timer is not None:
         _whisper_timer.cancel()
-    _whisper_timer = threading.Timer(embedder.IDLE_SECONDS + 1, unload_if_idle)
+    _whisper_timer = threading.Timer(IDLE_SECONDS + 1, unload_if_idle)
     _whisper_timer.daemon = True
     _whisper_timer.start()
-
-
-# --------------------------------------------------------------- the careful voice model (live dictation lives in voice_stream)
-DICTATION_REPO = "Systran/faster-whisper-small"          # clearly better than base for short spoken queries
-DICTATION_DIR = embedder._MODELS / "faster-whisper-small"

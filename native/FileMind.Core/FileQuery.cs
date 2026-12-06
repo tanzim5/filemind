@@ -40,6 +40,12 @@ public sealed class FileQuery
     public string? Aspect { get; set; }
     public string? Codec { get; set; }
 
+    /// <summary>Soft hints from the question (after, before, color, place) sent along with a text search: they rank files higher, never exclude.
+    /// Always replaced, never edited in place, because <see cref="Clone"/> shares it.</summary>
+    public Dictionary<string, object>? Soft { get; set; }
+    /// <summary>What the soft hints are called on screen ("Around March").</summary>
+    public List<string> SoftChips { get; set; } = [];
+
     public FileQuery Clone() => (FileQuery)MemberwiseClone();
 
     /// <summary>The person's clock and date order, so "yesterday" and "5/8" mean what they mean to them.</summary>
@@ -73,8 +79,35 @@ public sealed class FileQuery
         if (u.Color is not null) Color = u.Color;
         if (u.Source is not null) Source = u.Source;
         if (u.Favourite) Tag = "Favourites";
+        ApplySoft(u);
         return u.Text;
     }
+
+    /// <summary>With words to search, the soft hints ride along and show as quiet chips. With no words nothing ranks, so a vague date or colour becomes a plain filter, as the engine does.</summary>
+    private void ApplySoft(Understood u)
+    {
+        if (u.Soft is not { Count: > 0 } soft) return;
+        double? D(string k) => soft.TryGetValue(k, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.Number ? v.GetDouble() : null;
+        string? S(string k) => soft.TryGetValue(k, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString() : null;
+        if (u.Text.Length == 0)
+        {
+            if (After is null && Before is null && D("after") is { } a && D("before") is { } b) { After = a; Before = b; }
+            if (Color is null && S("color") is { Length: > 0 } c) Color = c;
+            return;
+        }
+        var hint = new Dictionary<string, object>(Soft ?? []);
+        if (After is null && Before is null && D("after") is { } a2 && D("before") is { } b2) { hint["after"] = a2; hint["before"] = b2; }
+        if (Color is null && S("color") is { Length: > 0 } c2) hint["color"] = c2;
+        if (S("place") is { Length: > 0 } pl) hint["place"] = pl;
+        if (hint.Count == 0) return;
+        Soft = hint;
+        var chips = new List<string>(SoftChips);
+        foreach (var ch in u.Chips.Where(x => x.Soft && hint.ContainsKey(x.Key == "date" ? "after" : x.Key)))
+            chips.Add(ch.Key == "date" ? ch.Value : $"{ch.Value} preferred");
+        SoftChips = chips;
+    }
+
+    public void ClearSoft() { Soft = null; SoftChips = []; }
 
     public bool HasDetailFilters => DetailFilters().Count > 0;
 
@@ -133,6 +166,7 @@ public sealed class FileQuery
         if (Label is not null) body["label"] = Label;
         var f = DetailFilters();
         if (f.Count > 0) body["filters"] = f;
+        if (Soft is { Count: > 0 }) body["soft"] = Soft;
         return body;
     }
 }

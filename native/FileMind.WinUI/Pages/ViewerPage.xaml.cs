@@ -52,16 +52,9 @@ public sealed partial class ViewerPage : Page
     private readonly Slider VolumeSlider = new() { Minimum = 0, Maximum = 100, Value = 50, Width = 150, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock VolumeText = new() { Text = "50%", FontSize = 12, Width = 36, VerticalAlignment = VerticalAlignment.Center };
 
-    /// <summary>Frosted or liquid look for the pills drawn over the stage.</summary>
-    public void ApplySurface()
-    {
-        Ui.Surface(ZoomPill, 20); Ui.Surface(TransportPill, 20); Ui.Surface(ToolsPill, 20); Ui.Surface(ToastBox, 18);
-    }
-
     public ViewerPage()
     {
         InitializeComponent();
-        ApplySurface();
         AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(Page_Wheel), true);
         DragHelper.Attach(StageHost, () => _item.Path, null);          // drag the picture, clip or track itself out of the viewer
         var esc = new KeyboardAccelerator { Key = Windows.System.VirtualKey.Escape };
@@ -181,7 +174,7 @@ public sealed partial class ViewerPage : Page
 
     private void PushTitle() => App.Window?.SetTitle(_item.Name, $"{KindName(_item)} · {_item.SizeText}");
 
-    private void GoBack() { if (Frame.CanGoBack) Frame.GoBack(); }
+    private void GoBack() { _ = App.Window?.GoBackAnyAsync(); }
     private void Prev_Click(object sender, RoutedEventArgs e) { if (_index > 0) Show(_index - 1); }
     private void Next_Click(object sender, RoutedEventArgs e) { if (_index < _siblings.Count - 1) Show(_index + 1); }
 
@@ -470,7 +463,9 @@ public sealed partial class ViewerPage : Page
     // ------------------------------------------------------------------ one file
     private void Show(int index)
     {
-        Teardown();
+        // Picture to picture: the old one stays on screen until the next has loaded, so stepping through files never shows a blank frame.
+        _stale = _imageScroller is not null && _siblings[index].Kind == "image" ? [.. MediaHost.Children] : null;
+        Teardown(keepStage: _stale is not null);
         _cts.Cancel();
         _cts = new CancellationTokenSource();
         _index = index;
@@ -481,6 +476,7 @@ public sealed partial class ViewerPage : Page
         Scroll.ChangeView(null, 0, null, true);
 
         if (IsLoaded) PushTitle();
+        App.Window?.ViewerMoved(new ViewerRequest(_item, _siblings));
         PrevZone.Visibility = index > 0 ? Visibility.Visible : Visibility.Collapsed;
         NextZone.Visibility = index < _siblings.Count - 1 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -529,9 +525,12 @@ public sealed partial class ViewerPage : Page
         else { SimilarTabText.Foreground = Ui.Brush("GlassTextSecondaryBrush"); InfoTabText.ClearValue(TextBlock.ForegroundProperty); }
     }
 
-    private void Teardown()
+    private List<UIElement>? _stale;
+
+    private void Teardown(bool keepStage = false)
     {
         _tick.Stop();
+        if (!keepStage) _stale = null;
         var old = _player;
         _player = null; _imageScroller = null; _bars = []; ResetTransport();
         try
@@ -539,7 +538,7 @@ public sealed partial class ViewerPage : Page
             // Detach the picture from the player first, then let go of the player a moment later,
             // so no frame is being rendered from a player that is already gone.
             foreach (var child in MediaHost.Children.OfType<MediaPlayerElement>()) child.SetMediaPlayer(null);
-            MediaHost.Children.Clear();
+            if (!keepStage) MediaHost.Children.Clear();
             StageHost.Margin = new Thickness(24, 24, 24, 88);
             if (old is not null)
             {
@@ -587,7 +586,7 @@ public sealed partial class ViewerPage : Page
         var sv = new ScrollViewer { Content = pages, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalAlignment = HorizontalAlignment.Stretch };
         var counter = new TextBlock { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
         var mode = new Button { Style = Ui.Style("GlassButton"), Padding = new Thickness(10, 5, 10, 5), Content = new TextBlock { Text = "Fit width", FontSize = 12.5 } };
-        var pill = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Padding = new Thickness(14, 4, 6, 4), CornerRadius = new CornerRadius(8), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 12, 0, 0), Background = Ui.Brush("ToolbarGlassBrush"), BorderBrush = Ui.Brush("GlassStrokeBrush"), BorderThickness = new Thickness(1), Translation = new System.Numerics.Vector3(0, 0, 24), Shadow = new ThemeShadow() };
+        var pill = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Padding = new Thickness(14, 4, 6, 4), CornerRadius = new CornerRadius(8), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 12, 0, 0), Background = Ui.Brush("ToolbarGlassBrush"), BorderBrush = Ui.Brush("GlassEdgeBrush"), BorderThickness = new Thickness(1), Translation = new System.Numerics.Vector3(0, 0, 24), Shadow = new ThemeShadow() };
         pill.Children.Add(counter); pill.Children.Add(mode);
         var host = new Grid(); host.Children.Add(sv); host.Children.Add(pill);
         MediaHost.Children.Add(host);
@@ -773,7 +772,14 @@ public sealed partial class ViewerPage : Page
         sv.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler((_, e) => StopPan(e)), true);
         StageHost.CanDrag = true;
         _imageScroller = sv;
+        var stale = _stale; _stale = null;
+        if (stale is null) { MediaHost.Children.Add(sv); return; }
+        // The new picture waits invisibly on top; once it is decoded it replaces the old one in a single step.
+        sv.Opacity = 0;
         MediaHost.Children.Add(sv);
+        void Swap() { sv.Opacity = 1; foreach (var old in stale) MediaHost.Children.Remove(old); }
+        if (img.Source is BitmapImage bi) { bi.ImageOpened += (_, _) => Swap(); bi.ImageFailed += (_, _) => Swap(); }
+        else Swap();
     }
 
     /// <summary>A numbered image sequence plays as a small preview video, made the first time it is opened.</summary>
@@ -809,7 +815,7 @@ public sealed partial class ViewerPage : Page
                 try { player.PlaybackSession.Position = TimeSpan.FromSeconds(at.From); MarkRange(at.From, at.To); } catch (Exception) { }
             });
         }
-        var element = new MediaPlayerElement { AreTransportControlsEnabled = false, Stretch = Stretch.Uniform, AutoPlay = true, Background = new SolidColorBrush(Colors.Transparent), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var element = new MediaPlayerElement { AreTransportControlsEnabled = false, Stretch = Stretch.Uniform, AutoPlay = true, PosterSource = _item.HasThumb ? new BitmapImage(Api.ThumbUri(_item.Id)) : null, Background = new SolidColorBrush(Colors.Transparent), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         element.SetMediaPlayer(player);
         // The player paints black wherever the picture does not reach, so the element is sized to the picture itself: no bars.
         double vw = _item.Width ?? 0, vh = _item.Height ?? 0;
@@ -1139,7 +1145,7 @@ public sealed partial class ViewerPage : Page
     private Button Pill(string icon, string text, RoutedEventHandler click, bool accent = false)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
-        row.Children.Add(new LineIcon { Kind = icon, Size = 14 });
+        row.Children.Add(new LineIcon { Kind = icon, Size = 14, Foreground = accent ? Ui.Brush("AccentFillTextBrush") : Ui.Brush("GlassTextPrimaryBrush") });
         row.Children.Add(new TextBlock { Text = text, FontSize = 12 });
         var b = new Button { Style = Ui.Style(accent ? "GlassAccentButton" : "GlassButton"), Padding = new Thickness(13, 7, 13, 7), CornerRadius = new CornerRadius(6), Content = row };
         b.Click += click;
@@ -1302,7 +1308,7 @@ public sealed partial class ViewerPage : Page
         _slot.Children.Add(Divider());
         _slot.Children.Add(Header("text", "New name", "applied only when you commit"));
         var name = new TextBox { Text = info.Proposed ?? _item.Name, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
-        var go = new Button { Style = Ui.Style("GlassAccentButton"), Width = 32, Height = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(6), Content = new LineIcon { Kind = "check", Size = 14 } };
+        var go = new Button { Style = Ui.Style("GlassAccentButton"), Width = 32, Height = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(6), Content = new LineIcon { Kind = "check", Size = 14, Foreground = Ui.Brush("AccentFillTextBrush") } };
         ToolTipService.SetToolTip(go, "Save this as the proposed name");
         async void Save()
         {

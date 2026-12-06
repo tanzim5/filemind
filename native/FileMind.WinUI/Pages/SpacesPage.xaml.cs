@@ -23,7 +23,7 @@ public sealed partial class SpacesPage : Page
         KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
 
         // The top bar's right side: the primary "Organise for me" button and a plus for an empty space.
-        var white = new SolidColorBrush(Colors.White);
+        var white = Ui.Brush("AccentFillTextBrush");
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
         row.Children.Add(new LineIcon { Kind = "sparkle", Size = 14, Foreground = white, VerticalAlignment = VerticalAlignment.Center });
         row.Children.Add(new TextBlock { Text = "Organise for me", FontSize = 12.5, Foreground = white, VerticalAlignment = VerticalAlignment.Center });
@@ -185,7 +185,7 @@ public sealed partial class SpacesPage : Page
     private UIElement Proposal(ClusterProposal c)
     {
         var covers = c.Sample.Where(f => f.HasThumb).Take(3).Select(f => f.Id).ToList();
-        var keep = new Button { Style = Ui.Style("GlassAccentButton"), Padding = new Thickness(14, 5, 14, 5), CornerRadius = new CornerRadius(6), Content = new TextBlock { Text = "Keep", FontSize = 12.5, Foreground = new SolidColorBrush(Colors.White) } };
+        var keep = new Button { Style = Ui.Style("GlassAccentButton"), Padding = new Thickness(14, 5, 14, 5), CornerRadius = new CornerRadius(6), Content = new TextBlock { Text = "Keep", FontSize = 12.5, Foreground = Ui.Brush("AccentFillTextBrush") } };
         var dismiss = new Button { Style = Ui.Style("GlassButton"), Padding = new Thickness(14, 5, 14, 5), CornerRadius = new CornerRadius(6), Content = new TextBlock { Text = "Dismiss", FontSize = 12.5 } };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
         buttons.Children.Add(keep); buttons.Children.Add(dismiss);

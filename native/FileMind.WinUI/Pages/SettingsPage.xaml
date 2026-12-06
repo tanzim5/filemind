@@ -5,9 +5,14 @@
   <Page.Resources>
     <!-- One look for a card: icon and title on top, then rows. A row is the label (with a helper line under it) on the left and its control on the right. -->
     <Style x:Key="CardTitle" TargetType="TextBlock">
-      <Setter Property="FontSize" Value="16"/>
-      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="FontFamily" Value="{StaticResource SerifFont}"/>
+      <Setter Property="FontSize" Value="26"/>
+      <Setter Property="Foreground" Value="{StaticResource GlassTextPrimaryBrush}"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style x:Key="RowLabel" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="13.5"/>
+      <Setter Property="Foreground" Value="{StaticResource GlassTextPrimaryBrush}"/>
     </Style>
     <Style x:Key="Helper" TargetType="TextBlock" BasedOn="{StaticResource SecondaryText}">
       <Setter Property="FontSize" Value="12"/>
@@ -23,193 +28,191 @@
       <StackPanel Padding="24,4,24,40" Spacing="14" MaxWidth="820" HorizontalAlignment="Left">
 
         <Border x:Name="SecAppearance" Style="{StaticResource GlassCard}">
-          <StackPanel Spacing="14">
-            <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="f-discover" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Appearance" Style="{StaticResource CardTitle}"/></StackPanel>
-            <StackPanel Spacing="8"><TextBlock Text="Theme"/><local:WrapPanel x:Name="ThemeChips" Spacing="8"/></StackPanel>
-            <StackPanel Spacing="8" Visibility="Collapsed"><TextBlock Text="Surface"/><StackPanel x:Name="SurfaceRow" Orientation="Horizontal" Spacing="8"/></StackPanel>
-            <StackPanel Spacing="8"><TextBlock Text="Accent colour"/><StackPanel x:Name="AccentRow" Orientation="Horizontal" Spacing="10"/></StackPanel>
-            <Grid ColumnSpacing="16">
+          <StackPanel Spacing="4">
+            <TextBlock Text="Appearance" Style="{StaticResource CardTitle}" Margin="0,0,0,8"/>
+            <StackPanel Spacing="10" Padding="0,8"><TextBlock Text="Theme" Style="{StaticResource RowLabel}"/><local:WrapPanel x:Name="ThemeChips" Spacing="10"/></StackPanel>
+            <StackPanel Spacing="10" Padding="0,8"><TextBlock Text="Accent colour" Style="{StaticResource RowLabel}"/><StackPanel x:Name="AccentRow" Orientation="Horizontal" Spacing="10"/></StackPanel>
+            <Grid Style="{StaticResource SettingRow}">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Glass"/><TextBlock Text="Let the desktop show through the window. Off makes it solid." Style="{StaticResource Helper}"/></StackPanel>
-              <ToggleSwitch x:Name="GlassSwitch" Grid.Column="1" OnContent="" OffContent="" Toggled="GlassSwitch_Toggled"/>
+              <StackPanel Spacing="2"><TextBlock Text="Mica background" Style="{StaticResource RowLabel}"/><TextBlock Text="The sidebar takes a soft tint from your wallpaper, as in File Explorer. Off makes the window solid. The Black theme is always solid." Style="{StaticResource Helper}"/></StackPanel>
+              <ToggleSwitch x:Name="MicaSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Mica_Toggled"/>
             </Grid>
-            <Grid ColumnSpacing="16">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Transparency"/><TextBlock Text="Lower shows more of your desktop." Style="{StaticResource Helper}"/></StackPanel>
-              <Slider x:Name="GlassSlider" Grid.Column="1" Width="220" VerticalAlignment="Center" Minimum="0" Maximum="100" StepFrequency="5" ValueChanged="Glass_Changed"/>
-              <TextBlock x:Name="GlassValue" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource SecondaryText}"/>
+            <Grid Style="{StaticResource SettingRow}">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel Spacing="2"><TextBlock Text="Background glow" Style="{StaticResource RowLabel}"/><TextBlock Text="Soft colour behind the window, with frosted glass over it in the sidebar, top bar, viewer and dialogs. Off gives a plain solid look." Style="{StaticResource Helper}"/></StackPanel>
+              <ToggleSwitch x:Name="GlowSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Glow_Toggled"/>
+            </Grid>
+            <Grid Style="{StaticResource SettingRow}">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel Spacing="2"><TextBlock Text="Reset appearance and layout" Style="{StaticResource RowLabel}"/><TextBlock Text="Theme, accent colour, tile size and spacing go back to how they came." Style="{StaticResource Helper}"/></StackPanel>
+              <Button Grid.Column="1" Content="Reset" Click="Reset_Click" Style="{StaticResource GlassButton}" VerticalAlignment="Center"/>
             </Grid>
           </StackPanel>
         </Border>
 
         <Border x:Name="SecLibrary" Style="{StaticResource GlassCard}">
-          <StackPanel Spacing="14">
-            <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="f-library" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Library" Style="{StaticResource CardTitle}"/></StackPanel>
-            <StackPanel Spacing="8"><TextBlock Text="Layout"/><StackPanel x:Name="LayoutRow" Orientation="Horizontal" Spacing="8"/></StackPanel>
-            <Grid ColumnSpacing="16">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Tile size"/><TextBlock Text="How large the tiles are." Style="{StaticResource Helper}"/></StackPanel>
+          <StackPanel Spacing="0">
+            <TextBlock Text="Library" Style="{StaticResource CardTitle}" Margin="0,0,0,8"/>
+            <Grid Style="{StaticResource SettingRow}">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel Spacing="2"><TextBlock Text="Layout" Style="{StaticResource RowLabel}"/><TextBlock Text="How tiles are arranged." Style="{StaticResource Helper}"/></StackPanel>
+              <StackPanel x:Name="LayoutRow" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"/>
+            </Grid>
+            <Grid Style="{StaticResource SettingRow}">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="48"/></Grid.ColumnDefinitions>
+              <StackPanel Spacing="2"><TextBlock Text="Tile size" Style="{StaticResource RowLabel}"/><TextBlock Text="How large the tiles are." Style="{StaticResource Helper}"/></StackPanel>
               <Slider x:Name="SizeSlider" Grid.Column="1" Width="220" VerticalAlignment="Center" Minimum="140" Maximum="560" StepFrequency="10" ValueChanged="Look_Changed"/>
               <TextBlock x:Name="SizeLabel" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource SecondaryText}"/>
             </Grid>
-            <Grid ColumnSpacing="16">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Spacing"/><TextBlock Text="The gap between tiles." Style="{StaticResource Helper}"/></StackPanel>
+            <Grid Style="{StaticResource SettingRow}">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="48"/></Grid.ColumnDefinitions>
+              <StackPanel Spacing="2"><TextBlock Text="Spacing" Style="{StaticResource RowLabel}"/><TextBlock Text="The gap between tiles." Style="{StaticResource Helper}"/></StackPanel>
               <Slider x:Name="GapSlider" Grid.Column="1" Width="220" VerticalAlignment="Center" Minimum="2" Maximum="32" StepFrequency="1" ValueChanged="Look_Changed"/>
               <TextBlock x:Name="GapLabel" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource SecondaryText}"/>
             </Grid>
-            <Grid ColumnSpacing="16">
+            <Grid Style="{StaticResource SettingRow}">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Only pictures and videos on All"/><TextBlock Text="The All page leaves out text, PDFs and sounds; they stay one tap away in File types." Style="{StaticResource Helper}"/></StackPanel>
-              <ToggleSwitch x:Name="MediaOnlySwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="MediaOnly_Toggled"/>
-            </Grid>
-            <Grid ColumnSpacing="16">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Show file names"/><TextBlock Text="Under every tile." Style="{StaticResource Helper}"/></StackPanel>
+              <StackPanel Spacing="2"><TextBlock Text="Show file names" Style="{StaticResource RowLabel}"/><TextBlock Text="Under every tile." Style="{StaticResource Helper}"/></StackPanel>
               <ToggleSwitch x:Name="NamesSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Names_Toggled"/>
             </Grid>
-            <Grid ColumnSpacing="12">
+            <Grid Style="{StaticResource SettingRow}">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel Spacing="2"><TextBlock Text="Only pictures and videos on All" Style="{StaticResource RowLabel}"/><TextBlock Text="The All page leaves out text, PDFs and sounds; they stay one tap away in File types." Style="{StaticResource Helper}"/></StackPanel>
+              <ToggleSwitch x:Name="MediaOnlySwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="MediaOnly_Toggled"/>
+            </Grid>
+            <Grid Style="{StaticResource SettingRow}">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Hide small pictures and clips"/><TextBlock Text="Anything smaller than this is left out of every view and search. Nothing is deleted, and turning it off brings everything back." Style="{StaticResource Helper}" TextWrapping="Wrap"/></StackPanel>
-              <ComboBox x:Name="MinSideBox" Grid.Column="1" Width="120" VerticalAlignment="Center" SelectionChanged="MinSide_Changed">
+              <StackPanel Spacing="2"><TextBlock Text="Hide small pictures and clips" Style="{StaticResource RowLabel}"/><TextBlock Text="Anything smaller than this is left out of every view and search. Nothing is deleted." Style="{StaticResource Helper}"/></StackPanel>
+              <ComboBox x:Name="MinSideBox" Grid.Column="1" Width="110" VerticalAlignment="Center" SelectionChanged="MinSide_Changed">
                 <ComboBoxItem Content="Show all" Tag="0"/><ComboBoxItem Content="256 px" Tag="256"/><ComboBoxItem Content="300 px" Tag="300"/><ComboBoxItem Content="512 px" Tag="512"/>
                 <ComboBoxItem Content="720 px" Tag="720"/><ComboBoxItem Content="1080 px" Tag="1080"/>
               </ComboBox>
-              <ComboBox x:Name="MinSideModeBox" Grid.Column="2" Width="130" VerticalAlignment="Center" SelectionChanged="MinSide_Changed">
+              <ComboBox x:Name="MinSideModeBox" Grid.Column="2" Width="130" VerticalAlignment="Center" Margin="8,0,0,0" SelectionChanged="MinSide_Changed">
                 <ComboBoxItem Content="Shorter side" Tag="short"/><ComboBoxItem Content="Longer side" Tag="long"/>
               </ComboBox>
             </Grid>
-          </StackPanel>
-        </Border>
-
-        <Border x:Name="SecQuick" Style="{StaticResource GlassCard}">
-          <StackPanel Spacing="14">
-            <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="search" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Quick search" Style="{StaticResource CardTitle}"/></StackPanel>
-            <Grid ColumnSpacing="16">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Shortcut"/><TextBlock Text="Opens over any app, anywhere in Windows. Type, or press Alt+V to talk." Style="{StaticResource Helper}"/></StackPanel>
-              <Button x:Name="HotkeyBtn" Grid.Column="1" Style="{StaticResource GlassButton}" MinWidth="190" Click="Hotkey_Click" PreviewKeyDown="Hotkey_KeyDown" LostFocus="Hotkey_Lost" Padding="12,8" VerticalAlignment="Center"/>
-            </Grid>
-            <TextBlock x:Name="HotkeyNote" Style="{StaticResource Helper}" Visibility="Collapsed"/>
-            <Grid ColumnSpacing="16">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Voice shortcut"/><TextBlock Text="Opens Quick Search already listening. Ask for a file in your own words; press it again to finish." Style="{StaticResource Helper}"/></StackPanel>
-              <Button x:Name="VoiceHotkeyBtn" Grid.Column="1" Style="{StaticResource GlassButton}" MinWidth="190" Click="VoiceHotkey_Click" PreviewKeyDown="Hotkey_KeyDown" LostFocus="Hotkey_Lost" Padding="12,8" VerticalAlignment="Center"/>
-            </Grid>
-            <Grid ColumnSpacing="16">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Voice engine"/><TextBlock x:Name="VoiceEngineNote" Style="{StaticResource Helper}" TextWrapping="Wrap"/></StackPanel>
-              <ComboBox x:Name="VoiceEngineBox" Grid.Column="1" MinWidth="190" SelectionChanged="VoiceEngine_Changed">
-                <ComboBoxItem Content="Whisper (on this PC)"/><ComboBoxItem Content="Windows speech"/>
-              </ComboBox>
-            </Grid>
-            <Grid ColumnSpacing="16">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Keep running in the tray"/><TextBlock Text="When the window is closed, so the shortcut keeps working." Style="{StaticResource Helper}"/></StackPanel>
-              <ToggleSwitch x:Name="KeepSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Keep_Toggled"/>
-            </Grid>
-          </StackPanel>
-        </Border>
-
-        <Border x:Name="SecSidebar" Style="{StaticResource GlassCard}">
-          <StackPanel Spacing="14">
-            <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="f-all" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Sidebar order" Style="{StaticResource CardTitle}"/></StackPanel>
-            <TextBlock Text="Choose where each section sits in the Library's left sidebar. Refine, Colours, Looks &amp; moods and Folders are under the Filters button. Drag a row up or down to move it. You can also fold a section by clicking its name there." Style="{StaticResource Helper}" TextWrapping="Wrap"/>
-            <RadioButtons x:Name="SidebarStyleChoice" Header="Sidebar layout" SelectionChanged="SidebarStyle_Changed">
-              <RadioButton Tag="slim" Content="Slim: types, sources, spaces and labels; the rest under Filters"/>
-              <RadioButton Tag="classic" Content="Classic: every section in the sidebar"/>
-            </RadioButtons>
-            <ListView x:Name="OrderList" SelectionMode="None" CanReorderItems="True" CanDragItems="True" AllowDrop="True" IsItemClickEnabled="False"
-                      ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" DragItemsCompleted="Order_DragCompleted"/>
-            <Button Content="Reset to the default order" Click="OrderReset_Click" Style="{StaticResource GlassButton}" HorizontalAlignment="Left"/>
-          </StackPanel>
-        </Border>
-
-        <Border x:Name="SecViewer" Style="{StaticResource GlassCard}">
-          <StackPanel Spacing="14">
-            <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="f-video" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Viewer" Style="{StaticResource CardTitle}"/></StackPanel>
-            <Grid ColumnSpacing="16">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Default volume"/><TextBlock Text="What videos and sounds start at." Style="{StaticResource Helper}"/></StackPanel>
+            <Grid Style="{StaticResource SettingRow}">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="48"/></Grid.ColumnDefinitions>
+              <StackPanel Spacing="2"><TextBlock Text="Default volume" Style="{StaticResource RowLabel}"/><TextBlock Text="What videos and sounds start at in the viewer." Style="{StaticResource Helper}"/></StackPanel>
               <Slider x:Name="VolumeSlider" Grid.Column="1" Width="220" VerticalAlignment="Center" Minimum="0" Maximum="100" ValueChanged="Volume_Changed"/>
               <TextBlock x:Name="VolumeLabel" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource SecondaryText}"/>
             </Grid>
-            <StackPanel Spacing="4">
-              <RadioButtons x:Name="SimilarChoice" Header="Similar files" SelectionChanged="Similar_Changed">
-                <RadioButton Tag="below" Content="Below the file"/>
-                <RadioButton Tag="side" Content="In the side panel"/>
-              </RadioButtons>
-            </StackPanel>
+            <Grid Style="{StaticResource SettingRow}">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel Spacing="2"><TextBlock Text="Similar files" Style="{StaticResource RowLabel}"/><TextBlock Text="Where the viewer shows files like the one you are on." Style="{StaticResource Helper}"/></StackPanel>
+              <ComboBox x:Name="SimilarBox" Grid.Column="1" Width="170" VerticalAlignment="Center" SelectionChanged="Similar_Changed">
+                <ComboBoxItem Content="Below the file"/><ComboBoxItem Content="In the side panel"/>
+              </ComboBox>
+            </Grid>
           </StackPanel>
         </Border>
 
-        <Border x:Name="SecEngine" Style="{StaticResource GlassCard}">
-          <StackPanel Spacing="14">
-            <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="f-settings" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Engine" Style="{StaticResource CardTitle}"/></StackPanel>
-            <StackPanel Spacing="2">
-              <TextBlock x:Name="Running" Style="{StaticResource Helper}"/>
-              <TextBlock x:Name="GpuLine" Style="{StaticResource Helper}"/>
-            </StackPanel>
-            <RadioButtons x:Name="Choice" Header="Run the AI model on">
-              <RadioButton Tag="auto" Content="Automatic (recommended)"/>
-              <RadioButton Tag="nvidia" x:Name="NvidiaRadio" Content="NVIDIA GPU (CUDA)"/>
-              <RadioButton Tag="cpu" Content="CPU"/>
-            </RadioButtons>
-            <TextBlock x:Name="ChoiceNote" Style="{StaticResource Helper}"/>
-            <RadioButtons x:Name="SpeedChoice" Header="Indexing speed" SelectionChanged="Speed_Changed">
-              <RadioButton Tag="quiet" Content="Quiet (slower, gentle on fans)"/>
-              <RadioButton Tag="balanced" Content="Balanced"/>
-              <RadioButton Tag="fast" Content="Fast (uses the most CPU)"/>
-            </RadioButtons>
-            <Button x:Name="Apply" Content="Apply and restart the engine" Click="Apply_Click" Style="{StaticResource GlassAccentButton}" HorizontalAlignment="Left"/>
+        <Border x:Name="SecSearch" Style="{StaticResource GlassCard}">
+          <StackPanel Spacing="0">
+            <TextBlock Text="Search &amp; voice" Style="{StaticResource CardTitle}" Margin="0,0,0,8"/>
+            <Grid Style="{StaticResource SettingRow}">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel Spacing="2"><TextBlock Text="Quick search shortcut" Style="{StaticResource RowLabel}"/><TextBlock Text="Opens over any app, anywhere in Windows." Style="{StaticResource Helper}"/></StackPanel>
+              <Button x:Name="HotkeyBtn" Grid.Column="1" Style="{StaticResource GlassButton}" MinWidth="190" Click="Hotkey_Click" PreviewKeyDown="Hotkey_KeyDown" LostFocus="Hotkey_Lost" VerticalAlignment="Center"/>
+            </Grid>
+            <TextBlock x:Name="HotkeyNote" Style="{StaticResource Helper}" Visibility="Collapsed" Margin="0,0,0,8"/>
+            <Grid Style="{StaticResource SettingRow}">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel Spacing="2"><TextBlock Text="Voice shortcut" Style="{StaticResource RowLabel}"/><TextBlock Text="Opens Quick Search already listening. Press it again to finish." Style="{StaticResource Helper}"/></StackPanel>
+              <Button x:Name="VoiceHotkeyBtn" Grid.Column="1" Style="{StaticResource GlassButton}" MinWidth="190" Click="VoiceHotkey_Click" PreviewKeyDown="Hotkey_KeyDown" LostFocus="Hotkey_Lost" VerticalAlignment="Center"/>
+            </Grid>
+            <Grid Style="{StaticResource SettingRow}">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel Spacing="2"><TextBlock Text="Voice engine" Style="{StaticResource RowLabel}"/><TextBlock x:Name="VoiceEngineNote" Style="{StaticResource Helper}"/></StackPanel>
+              <ComboBox x:Name="VoiceEngineBox" Grid.Column="1" Width="190" VerticalAlignment="Center" SelectionChanged="VoiceEngine_Changed">
+                <ComboBoxItem Content="Whisper (on this PC)"/><ComboBoxItem Content="Windows speech"/>
+              </ComboBox>
+            </Grid>
+            <Grid Style="{StaticResource SettingRow}">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel Spacing="2"><TextBlock Text="Keep running in the tray" Style="{StaticResource RowLabel}"/><TextBlock Text="When the window is closed, so the shortcut keeps working." Style="{StaticResource Helper}"/></StackPanel>
+              <ToggleSwitch x:Name="KeepSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Keep_Toggled"/>
+            </Grid>
+            <Grid Style="{StaticResource SettingRow}">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel Spacing="2"><TextBlock Text="Find words inside pictures" Style="{StaticResource RowLabel}"/><TextBlock Text="Reads text in pictures (OCR) so you can search for it." Style="{StaticResource Helper}"/></StackPanel>
+              <ComboBox x:Name="OcrBox" Grid.Column="1" Width="190" VerticalAlignment="Center" SelectionChanged="Ocr_Changed">
+                <ComboBoxItem Content="Screenshots only"/><ComboBoxItem Content="Every picture (slower)"/><ComboBoxItem Content="Off"/>
+              </ComboBox>
+            </Grid>
+            <Grid Style="{StaticResource SettingRow}">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel Spacing="2"><TextBlock Text="Indexing speed" Style="{StaticResource RowLabel}"/><TextBlock Text="How hard File Mind works while it reads new files." Style="{StaticResource Helper}"/></StackPanel>
+              <ComboBox x:Name="SpeedBox" Grid.Column="1" Width="190" VerticalAlignment="Center" SelectionChanged="Speed_Changed">
+                <ComboBoxItem Content="Quiet (gentle on fans)" Tag="quiet"/><ComboBoxItem Content="Balanced" Tag="balanced"/><ComboBoxItem Content="Fast (most CPU)" Tag="fast"/>
+              </ComboBox>
+            </Grid>
+            <Grid Style="{StaticResource SettingRow}">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel Spacing="2">
+                <TextBlock Text="Run the AI model on" Style="{StaticResource RowLabel}"/>
+                <TextBlock x:Name="Running" Style="{StaticResource Helper}"/>
+                <TextBlock x:Name="GpuLine" Style="{StaticResource Helper}"/>
+                <TextBlock x:Name="ChoiceNote" Style="{StaticResource Helper}"/>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Spacing="8" VerticalAlignment="Center">
+                <ComboBox x:Name="EngineBox" Width="190">
+                  <ComboBoxItem Tag="auto" Content="Automatic (recommended)"/>
+                  <ComboBoxItem Tag="nvidia" x:Name="NvidiaRadio" Content="NVIDIA GPU (CUDA)"/>
+                  <ComboBoxItem Tag="cpu" Content="CPU"/>
+                </ComboBox>
+                <Button x:Name="Apply" Content="Apply and restart" Click="Apply_Click" Style="{StaticResource GlassButton}" HorizontalAlignment="Right"/>
+              </StackPanel>
+            </Grid>
+          </StackPanel>
+        </Border>
+
+        <Border x:Name="SecUpdates" Style="{StaticResource GlassCard}">
+          <StackPanel Spacing="0">
+            <TextBlock Text="Updates" Style="{StaticResource CardTitle}" Margin="0,0,0,8"/>
+            <Grid Style="{StaticResource SettingRow}">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel Spacing="2"><TextBlock x:Name="VersionLine" Style="{StaticResource RowLabel}"/><TextBlock x:Name="UpdateStatus" Style="{StaticResource Helper}"/></StackPanel>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Button x:Name="UpdateInstallBtn" Content="Update" Click="UpdateInstall_Click" Style="{StaticResource GlassAccentButton}" Visibility="Collapsed"/>
+                <Button x:Name="UpdateCheckBtn" Content="Check for updates" Click="UpdateCheck_Click" Style="{StaticResource GlassButton}"/>
+              </StackPanel>
+            </Grid>
+            <Grid Style="{StaticResource SettingRow}">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel Spacing="2"><TextBlock Text="Check automatically" Style="{StaticResource RowLabel}"/><TextBlock Text="Looks shortly after start-up and every 12 hours. An installed copy downloads the update quietly and installs it when you close File Mind." Style="{StaticResource Helper}"/></StackPanel>
+              <ToggleSwitch x:Name="UpdatesSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Updates_Toggled"/>
+            </Grid>
           </StackPanel>
         </Border>
 
         <Border x:Name="SecFolders" Style="{StaticResource GlassCard}">
-          <StackPanel Spacing="14">
-            <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="f-spaces" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Folders" Style="{StaticResource CardTitle}"/></StackPanel>
+          <StackPanel Spacing="8">
+            <TextBlock Text="Folders" Style="{StaticResource CardTitle}" Margin="0,0,0,2"/>
             <TextBlock Text="File Mind only reads these. Removing one forgets it in File Mind and never touches the files." Style="{StaticResource Helper}"/>
             <ItemsControl x:Name="Roots">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="x:String">
-                  <TextBlock Text="{x:Bind}" Margin="0,0,0,6"/>
+                  <TextBlock Text="{x:Bind}" Margin="0,4,0,4" TextTrimming="CharacterEllipsis"/>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
           </StackPanel>
         </Border>
 
-        <Border x:Name="SecStorage" Style="{StaticResource GlassCard}">
-          <StackPanel Spacing="14">
-            <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="f-library" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Storage" Style="{StaticResource CardTitle}"/></StackPanel>
-            <TextBlock Text="Everything File Mind keeps on this PC, what it is for and how much room it takes. Your own files are never copied or moved." Style="{StaticResource Helper}" TextWrapping="Wrap"/>
-            <TextBlock x:Name="StorageTotal" Style="{StaticResource SecondaryText}" Text="Adding it up…"/>
-            <StackPanel x:Name="StorageList" Spacing="10"/>
+        <Border x:Name="SecPrivacy" Style="{StaticResource GlassCard}">
+          <StackPanel x:Name="PrivacyBody" Spacing="10">
+            <TextBlock Text="Privacy" Style="{StaticResource CardTitle}" Margin="0,0,0,2"/>
           </StackPanel>
         </Border>
 
         <Border x:Name="SecAbout" Style="{StaticResource GlassCard}">
-          <StackPanel Spacing="14">
-            <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="info" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="About" Style="{StaticResource CardTitle}"/></StackPanel>
+          <StackPanel Spacing="10">
+            <TextBlock Text="About" Style="{StaticResource CardTitle}" Margin="0,0,0,2"/>
             <TextBlock x:Name="About" Style="{StaticResource Helper}" IsTextSelectionEnabled="True"/>
-            <Grid ColumnSpacing="16">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Check for updates"/><TextBlock Text="Looks once a day, and asks before changing anything." Style="{StaticResource Helper}"/></StackPanel>
-              <ToggleSwitch x:Name="UpdatesSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Updates_Toggled"/>
-            </Grid>
-            <RadioButtons x:Name="OcrChoice" Header="Find words inside pictures (OCR)" SelectionChanged="Ocr_Changed">
-              <RadioButton Tag="screens" Content="Screenshots only"/>
-              <RadioButton Tag="all" Content="Every picture (slower)"/>
-              <RadioButton Tag="off" Content="Off"/>
-            </RadioButtons>
-            <StackPanel Orientation="Horizontal" Spacing="10">
-              <Button x:Name="UpdateCheckBtn" Content="Check now" Click="UpdateCheck_Click" Style="{StaticResource GlassButton}"/>
-              <Button x:Name="UpdateInstallBtn" Content="Update" Click="UpdateInstall_Click" Style="{StaticResource GlassAccentButton}" Visibility="Collapsed"/>
-              <TextBlock x:Name="UpdateStatus" Style="{StaticResource Helper}" VerticalAlignment="Center" TextWrapping="Wrap"/>
-            </StackPanel>
-            <StackPanel Orientation="Horizontal" Spacing="10">
-              <Button Content="Reset appearance and layout" Click="Reset_Click" Style="{StaticResource GlassButton}"/>
-            </StackPanel>
+            <TextBlock Text="On this PC" Style="{StaticResource SectionLabel}" Margin="0,8,0,0"/>
+            <TextBlock x:Name="StorageTotal" Style="{StaticResource Helper}" Text="Adding it up…"/>
+            <StackPanel x:Name="StorageList" Spacing="8"/>
           </StackPanel>
         </Border>
       </StackPanel>

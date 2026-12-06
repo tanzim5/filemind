@@ -17,11 +17,10 @@ public sealed partial class SetupPage : Page
     public SetupPage()
     {
         InitializeComponent();
-        // The deep gradient fills the window; the mark sits above the status line and breathes.
-        Stage.Children.Insert(0, Hero.Backdrop(true));
-        Centre.Children.Insert(0, Hero.Mark(112));
-        Centre.Margin = new Thickness(0, 0, 0, 40);
-        Loaded += (_, _) => { Anim.In(Centre, 400, 10); };
+        // One calm mark that settles in once; the status line sits under it.
+        var mark = Hero.Mark(76);
+        mark.Margin = new Thickness(0, 0, 0, 6);
+        Centre.Children.Insert(0, mark);
     }
 
     public async Task RunAsync()
@@ -38,7 +37,7 @@ public sealed partial class SetupPage : Page
                 var launch = rt.ResolveLaunch() ?? throw new InvalidOperationException(
                     "The engine folder is missing next to FileMind.exe. Unzip the whole download again and start File Mind from there.");
 
-                ShowBusy("Starting the engine", rt.SourceLabel is null ? "Waking the engine…" : $"Waking the engine ({rt.SourceLabel})…");
+                ShowBusy("Starting File Mind", rt.SourceLabel is null ? "Starting File Mind…" : $"Starting File Mind ({rt.SourceLabel})…");
                 var engine = early ?? Task.Run(() => rt.StartEngineAsync(launch, CancellationToken.None));
                 await hardware;
                 BootClock.Mark("hardware");
@@ -81,7 +80,7 @@ public sealed partial class SetupPage : Page
                 _ => m.File is { Length: > 0 } ? $"Downloading {m.File}" : "Downloading the AI model…",
             };
             _lastAccel = m.Accel;
-            Headline.Text = "Getting the model ready";
+            Headline.Text = "Getting the model ready"; Headline.Visibility = Visibility.Visible; Bar.Visibility = Visibility.Visible;
             var runsOn = m.Accel == "cuda" ? "Runs on your NVIDIA graphics card." :
                          m.Accel == "cpu" ? $"Runs on the processor ({m.AccelReason})." : "";
             Detail.Text = $"{runsOn} This download happens once; after it, File Mind works fully offline.".Trim();
@@ -95,7 +94,7 @@ public sealed partial class SetupPage : Page
     private async Task ShowErrorAsync(string message)
     {
         NeedsAttention?.Invoke();
-        Headline.Text = "That didn't work";
+        Headline.Text = "That didn't work"; Headline.Visibility = Visibility.Visible;
         Detail.Text = "";
         Detail.Text = "";
         BusyPanel.Visibility = Visibility.Collapsed;
@@ -111,7 +110,7 @@ public sealed partial class SetupPage : Page
 
     private void ShowBusy(string headline, string text)
     {
-        Headline.Text = headline;
+        Headline.Text = headline;           // shown only while downloading; a normal start shows just the mark and this line
         Detail.Text = "";
         ErrorPanel.Visibility = Visibility.Collapsed;
         BusyPanel.Visibility = Visibility.Visible;
