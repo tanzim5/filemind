@@ -108,7 +108,7 @@ public sealed partial class LibraryPage : Page
     private void BuildFiltersFlyout()
     {
         var scroll = new ScrollViewer { Content = _filtersStack, MaxHeight = 640, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        FiltersBtn.Flyout = new Flyout { Content = scroll, Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+        FiltersBtn.Flyout = new Flyout { FlyoutPresenterStyle = Ui.Style("GlassFlyout"), Content = scroll, Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
     }
 
     /// <summary>How many of the Filters-panel filters are on: Refine choices, a colour, a folder, favourites, labels, unsorted.</summary>
@@ -1062,11 +1062,13 @@ public sealed partial class LibraryPage : Page
     /// <summary>A file-type filter as an icon tile: icon above, name and count below.</summary>
     private FrameworkElement TypeTile(string label, string icon, bool on, string kind, int count)
     {
+        var hue = ThemeEngine.Hues.ContainsKey(kind) ? kind : "accent";
         var col = new StackPanel { Spacing = 2, HorizontalAlignment = HorizontalAlignment.Center };
-        col.Children.Add(new LineIcon { Kind = icon, Size = 18, Foreground = Ui.Brush("AccentTextBrush"), HorizontalAlignment = HorizontalAlignment.Center });
+        col.Children.Add(new LineIcon { Kind = icon, Size = 19, Foreground = Ui.Brush($"Hue.{hue}.Icon"), HorizontalAlignment = HorizontalAlignment.Center });
         col.Children.Add(new TextBlock { Text = label, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center });
         col.Children.Add(new TextBlock { Text = count.ToString("N0"), FontSize = 10.5, Opacity = 0.62, HorizontalAlignment = HorizontalAlignment.Center });
         var b = new ToggleButton { Content = col, IsChecked = on, Style = Ui.Style("GlassChip"), HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(4, 7, 4, 6), CornerRadius = new CornerRadius(7) };
+        Ui.Tone(b, hue);
         AutomationProperties.SetName(b, label);
         b.Click += async (_, _) => { b.IsChecked = on; await SetKind(kind); };
         return b;
@@ -1095,7 +1097,7 @@ public sealed partial class LibraryPage : Page
         };
         AutomationProperties.SetName(b, text);
         if (flyoutContent is not null)
-            b.Flyout = new Flyout { Content = flyoutContent, Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.RightEdgeAlignedTop };
+            b.Flyout = new Flyout { FlyoutPresenterStyle = Ui.Style("GlassFlyout"), Content = flyoutContent, Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.RightEdgeAlignedTop };
         if (click is not null) b.Click += (_, _) => click();
         return b;
     }
@@ -1713,8 +1715,18 @@ public sealed partial class LibraryPage : Page
         return null;
     }
 
-    private void Tile_PointerEntered(object sender, PointerRoutedEventArgs e) { if (Vm(sender) is { } t) { t.Hover = true ; } }
-    private void Tile_PointerExited(object sender, PointerRoutedEventArgs e) { if (Vm(sender) is { } t) { t.Hover = false ; } }
+    private void Tile_PointerEntered(object sender, PointerRoutedEventArgs e) { if (Vm(sender) is { } t) { t.Hover = true ; } Lift(sender, true); }
+    private void Tile_PointerExited(object sender, PointerRoutedEventArgs e) { if (Vm(sender) is { } t) { t.Hover = false ; } Lift(sender, false); }
+
+    /// <summary>A tile rises a little under the pointer and casts a soft shadow (set up only for the tile being touched, so it costs nothing when idle).</summary>
+    private static void Lift(object sender, bool on)
+    {
+        if (sender is not UIElement el) return;
+        if (!ThemeEngine.Glow) { el.Translation = System.Numerics.Vector3.Zero; return; }
+        el.TranslationTransition ??= new Vector3Transition { Duration = TimeSpan.FromMilliseconds(150) };
+        if (on) { el.Shadow ??= new ThemeShadow(); el.Translation = new System.Numerics.Vector3(0, -2, 18); }
+        else el.Translation = System.Numerics.Vector3.Zero;
+    }
 
     /// <summary>Right-click a tile: the usual things to do with it. Over a ticked tile the menu acts on every ticked file.</summary>
     private void Tile_RightTapped(object sender, RightTappedRoutedEventArgs e)
