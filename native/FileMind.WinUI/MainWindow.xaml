@@ -4,6 +4,9 @@
         xmlns:p="using:FileMind.Pages"
         Title="File Mind">
   <Grid x:Name="Root" Background="{StaticResource PageBrush}">
+    <!-- The ambient glow: soft colour blobs behind everything (GlowLayer). Never takes input. -->
+    <Canvas x:Name="GlowCanvas" IsHitTestVisible="False" Visibility="Collapsed"/>
+
     <!-- The strip you drag the window by. MainWindow.UpdateTitleRegions tells Windows which parts of it are buttons and boxes. -->
     <Grid x:Name="TitleBar" Height="54" VerticalAlignment="Top"/>
 
@@ -14,7 +17,7 @@
       </Grid.ColumnDefinitions>
 
       <!-- The page: solid, filling the window to its right and bottom edges. -->
-      <Grid x:Name="PanelCard" Grid.Column="1" Background="{StaticResource PageBrush}">
+      <Grid x:Name="PanelCard" Grid.Column="1" Background="{StaticResource CanvasBrush}">
         <Frame x:Name="ContentFrame"/>
         <!-- The top bar: back and forward, the page title, the page's own actions, and room for the window buttons. -->
         <Border x:Name="TopBar" Height="54" VerticalAlignment="Top" Background="{StaticResource ToolbarGlassBrush}">

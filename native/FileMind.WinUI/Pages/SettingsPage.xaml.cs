@@ -29,7 +29,7 @@ public sealed partial class SettingsPage : Page
         SimilarBox.SelectedIndex = St.SimilarFiles == "side" ? 1 : 0;
         SizeSlider.Value = St.TileSize;
         GapSlider.Value = St.TileGap;
-        NamesSwitch.IsOn = St.ShowNames; MicaSwitch.IsOn = St.Mica;
+        NamesSwitch.IsOn = St.ShowNames; MicaSwitch.IsOn = St.Mica; GlowSwitch.IsOn = St.Glow;
         VolumeSlider.Value = St.Volume * 100;
         BuildAll(); BuildSections(); BuildPrivacy();
         _ready = true;
@@ -194,6 +194,7 @@ public sealed partial class SettingsPage : Page
         else { HotkeyNote.Text = $"{combo.Replace("+", " + ")} is already used by another app. Pick a different one."; HotkeyNote.Visibility = Visibility.Visible; }
         ShowHotkey();
     }
+    private void Glow_Toggled(object sender, RoutedEventArgs e) { if (!_ready) return; St.Glow = GlowSwitch.IsOn; Save(); App.Window?.ApplyTheme(); }
     private void Mica_Toggled(object sender, RoutedEventArgs e) { if (!_ready) return; St.Mica = MicaSwitch.IsOn; Save(); App.Window?.ApplyTheme(); }
     private void Keep_Toggled(object sender, RoutedEventArgs e) { if (!_ready) return; St.KeepRunning = KeepSwitch.IsOn; Save(); }
 
@@ -358,11 +359,11 @@ public sealed partial class SettingsPage : Page
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
         var d = new AppSettings();
-        St.Theme = d.Theme; St.Accent = d.Accent; St.Mica = d.Mica;
+        St.Theme = d.Theme; St.Accent = d.Accent; St.Mica = d.Mica; St.Glow = d.Glow;
         St.Layout = d.Layout; St.TileSize = d.TileSize; St.TileGap = d.TileGap; St.ShowNames = d.ShowNames; St.Volume = d.Volume; St.SimilarFiles = d.SimilarFiles;
         Save();
         _ready = false;
-        SizeSlider.Value = St.TileSize; GapSlider.Value = St.TileGap; NamesSwitch.IsOn = St.ShowNames; MicaSwitch.IsOn = St.Mica; VolumeSlider.Value = St.Volume * 100;
+        SizeSlider.Value = St.TileSize; GapSlider.Value = St.TileGap; NamesSwitch.IsOn = St.ShowNames; MicaSwitch.IsOn = St.Mica; GlowSwitch.IsOn = St.Glow; VolumeSlider.Value = St.Volume * 100;
         SimilarBox.SelectedIndex = St.SimilarFiles == "side" ? 1 : 0;
         BuildAll(); _ready = true; Labels();
         App.Window?.ApplyTheme(); LibraryPage.Current?.ApplyLook(); ViewerPage.SetDefaultVolume(St.Volume);

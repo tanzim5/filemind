@@ -39,6 +39,11 @@
             </Grid>
             <Grid Style="{StaticResource SettingRow}">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel Spacing="2"><TextBlock Text="Background glow" Style="{StaticResource RowLabel}"/><TextBlock Text="Soft colour behind the window, with frosted glass over it in the sidebar, top bar, viewer and dialogs. Off gives a plain solid look." Style="{StaticResource Helper}"/></StackPanel>
+              <ToggleSwitch x:Name="GlowSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Glow_Toggled"/>
+            </Grid>
+            <Grid Style="{StaticResource SettingRow}">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <StackPanel Spacing="2"><TextBlock Text="Reset appearance and layout" Style="{StaticResource RowLabel}"/><TextBlock Text="Theme, accent colour, tile size and spacing go back to how they came." Style="{StaticResource Helper}"/></StackPanel>
               <Button Grid.Column="1" Content="Reset" Click="Reset_Click" Style="{StaticResource GlassButton}" VerticalAlignment="Center"/>
             </Grid>

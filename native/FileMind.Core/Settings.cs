@@ -30,6 +30,8 @@ public sealed class AppSettings
     public string VoiceEngine { get; set; } = "whisper";
     /// <summary>The window background is Mica (Windows 11 takes a soft tint from the wallpaper); off makes it solid. Black is always solid.</summary>
     public bool Mica { get; set; } = true;
+    /// <summary>Soft colour glows behind the window, and frosted-glass panels (sidebar, top bar, viewer panels, dialogs) over them. Off gives the plain solid look.</summary>
+    public bool Glow { get; set; } = true;
     /// <summary>Closing the window keeps File Mind in the notification area so the shortcut keeps working.</summary>
     public bool KeepRunning { get; set; } = true;
     /// <summary>How hard indexing works the PC: "quiet" (one helper, gentle on fans), "balanced" or "fast".</summary>
