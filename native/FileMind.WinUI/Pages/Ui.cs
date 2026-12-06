@@ -20,6 +20,15 @@ internal static class Ui
     public static Style? Style(string key) => Get<Style>(key);
     public static Brush? Brush(string key) => Get<Brush>(key);
 
+    /// <summary>Gives a control its own colour (the selected look of a chip, a type tile or a sidebar row) instead of the accent.
+    /// <paramref name="hue"/> is a key of ThemeEngine.Hues, or "accent". Call before the control is shown.</summary>
+    public static void Tone(FrameworkElement el, string hue)
+    {
+        if (Brush($"Hue.{hue}.Fill") is null) return;
+        el.Resources["ToneFill"] = Brush($"Hue.{hue}.Fill"); el.Resources["ToneFillStrong"] = Brush($"Hue.{hue}.FillStrong");
+        el.Resources["ToneEdge"] = Brush($"Hue.{hue}.Edge"); el.Resources["ToneText"] = Brush($"Hue.{hue}.Text"); el.Resources["ToneGlow"] = Brush($"Hue.{hue}.Glow");
+    }
+
     public static SolidColorBrush Hex(string hex)
     {
         hex = hex.TrimStart('#');

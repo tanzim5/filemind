@@ -18,18 +18,18 @@ internal static class Dialogs
         string? extra = null, Func<Task<string?>>? onExtra = null, Action<Button>? gotPrimary = null)
     {
         var dlg = new ContentDialog { XamlRoot = root, RequestedTheme = ThemeEngine.Element(), Padding = new Thickness(0) };
-        var surface = Ui.Brush("PageBrush");
+        var surface = Ui.Brush("PopGlassBrush");
         dlg.Resources["ContentDialogBackground"] = surface;
-        dlg.Resources["ContentDialogBorderBrush"] = Ui.Brush("FieldBorderBrush");
+        dlg.Resources["ContentDialogBorderBrush"] = Ui.Brush("GlassEdgeBrush");
         dlg.Resources["ContentDialogBorderThemeThickness"] = new Thickness(1);
-        dlg.Resources["OverlayCornerRadius"] = new CornerRadius(10);
+        dlg.Resources["OverlayCornerRadius"] = new CornerRadius(12);
         dlg.Resources["ContentDialogPadding"] = new Thickness(0);
         dlg.Resources["ContentDialogMinWidth"] = width;
         dlg.Resources["ContentDialogMaxWidth"] = width;
         dlg.Resources["ContentDialogMaxHeight"] = 900.0;
-        dlg.CornerRadius = new CornerRadius(10);
+        dlg.CornerRadius = new CornerRadius(12);
         dlg.BorderThickness = new Thickness(1);
-        dlg.BorderBrush = Ui.Brush("FieldBorderBrush");
+        dlg.BorderBrush = Ui.Brush("GlassEdgeBrush");
         dlg.Background = surface;
 
         var ok = false;

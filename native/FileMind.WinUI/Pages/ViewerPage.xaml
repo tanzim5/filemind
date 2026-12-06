@@ -36,15 +36,15 @@
 
               <!-- A short message (copied, couldn't copy) -->
               <Border x:Name="ToastBox" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,12,0,0" Padding="14,7" CornerRadius="8"
-                      Background="{StaticResource ToolbarGlassBrush}" BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1">
+                      Background="{StaticResource ToolbarGlassBrush}" BorderBrush="{StaticResource GlassEdgeBrush}" BorderThickness="1">
                 <TextBlock x:Name="ToastText" FontSize="12.5"/>
               </Border>
 
               <Grid x:Name="PillRow" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="24,0,24,22" ColumnSpacing="8">
                 <Grid.ColumnDefinitions><ColumnDefinition x:Name="PillMainCol" Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <!-- Pictures: zoom out, level, zoom in, full screen. -->
-              <Border x:Name="ZoomPill" Visibility="Collapsed" HorizontalAlignment="Stretch" VerticalAlignment="Center" Padding="6,4" CornerRadius="8" Translation="0,0,24"
-                      Background="{StaticResource ToolbarGlassBrush}" BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1">
+              <Border x:Name="ZoomPill" Visibility="Collapsed" HorizontalAlignment="Stretch" VerticalAlignment="Center" Padding="6,4" CornerRadius="12" Translation="0,0,24"
+                      Background="{StaticResource ToolbarGlassBrush}" BorderBrush="{StaticResource GlassEdgeBrush}" BorderThickness="1">
                 <Border.Shadow><ThemeShadow/></Border.Shadow>
                 <StackPanel Orientation="Horizontal" Spacing="2">
                   <Button Style="{StaticResource BarButton}" Click="ZoomOut_Click" ToolTipService.ToolTip="Zoom out" AutomationProperties.Name="Zoom out"><local:LineIcon Kind="minus" Size="15"/></Button>
@@ -55,8 +55,8 @@
               </Border>
 
               <!-- Video and sound: one transport bar, always there. -->
-              <Border x:Name="TransportPill" Visibility="Collapsed" HorizontalAlignment="Stretch" VerticalAlignment="Center" Padding="8,4" CornerRadius="8" Translation="0,0,24"
-                      Background="{StaticResource ToolbarGlassBrush}" BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1">
+              <Border x:Name="TransportPill" Visibility="Collapsed" HorizontalAlignment="Stretch" VerticalAlignment="Center" Padding="8,4" CornerRadius="12" Translation="0,0,24"
+                      Background="{StaticResource ToolbarGlassBrush}" BorderBrush="{StaticResource GlassEdgeBrush}" BorderThickness="1">
                 <Border.Shadow><ThemeShadow/></Border.Shadow>
                 <StackPanel Spacing="4">
                 <Grid ColumnSpacing="6">
@@ -102,8 +102,8 @@
               </Border>
 
               <!-- Tools: copy and save the frame, export. Same height and style as the transport pill. -->
-              <Border x:Name="ToolsPill" Grid.Column="1" Visibility="Collapsed" VerticalAlignment="Center" Padding="8,4" CornerRadius="8" Translation="0,0,24"
-                      Background="{StaticResource ToolbarGlassBrush}" BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1">
+              <Border x:Name="ToolsPill" Grid.Column="1" Visibility="Collapsed" VerticalAlignment="Center" Padding="8,4" CornerRadius="12" Translation="0,0,24"
+                      Background="{StaticResource ToolbarGlassBrush}" BorderBrush="{StaticResource GlassEdgeBrush}" BorderThickness="1">
                 <Border.Shadow><ThemeShadow/></Border.Shadow>
                 <StackPanel Orientation="Horizontal" Spacing="2">
                   <Button x:Name="CopyFrameBtn" Style="{StaticResource BarButton}" Click="CopyFrame_Click" ToolTipService.ToolTip="Copy frame" AutomationProperties.Name="Copy frame"><local:LineIcon Kind="copy" Size="15"/></Button>
@@ -116,7 +116,7 @@
           </Border>
 
           <!-- details: the old panel, with Info | Similar tabs only when "In the side panel" is chosen in Settings -->
-          <Border x:Name="DetailsCard" Grid.Column="1" Width="350" Height="640" Background="{StaticResource SurfaceBrush}" CornerRadius="8" BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1">
+          <Border x:Name="DetailsCard" Grid.Column="1" Width="350" Height="640" Background="{StaticResource PopGlassBrush}" CornerRadius="12" BorderBrush="{StaticResource GlassEdgeBrush}" BorderThickness="1">
             <Grid>
               <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
               <Grid x:Name="TabBar" Margin="12,0" ColumnSpacing="4" Height="40" Visibility="Collapsed">

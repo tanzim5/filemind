@@ -99,6 +99,60 @@ public static class ThemeEngine
         if (Application.Current.Resources.TryGetValue(key, out var v) && v is SolidColorBrush b && b.Color != c) b.Color = c;
     }
 
+    private static Color A(Color c, double alpha) => Color.FromArgb((byte)Math.Round(255 * alpha), c.R, c.G, c.B);
+
+    /// <summary>Recolours a glass brush in place. Off (or when the window is inactive) it is a plain solid colour.</summary>
+    private static void Glass(string key, Color tint, double tintOpacity, double luminosity, Color solid, bool on, double inactive = 0.55)
+    {
+        if (!Application.Current.Resources.TryGetValue(key, out var v) || v is not AcrylicBrush a) return;
+        a.TintColor = tint; a.TintOpacity = tintOpacity; a.TintLuminosityOpacity = luminosity;
+        a.FallbackColor = on ? A(tint, inactive) : solid;   // inactive window: the blur steps aside but the glow still shows through
+        a.AlwaysUseFallback = !on;
+    }
+
+    private static void Grad(string key, Color top, Color bottom)
+    {
+        if (Application.Current.Resources.TryGetValue(key, out var v) && v is LinearGradientBrush g && g.GradientStops.Count >= 2)
+        { g.GradientStops[0].Color = top; g.GradientStops[1].Color = bottom; }
+    }
+
+    private static void Halo(string key, Color c, double peak)
+    {
+        if (!Application.Current.Resources.TryGetValue(key, out var v) || v is not RadialGradientBrush g || g.GradientStops.Count < 3) return;
+        g.GradientStops[0].Color = A(c, peak); g.GradientStops[1].Color = A(c, peak * 0.5); g.GradientStops[2].Color = A(c, 0);
+    }
+
+    /// <summary>The colour each kind of thing carries: file types and the sidebar destinations ("accent" follows the chosen accent).</summary>
+    public static readonly Dictionary<string, string> Hues = new()
+    {
+        ["image"] = "#3B82F6", ["video"] = "#A855F7", ["audio"] = "#EC4899", ["doc"] = "#F97316", ["text"] = "#22C55E", ["code"] = "#14B8A6",
+        ["library"] = "#0EA5E9", ["discover"] = "#EAB308", ["spaces"] = "#6366F1", ["duplicates"] = "#F43F5E",
+    };
+
+    /// <summary>Creates (once) and recolours the brushes of one hue: .Icon (a vivid icon colour), .Fill and .FillStrong (a selected tint),
+    /// .Edge, .Text (reads at 4.5:1 or more on the tint) and .Glow (a soft halo).</summary>
+    private static void Hue(string name, Color c, Palette p)
+    {
+        var res = Application.Current.Resources;
+        void Solid(string k, Color v) { if (res.TryGetValue(k, out var o) && o is SolidColorBrush b) { if (b.Color != v) b.Color = v; } else res[k] = new SolidColorBrush(v); }
+        var fill = Mix(p.Page, c, p.Dark ? 0.30 : 0.18);
+        var strong = Mix(p.Page, c, p.Dark ? 0.44 : 0.30);
+        Solid($"Hue.{name}.Icon", Readable(c, p.Card, 3.0, p.Dark));
+        Solid($"Hue.{name}.Fill", fill); Solid($"Hue.{name}.FillStrong", strong);
+        Solid($"Hue.{name}.Edge", Readable(c, fill, 2.6, p.Dark));
+        Solid($"Hue.{name}.Text", Readable(c, strong, 4.8, p.Dark));
+        if (!(res.TryGetValue($"Hue.{name}.Glow", out var g) && g is RadialGradientBrush))
+        {
+            var rb = new RadialGradientBrush();
+            rb.GradientStops.Add(new GradientStop { Offset = 0 }); rb.GradientStops.Add(new GradientStop { Offset = 0.55 }); rb.GradientStops.Add(new GradientStop { Offset = 1 });
+            res[$"Hue.{name}.Glow"] = rb;
+        }
+        Halo($"Hue.{name}.Glow", c, p.Dark ? 0.45 : 0.40);
+    }
+
+    /// <summary>True while soft glows and frosted glass are on.</summary>
+    public static bool Glow { get; private set; }
+
     public static void Apply(AppSettings st, FrameworkElement root)
     {
         var p = Find(st.Theme);
@@ -107,9 +161,35 @@ public static class ThemeEngine
         if (root.RequestedTheme != element) root.RequestedTheme = element;
 
         Mica = st.Mica && p.Key != "black" && Microsoft.UI.Composition.SystemBackdrops.MicaController.IsSupported();
+        Glow = st.Glow;
         Set("PageBrush", p.Page);
-        Set("RailBrush", Mica ? Color.FromArgb(0, p.Rail.R, p.Rail.G, p.Rail.B) : p.Rail);       // over Mica the sidebar is left clear so it shows through
-        Set("SurfaceBrush", p.Card); Set("OverlayBrush", p.Card); Set("ToolbarGlassBrush", p.Page);
+        // Frosted glass over the glow (sidebar, bars, viewer panels, dialogs); with the glow off the same brushes are plain solid colours
+        // (the sidebar stays clear over Mica, as before).
+        var white = Colors.White; var black = Colors.Black;
+        var railSolid = Mica ? Color.FromArgb(0, p.Rail.R, p.Rail.G, p.Rail.B) : p.Rail;
+        if (p.Key == "light") { Glass("RailBrush", white, 0.46, 0.78, railSolid, Glow); Glass("ToolbarGlassBrush", white, 0.52, 0.8, p.Page, Glow); Glass("PopGlassBrush", white, 0.8, 0.9, p.Page, Glow, 0.86); }
+        else if (p.Key == "dark") { Glass("RailBrush", p.Rail, 0.5, 0.62, railSolid, Glow); Glass("ToolbarGlassBrush", p.Page, 0.5, 0.62, p.Page, Glow); Glass("PopGlassBrush", p.Card, 0.78, 0.85, p.Page, Glow, 0.86); }
+        else { Glass("RailBrush", black, 0.55, 0.6, railSolid, Glow); Glass("ToolbarGlassBrush", black, 0.55, 0.6, p.Page, Glow); Glass("PopGlassBrush", p.Card, 0.8, 0.8, p.Page, Glow, 0.86); }
+        Set("CanvasBrush", Glow ? A(p.Page, p.Key == "light" ? 0.42 : p.Key == "dark" ? 0.40 : 0.32) : p.Page);
+        Grad("GlassEdgeBrush", p.Key == "light" ? Color.FromArgb(0xF2, 255, 255, 255) : Color.FromArgb(p.Key == "dark" ? (byte)0x5A : (byte)0x48, 255, 255, 255),
+                               p.Key == "light" ? Color.FromArgb(0x1C, 0, 0, 0) : Color.FromArgb(0x0E, 255, 255, 255));
+        // Controls: a key-like fill that differs from the bar behind it, a graded outline, clear hover (lighter) and pressed (darker) steps.
+        switch (p.Key)
+        {
+            case "light":
+                Grad("ButtonFillBrush", C("#FCFDFF"), C("#DAE0EE")); Grad("ButtonEdgeBrush", C("#AEB5C8"), C("#7A8198"));
+                Set("ButtonHoverOverlayBrush", Color.FromArgb(0xB8, 255, 255, 255)); Set("ButtonPressOverlayBrush", Color.FromArgb(0x24, 0x20, 0x28, 0x50));
+                Set("ChipFillBrush", Color.FromArgb(0x99, 255, 255, 255)); break;
+            case "dark":
+                Grad("ButtonFillBrush", C("#50525E"), C("#383A45")); Grad("ButtonEdgeBrush", C("#8D90A0"), C("#5E6070"));
+                Set("ButtonHoverOverlayBrush", Color.FromArgb(0x1F, 255, 255, 255)); Set("ButtonPressOverlayBrush", Color.FromArgb(0x46, 0, 0, 0));
+                Set("ChipFillBrush", Color.FromArgb(0x14, 255, 255, 255)); break;
+            default:
+                Grad("ButtonFillBrush", C("#33343A"), C("#1E1F24")); Grad("ButtonEdgeBrush", C("#7C7E8A"), C("#4C4E58"));
+                Set("ButtonHoverOverlayBrush", Color.FromArgb(0x24, 255, 255, 255)); Set("ButtonPressOverlayBrush", Color.FromArgb(0x55, 0, 0, 0));
+                Set("ChipFillBrush", Color.FromArgb(0x12, 255, 255, 255)); break;
+        }
+        Set("SurfaceBrush", p.Card); Set("OverlayBrush", p.Card);
         Set("GlassFillBrush", p.Card); Set("GlassFillStrongBrush", p.Strong); Set("GlassFillHoverBrush", p.Hover);
         Set("FieldFillBrush", p.Card);
         Set("DividerBrush", p.Line); Set("GlassStrokeBrush", p.Line); Set("FieldBorderBrush", p.LineStrong);
@@ -125,6 +205,14 @@ public static class ThemeEngine
         Res("SystemAccentColorLight1", Mix(ac, Colors.White, 0.15)); Res("SystemAccentColorLight2", Mix(ac, Colors.White, 0.3)); Res("SystemAccentColorLight3", Mix(ac, Colors.White, 0.45));
         Res("SystemAccentColorDark1", Mix(ac, Colors.Black, 0.15)); Res("SystemAccentColorDark2", Mix(ac, Colors.Black, 0.3)); Res("SystemAccentColorDark3", Mix(ac, Colors.Black, 0.45));
         Set("AccentBrush", ac); Set("AccentOnStrokeBrush", ac);
+        Halo("AccentGlowBrush", ac, p.Dark ? 0.55 : 0.5);
+        var ring = Readable(ac, p.Page, 3.0, p.Dark);
+        Set("FocusVisualPrimaryBrush", ring); Set("SystemControlFocusVisualPrimaryBrush", ring);
+        Set("FocusVisualSecondaryBrush", p.Page); Set("SystemControlFocusVisualSecondaryBrush", p.Page);
+        Hue("accent", ac, p);
+        Set("ToneFill", Mix(p.Page, ac, p.Dark ? 0.30 : 0.18)); Set("ToneFillStrong", Mix(p.Page, ac, p.Dark ? 0.44 : 0.30));
+        Set("ToneEdge", Readable(ac, Mix(p.Page, ac, p.Dark ? 0.30 : 0.18), 2.6, p.Dark)); Set("ToneText", Readable(ac, Mix(p.Page, ac, p.Dark ? 0.44 : 0.30), 4.8, p.Dark));
+        foreach (var (k, hex) in Hues) Hue(k, C(hex), p);
         // A chosen row, tile or segment is a solid tint of the accent with accent-coloured text that reads at 4.5:1 or more on it.
         var tint = Mix(p.Page, ac, p.Dark ? 0.30 : 0.20);
         var accText = Readable(ac, tint, 5.0, p.Dark);

@@ -28,8 +28,9 @@ public sealed partial class MainWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "filemind.ico"));
         RestorePlacement();
         AddShortcuts();
-        BuildRail();
+        _glow = new Pages.GlowLayer(GlowCanvas);
         ApplyTheme();
+        BuildRail();
         // The only accelerators are Ctrl+digits, Alt+arrows and Esc; none of them should pop a key-name tooltip over the page.
         Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
 
@@ -157,6 +158,7 @@ public sealed partial class MainWindow : Window
 
     /// <summary>Applies the theme and accent: the shared brushes change colour in place, so nothing is rebuilt and nothing flashes.</summary>
     private bool _micaOn;
+    private Pages.GlowLayer _glow = null!;
 
     public void ApplyTheme()
     {
@@ -171,6 +173,7 @@ public sealed partial class MainWindow : Window
                 _micaOn = ThemeEngine.Mica;
                 SystemBackdrop = _micaOn ? new Microsoft.UI.Xaml.Media.MicaBackdrop() : null;
             }
+            _glow.Update(p, ThemeEngine.AccentColor(st), ThemeEngine.Glow);
             Root.Background = _micaOn ? null : (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["PageBrush"];
             App.Launcher?.ApplyTheme();
             var bar = AppWindow.TitleBar;
@@ -554,13 +557,14 @@ public sealed partial class MainWindow : Window
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.Children.Add(new Pages.LineIcon { Kind = icon, Size = 16, Foreground = Pages.Ui.Brush("AccentTextBrush"), VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new Pages.LineIcon { Kind = icon, Size = 16, Foreground = Pages.Ui.Brush($"Hue.{key}.Icon"), VerticalAlignment = VerticalAlignment.Center });
             var name = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(name, 1); row.Children.Add(name);
             var count = new TextBlock { FontSize = 12, Opacity = 0.62, VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(count, 2); row.Children.Add(count);
             _counts[key] = count;
             var b = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Style = (Style)Application.Current.Resources["RailItem"], Content = row, Tag = key };
+            Pages.Ui.Tone(b, key);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, label);
             b.Click += (_, _) => { b.IsChecked = _current == key; Select(key); };
             _dest[key] = b;

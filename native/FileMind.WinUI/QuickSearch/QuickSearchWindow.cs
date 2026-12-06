@@ -200,7 +200,13 @@ public sealed class QuickSearchWindow : Window
     {
         var p = ThemeEngine.Find(AppRuntime.Current.Settings.Theme);
         _frame.RequestedTheme = p.Dark ? ElementTheme.Dark : ElementTheme.Light;
-        _frame.Background = Res("PageBrush");
+        // Over the desktop the launcher is real frosted glass when the glow setting is on, a solid panel otherwise.
+        if (ThemeEngine.Glow)
+        {
+            SystemBackdrop ??= new Microsoft.UI.Xaml.Media.DesktopAcrylicBackdrop();
+            _frame.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(p.Dark ? (byte)0x66 : (byte)0x80, p.Page.R, p.Page.G, p.Page.B));
+        }
+        else { SystemBackdrop = null; _frame.Background = Res("PageBrush"); }
     }
 
     private string KindFilter => (_kind.SelectedItem as ComboBoxItem)?.Tag as string ?? "all";

@@ -586,7 +586,7 @@ public sealed partial class ViewerPage : Page
         var sv = new ScrollViewer { Content = pages, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalAlignment = HorizontalAlignment.Stretch };
         var counter = new TextBlock { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
         var mode = new Button { Style = Ui.Style("GlassButton"), Padding = new Thickness(10, 5, 10, 5), Content = new TextBlock { Text = "Fit width", FontSize = 12.5 } };
-        var pill = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Padding = new Thickness(14, 4, 6, 4), CornerRadius = new CornerRadius(8), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 12, 0, 0), Background = Ui.Brush("ToolbarGlassBrush"), BorderBrush = Ui.Brush("GlassStrokeBrush"), BorderThickness = new Thickness(1), Translation = new System.Numerics.Vector3(0, 0, 24), Shadow = new ThemeShadow() };
+        var pill = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Padding = new Thickness(14, 4, 6, 4), CornerRadius = new CornerRadius(8), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 12, 0, 0), Background = Ui.Brush("ToolbarGlassBrush"), BorderBrush = Ui.Brush("GlassEdgeBrush"), BorderThickness = new Thickness(1), Translation = new System.Numerics.Vector3(0, 0, 24), Shadow = new ThemeShadow() };
         pill.Children.Add(counter); pill.Children.Add(mode);
         var host = new Grid(); host.Children.Add(sv); host.Children.Add(pill);
         MediaHost.Children.Add(host);

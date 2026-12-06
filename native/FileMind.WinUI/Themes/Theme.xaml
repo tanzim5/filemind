@@ -19,10 +19,36 @@
 
   <!-- Surfaces -->
   <SolidColorBrush x:Key="PageBrush" Color="#FFFFFF"/>
-  <SolidColorBrush x:Key="RailBrush" Color="#F7F7F5"/>
+  <AcrylicBrush x:Key="RailBrush" TintColor="#F7F7F5" TintOpacity="0.6" TintLuminosityOpacity="0.8" FallbackColor="#F7F7F5"/>
   <SolidColorBrush x:Key="SurfaceBrush" Color="#FFFFFF"/>
   <SolidColorBrush x:Key="OverlayBrush" Color="#FFFFFF"/>
-  <SolidColorBrush x:Key="ToolbarGlassBrush" Color="#FFFFFF"/>
+  <AcrylicBrush x:Key="ToolbarGlassBrush" TintColor="#FFFFFF" TintOpacity="0.6" TintLuminosityOpacity="0.8" FallbackColor="#FFFFFF"/>
+  <!-- Dialogs, flyouts and the viewer's side panel: the same glass, more opaque so text always reads. -->
+  <AcrylicBrush x:Key="PopGlassBrush" TintColor="#FFFFFF" TintOpacity="0.82" TintLuminosityOpacity="0.9" FallbackColor="#FFFFFF"/>
+  <!-- The page behind the tiles: solid, or a veil over the glow so the colour stays calm under the files. -->
+  <SolidColorBrush x:Key="CanvasBrush" Color="#FFFFFF"/>
+  <!-- The 1 px light edge of a glass panel: bright at the top, fading toward the bottom. -->
+  <LinearGradientBrush x:Key="GlassEdgeBrush" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#F2FFFFFF" Offset="0"/><GradientStop Color="#1A000000" Offset="1"/>
+  </LinearGradientBrush>
+  <!-- A key-like control: a soft vertical gradient fill with a graded outline. -->
+  <LinearGradientBrush x:Key="ButtonFillBrush" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#FFFFFF" Offset="0"/><GradientStop Color="#E9EBF2" Offset="1"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="ButtonEdgeBrush" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#C9CDD9" Offset="0"/><GradientStop Color="#9498A8" Offset="1"/>
+  </LinearGradientBrush>
+  <SolidColorBrush x:Key="ButtonHoverOverlayBrush" Color="#B3FFFFFF"/>
+  <SolidColorBrush x:Key="ButtonPressOverlayBrush" Color="#1F000000"/>
+  <SolidColorBrush x:Key="ChipFillBrush" Color="#99FFFFFF"/>
+  <LinearGradientBrush x:Key="AccentShineBrush" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#38FFFFFF" Offset="0"/><GradientStop Color="#00FFFFFF" Offset="0.6"/>
+  </LinearGradientBrush>
+  <!-- The soft halo behind the primary button. -->
+  <RadialGradientBrush x:Key="AccentGlowBrush">
+    <GradientStop Color="#66D97757" Offset="0"/><GradientStop Color="#33D97757" Offset="0.55"/><GradientStop Color="#00D97757" Offset="1"/>
+  </RadialGradientBrush>
+
   <SolidColorBrush x:Key="GlassFillBrush" Color="#FFFFFF"/>
   <SolidColorBrush x:Key="GlassFillStrongBrush" Color="#EFEFEC"/>
   <SolidColorBrush x:Key="GlassFillHoverBrush" Color="#F2F2EF"/>
@@ -53,6 +79,19 @@
   <SolidColorBrush x:Key="AccentTextBrush" Color="#A9482A"/>
   <SolidColorBrush x:Key="AccentFillTextBrush" Color="#141413"/>
 
+  <!-- A coloured control (a type tile, a destination) overrides these on itself; the defaults follow the accent. -->
+  <SolidColorBrush x:Key="ToneFill" Color="#F9E4DD"/>
+  <SolidColorBrush x:Key="ToneFillStrong" Color="#F2C9BB"/>
+  <SolidColorBrush x:Key="ToneEdge" Color="#D97757"/>
+  <SolidColorBrush x:Key="ToneText" Color="#A9482A"/>
+  <SolidColorBrush x:Key="ToneGlow" Color="Transparent"/>
+
+  <!-- Keyboard focus rings in the accent (the stock names, so every stock control follows). -->
+  <SolidColorBrush x:Key="FocusVisualPrimaryBrush" Color="#D97757"/>
+  <SolidColorBrush x:Key="FocusVisualSecondaryBrush" Color="#FFFFFF"/>
+  <SolidColorBrush x:Key="SystemControlFocusVisualPrimaryBrush" Color="#D97757"/>
+  <SolidColorBrush x:Key="SystemControlFocusVisualSecondaryBrush" Color="#FFFFFF"/>
+
   <LinearGradientBrush x:Key="TileScrimBrush" StartPoint="0,0" EndPoint="0,1">
     <GradientStop Color="#00000000" Offset="0"/>
     <GradientStop Color="#99000000" Offset="1"/>
@@ -63,7 +102,7 @@
     <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
     <Setter Property="BorderBrush" Value="{StaticResource GlassStrokeBrush}"/>
     <Setter Property="BorderThickness" Value="1"/>
-    <Setter Property="CornerRadius" Value="8"/>
+    <Setter Property="CornerRadius" Value="10"/>
     <Setter Property="Padding" Value="20"/>
   </Style>
 
@@ -91,13 +130,13 @@
     <Setter Property="FontWeight" Value="SemiBold"/>
   </Style>
 
-  <!-- The standard button: solid, a clear 1 px outline, a visible hover fill and a darker pressed fill. No fades. -->
+  <!-- The standard button: a soft key (gradient fill, graded outline) that is clearly not the bar behind it. Hover lifts it a pixel and lightens it; pressed settles and darkens it. 150 ms. -->
   <Style x:Key="GlassButton" TargetType="Button">
-    <Setter Property="Background" Value="{StaticResource FieldFillBrush}"/>
-    <Setter Property="BorderBrush" Value="{StaticResource FieldBorderBrush}"/>
+    <Setter Property="Background" Value="{StaticResource ButtonFillBrush}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource ButtonEdgeBrush}"/>
     <Setter Property="Foreground" Value="{StaticResource GlassTextPrimaryBrush}"/>
     <Setter Property="BorderThickness" Value="1"/>
-    <Setter Property="CornerRadius" Value="6"/>
+    <Setter Property="CornerRadius" Value="8"/>
     <Setter Property="Padding" Value="14,7"/>
     <Setter Property="FontSize" Value="13"/>
     <Setter Property="UseSystemFocusVisuals" Value="True"/>
@@ -105,16 +144,18 @@
       <Setter.Value>
         <ControlTemplate TargetType="Button">
           <Grid x:Name="Root">
+            <Grid.RenderTransform><TranslateTransform x:Name="Lift"/></Grid.RenderTransform>
             <Border x:Name="Bg" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"/>
-            <Border x:Name="Hl" Background="{StaticResource GlassHoverSoftBrush}" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0"/>
+            <Border x:Name="Hl" Background="{StaticResource ButtonHoverOverlayBrush}" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0"/>
             <Border x:Name="Line" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}"/>
             <ContentPresenter x:Name="Cp" Padding="{TemplateBinding Padding}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
                               VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" Foreground="{TemplateBinding Foreground}"/>
             <VisualStateManager.VisualStateGroups>
               <VisualStateGroup x:Name="CommonStates">
+                <VisualStateGroup.Transitions><VisualTransition GeneratedDuration="0:0:0.15"/></VisualStateGroup.Transitions>
                 <VisualState x:Name="Normal"/>
-                <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Hl.Opacity" Value="1"/></VisualState.Setters></VisualState>
-                <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="Hl.Opacity" Value="1"/><Setter Target="Hl.Background" Value="{StaticResource GlassHighlightBrush}"/></VisualState.Setters></VisualState>
+                <VisualState x:Name="PointerOver"><Storyboard><DoubleAnimation Storyboard.TargetName="Hl" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/><DoubleAnimation Storyboard.TargetName="Lift" Storyboard.TargetProperty="Y" To="-1" Duration="0:0:0.15"/></Storyboard></VisualState>
+                <VisualState x:Name="Pressed"><Storyboard><DoubleAnimation Storyboard.TargetName="Hl" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/></Storyboard><VisualState.Setters><Setter Target="Hl.Background" Value="{StaticResource ButtonPressOverlayBrush}"/></VisualState.Setters></VisualState>
                 <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="Root.Opacity" Value="0.4"/></VisualState.Setters></VisualState>
               </VisualStateGroup>
             </VisualStateManager.VisualStateGroups>
@@ -124,12 +165,12 @@
     </Setter>
   </Style>
 
-  <!-- The one primary action on a screen: the accent fill with text that reads on it; hover darkens it a little. -->
+  <!-- The one primary action on a screen: the accent fill with a soft shine on top and a glow round it. -->
   <Style x:Key="GlassAccentButton" TargetType="Button">
     <Setter Property="Background" Value="{StaticResource AccentFillBrush}"/>
     <Setter Property="Foreground" Value="{StaticResource AccentFillTextBrush}"/>
     <Setter Property="BorderThickness" Value="0"/>
-    <Setter Property="CornerRadius" Value="6"/>
+    <Setter Property="CornerRadius" Value="8"/>
     <Setter Property="Padding" Value="14,7"/>
     <Setter Property="FontSize" Value="13"/>
     <Setter Property="UseSystemFocusVisuals" Value="True"/>
@@ -137,16 +178,21 @@
       <Setter.Value>
         <ControlTemplate TargetType="Button">
           <Grid x:Name="Root">
+            <Grid.RenderTransform><TranslateTransform x:Name="Lift"/></Grid.RenderTransform>
+            <Border x:Name="Halo" Margin="-24,-13" Background="{StaticResource AccentGlowBrush}" IsHitTestVisible="False" Opacity="0.9"/>
             <Border Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"/>
+            <Border Background="{StaticResource AccentShineBrush}" CornerRadius="{TemplateBinding CornerRadius}"/>
             <Border x:Name="Hl" Background="{StaticResource AccentHoverBrush}" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0"/>
+            <Border BorderBrush="{StaticResource GlassEdgeBrush}" BorderThickness="1" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0.55"/>
             <ContentPresenter Padding="{TemplateBinding Padding}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
                               VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" Foreground="{TemplateBinding Foreground}"/>
             <VisualStateManager.VisualStateGroups>
               <VisualStateGroup x:Name="CommonStates">
+                <VisualStateGroup.Transitions><VisualTransition GeneratedDuration="0:0:0.15"/></VisualStateGroup.Transitions>
                 <VisualState x:Name="Normal"/>
-                <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Hl.Opacity" Value="1"/></VisualState.Setters></VisualState>
-                <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="Hl.Opacity" Value="1"/><Setter Target="Hl.Background" Value="{StaticResource AccentPressedBrush}"/></VisualState.Setters></VisualState>
-                <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="Root.Opacity" Value="0.4"/></VisualState.Setters></VisualState>
+                <VisualState x:Name="PointerOver"><Storyboard><DoubleAnimation Storyboard.TargetName="Hl" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/><DoubleAnimation Storyboard.TargetName="Halo" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/><DoubleAnimation Storyboard.TargetName="Lift" Storyboard.TargetProperty="Y" To="-1" Duration="0:0:0.15"/></Storyboard></VisualState>
+                <VisualState x:Name="Pressed"><Storyboard><DoubleAnimation Storyboard.TargetName="Hl" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/><DoubleAnimation Storyboard.TargetName="Halo" Storyboard.TargetProperty="Opacity" To="0.5" Duration="0:0:0.15"/></Storyboard><VisualState.Setters><Setter Target="Hl.Background" Value="{StaticResource AccentPressedBrush}"/></VisualState.Setters></VisualState>
+                <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="Root.Opacity" Value="0.4"/><Setter Target="Halo.Opacity" Value="0"/></VisualState.Setters></VisualState>
               </VisualStateGroup>
             </VisualStateManager.VisualStateGroups>
           </Grid>
@@ -155,13 +201,13 @@
     </Setter>
   </Style>
 
-  <!-- A toggle chip: a 1 px outlined pill; on, it is a solid tint of the accent with accent-coloured text and an accent outline. -->
+  <!-- A toggle chip: a soft pill; on, it takes a tinted fill, a coloured outline, readable coloured text and a faint halo (the accent, or its own colour when the chip sets the Tone resources). -->
   <Style x:Key="GlassChip" TargetType="ToggleButton">
-    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Background" Value="{StaticResource ChipFillBrush}"/>
     <Setter Property="BorderBrush" Value="{StaticResource FieldBorderBrush}"/>
     <Setter Property="Foreground" Value="{StaticResource GlassTextPrimaryBrush}"/>
     <Setter Property="BorderThickness" Value="1"/>
-    <Setter Property="CornerRadius" Value="6"/>
+    <Setter Property="CornerRadius" Value="8"/>
     <Setter Property="Padding" Value="11,5"/>
     <Setter Property="FontSize" Value="12.5"/>
     <Setter Property="UseSystemFocusVisuals" Value="True"/>
@@ -169,22 +215,25 @@
       <Setter.Value>
         <ControlTemplate TargetType="ToggleButton">
           <Grid x:Name="Root">
+            <Grid.RenderTransform><TranslateTransform x:Name="Lift"/></Grid.RenderTransform>
+            <Border x:Name="Halo" Margin="-12,-9" Background="{ThemeResource ToneGlow}" IsHitTestVisible="False" Opacity="0"/>
             <Border x:Name="Bg" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"/>
-            <Border x:Name="Hl" Background="{StaticResource GlassHoverSoftBrush}" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0"/>
-            <Border x:Name="On" Background="{StaticResource SelectedFillBrush}" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0"/>
+            <Border x:Name="Hl" Background="{StaticResource ButtonHoverOverlayBrush}" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0"/>
+            <Border x:Name="On" Background="{ThemeResource ToneFill}" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0"/>
             <Border x:Name="Line" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}"/>
             <ContentPresenter x:Name="Cp" Padding="{TemplateBinding Padding}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
                               VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" Foreground="{TemplateBinding Foreground}"/>
             <VisualStateManager.VisualStateGroups>
               <VisualStateGroup x:Name="CommonStates">
+                <VisualStateGroup.Transitions><VisualTransition GeneratedDuration="0:0:0.15"/></VisualStateGroup.Transitions>
                 <VisualState x:Name="Normal"/>
-                <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Hl.Opacity" Value="1"/></VisualState.Setters></VisualState>
-                <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="Hl.Opacity" Value="1"/><Setter Target="Hl.Background" Value="{StaticResource GlassHighlightBrush}"/></VisualState.Setters></VisualState>
+                <VisualState x:Name="PointerOver"><Storyboard><DoubleAnimation Storyboard.TargetName="Hl" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/><DoubleAnimation Storyboard.TargetName="Lift" Storyboard.TargetProperty="Y" To="-1" Duration="0:0:0.15"/></Storyboard></VisualState>
+                <VisualState x:Name="Pressed"><Storyboard><DoubleAnimation Storyboard.TargetName="Hl" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/></Storyboard><VisualState.Setters><Setter Target="Hl.Background" Value="{StaticResource ButtonPressOverlayBrush}"/></VisualState.Setters></VisualState>
                 <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="Root.Opacity" Value="0.4"/></VisualState.Setters></VisualState>
-                <VisualState x:Name="Checked"><VisualState.Setters><Setter Target="On.Opacity" Value="1"/><Setter Target="Line.BorderBrush" Value="{StaticResource AccentBrush}"/><Setter Target="Cp.Foreground" Value="{StaticResource SelectedTextBrush}"/></VisualState.Setters></VisualState>
-                <VisualState x:Name="CheckedPointerOver"><VisualState.Setters><Setter Target="On.Opacity" Value="1"/><Setter Target="On.Background" Value="{StaticResource AccentTintStrongBrush}"/><Setter Target="Line.BorderBrush" Value="{StaticResource AccentBrush}"/><Setter Target="Cp.Foreground" Value="{StaticResource SelectedTextBrush}"/></VisualState.Setters></VisualState>
-                <VisualState x:Name="CheckedPressed"><VisualState.Setters><Setter Target="On.Opacity" Value="1"/><Setter Target="On.Background" Value="{StaticResource AccentTintStrongBrush}"/><Setter Target="Line.BorderBrush" Value="{StaticResource AccentBrush}"/><Setter Target="Cp.Foreground" Value="{StaticResource SelectedTextBrush}"/></VisualState.Setters></VisualState>
-                <VisualState x:Name="CheckedDisabled"><VisualState.Setters><Setter Target="On.Opacity" Value="1"/><Setter Target="Root.Opacity" Value="0.4"/><Setter Target="Line.BorderBrush" Value="{StaticResource AccentBrush}"/><Setter Target="Cp.Foreground" Value="{StaticResource SelectedTextBrush}"/></VisualState.Setters></VisualState>
+                <VisualState x:Name="Checked"><Storyboard><DoubleAnimation Storyboard.TargetName="On" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/><DoubleAnimation Storyboard.TargetName="Halo" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/></Storyboard><VisualState.Setters><Setter Target="Line.BorderBrush" Value="{ThemeResource ToneEdge}"/><Setter Target="Cp.Foreground" Value="{ThemeResource ToneText}"/></VisualState.Setters></VisualState>
+                <VisualState x:Name="CheckedPointerOver"><Storyboard><DoubleAnimation Storyboard.TargetName="On" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/><DoubleAnimation Storyboard.TargetName="Halo" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/><DoubleAnimation Storyboard.TargetName="Lift" Storyboard.TargetProperty="Y" To="-1" Duration="0:0:0.15"/></Storyboard><VisualState.Setters><Setter Target="On.Background" Value="{ThemeResource ToneFillStrong}"/><Setter Target="Line.BorderBrush" Value="{ThemeResource ToneEdge}"/><Setter Target="Cp.Foreground" Value="{ThemeResource ToneText}"/></VisualState.Setters></VisualState>
+                <VisualState x:Name="CheckedPressed"><Storyboard><DoubleAnimation Storyboard.TargetName="On" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/><DoubleAnimation Storyboard.TargetName="Halo" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/></Storyboard><VisualState.Setters><Setter Target="On.Background" Value="{ThemeResource ToneFillStrong}"/><Setter Target="Line.BorderBrush" Value="{ThemeResource ToneEdge}"/><Setter Target="Cp.Foreground" Value="{ThemeResource ToneText}"/></VisualState.Setters></VisualState>
+                <VisualState x:Name="CheckedDisabled"><Storyboard><DoubleAnimation Storyboard.TargetName="On" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/></Storyboard><VisualState.Setters><Setter Target="Root.Opacity" Value="0.4"/><Setter Target="Line.BorderBrush" Value="{ThemeResource ToneEdge}"/><Setter Target="Cp.Foreground" Value="{ThemeResource ToneText}"/></VisualState.Setters></VisualState>
               </VisualStateGroup>
             </VisualStateManager.VisualStateGroups>
           </Grid>
@@ -241,7 +290,7 @@
     <Setter Property="Width" Value="28"/>
     <Setter Property="Height" Value="28"/>
     <Setter Property="Padding" Value="0"/>
-    <Setter Property="CornerRadius" Value="6"/>
+    <Setter Property="CornerRadius" Value="8"/>
     <Setter Property="Background" Value="Transparent"/>
     <Setter Property="UseSystemFocusVisuals" Value="True"/>
     <Setter Property="Template">
@@ -252,9 +301,10 @@
             <ContentPresenter x:Name="Cp" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Padding="{TemplateBinding Padding}" Foreground="{StaticResource GlassTextPrimaryBrush}"/>
             <VisualStateManager.VisualStateGroups>
               <VisualStateGroup x:Name="CommonStates">
+                <VisualStateGroup.Transitions><VisualTransition GeneratedDuration="0:0:0.15"/></VisualStateGroup.Transitions>
                 <VisualState x:Name="Normal"/>
-                <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Hl.Opacity" Value="1"/></VisualState.Setters></VisualState>
-                <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="Hl.Opacity" Value="1"/><Setter Target="Hl.Background" Value="{StaticResource GlassHighlightBrush}"/></VisualState.Setters></VisualState>
+                <VisualState x:Name="PointerOver"><Storyboard><DoubleAnimation Storyboard.TargetName="Hl" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/></Storyboard></VisualState>
+                <VisualState x:Name="Pressed"><Storyboard><DoubleAnimation Storyboard.TargetName="Hl" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/></Storyboard><VisualState.Setters><Setter Target="Hl.Background" Value="{StaticResource GlassHighlightBrush}"/></VisualState.Setters></VisualState>
                 <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="Cp.Opacity" Value="0.3"/></VisualState.Setters></VisualState>
               </VisualStateGroup>
             </VisualStateManager.VisualStateGroups>
@@ -264,14 +314,14 @@
     </Setter>
   </Style>
 
-  <!-- A sidebar row (32 px): a clear hover fill, and when chosen a solid accent tint with accent-coloured text. -->
+  <!-- A sidebar row (32 px): a clear hover fill, and when chosen a tinted fill in its own colour with readable text and a faint halo. -->
   <Style x:Key="RailItem" TargetType="ToggleButton">
     <Setter Property="HorizontalAlignment" Value="Stretch"/>
     <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
     <Setter Property="Padding" Value="10,0"/>
     <Setter Property="MinHeight" Value="32"/>
     <Setter Property="Height" Value="32"/>
-    <Setter Property="CornerRadius" Value="6"/>
+    <Setter Property="CornerRadius" Value="8"/>
     <Setter Property="FontSize" Value="13"/>
     <Setter Property="Foreground" Value="{StaticResource GlassTextPrimaryBrush}"/>
     <Setter Property="UseSystemFocusVisuals" Value="True"/>
@@ -279,23 +329,35 @@
       <Setter.Value>
         <ControlTemplate TargetType="ToggleButton">
           <Grid MinHeight="{TemplateBinding MinHeight}" Background="Transparent">
+            <Border x:Name="Halo" Margin="-18,-10" Background="{ThemeResource ToneGlow}" IsHitTestVisible="False" Opacity="0"/>
             <Border x:Name="Hl" Background="{StaticResource GlassHoverSoftBrush}" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0"/>
-            <Border x:Name="On" Background="{StaticResource SelectedFillBrush}" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0"/>
+            <Border x:Name="On" Background="{ThemeResource ToneFill}" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0"/>
+            <Border x:Name="Line" BorderBrush="{ThemeResource ToneEdge}" BorderThickness="1" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0"/>
             <ContentPresenter x:Name="Cp" Padding="{TemplateBinding Padding}" HorizontalContentAlignment="Stretch" VerticalAlignment="Center" Foreground="{TemplateBinding Foreground}"/>
             <VisualStateManager.VisualStateGroups>
               <VisualStateGroup x:Name="CommonStates">
+                <VisualStateGroup.Transitions><VisualTransition GeneratedDuration="0:0:0.15"/></VisualStateGroup.Transitions>
                 <VisualState x:Name="Normal"/>
-                <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Hl.Opacity" Value="1"/></VisualState.Setters></VisualState>
-                <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="Hl.Opacity" Value="1"/><Setter Target="Hl.Background" Value="{StaticResource GlassHighlightBrush}"/></VisualState.Setters></VisualState>
-                <VisualState x:Name="Checked"><VisualState.Setters><Setter Target="On.Opacity" Value="1"/><Setter Target="Cp.Foreground" Value="{StaticResource SelectedTextBrush}"/></VisualState.Setters></VisualState>
-                <VisualState x:Name="CheckedPointerOver"><VisualState.Setters><Setter Target="On.Opacity" Value="1"/><Setter Target="On.Background" Value="{StaticResource AccentTintStrongBrush}"/><Setter Target="Cp.Foreground" Value="{StaticResource SelectedTextBrush}"/></VisualState.Setters></VisualState>
-                <VisualState x:Name="CheckedPressed"><VisualState.Setters><Setter Target="On.Opacity" Value="1"/><Setter Target="On.Background" Value="{StaticResource AccentTintStrongBrush}"/><Setter Target="Cp.Foreground" Value="{StaticResource SelectedTextBrush}"/></VisualState.Setters></VisualState>
+                <VisualState x:Name="PointerOver"><Storyboard><DoubleAnimation Storyboard.TargetName="Hl" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/></Storyboard></VisualState>
+                <VisualState x:Name="Pressed"><Storyboard><DoubleAnimation Storyboard.TargetName="Hl" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/></Storyboard><VisualState.Setters><Setter Target="Hl.Background" Value="{StaticResource GlassHighlightBrush}"/></VisualState.Setters></VisualState>
+                <VisualState x:Name="Checked"><Storyboard><DoubleAnimation Storyboard.TargetName="On" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/><DoubleAnimation Storyboard.TargetName="Halo" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/><DoubleAnimation Storyboard.TargetName="Line" Storyboard.TargetProperty="Opacity" To="0.7" Duration="0:0:0.15"/></Storyboard><VisualState.Setters><Setter Target="Cp.Foreground" Value="{ThemeResource ToneText}"/></VisualState.Setters></VisualState>
+                <VisualState x:Name="CheckedPointerOver"><Storyboard><DoubleAnimation Storyboard.TargetName="On" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/><DoubleAnimation Storyboard.TargetName="Halo" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/><DoubleAnimation Storyboard.TargetName="Line" Storyboard.TargetProperty="Opacity" To="0.7" Duration="0:0:0.15"/></Storyboard><VisualState.Setters><Setter Target="On.Background" Value="{ThemeResource ToneFillStrong}"/><Setter Target="Cp.Foreground" Value="{ThemeResource ToneText}"/></VisualState.Setters></VisualState>
+                <VisualState x:Name="CheckedPressed"><Storyboard><DoubleAnimation Storyboard.TargetName="On" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/><DoubleAnimation Storyboard.TargetName="Halo" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/><DoubleAnimation Storyboard.TargetName="Line" Storyboard.TargetProperty="Opacity" To="0.7" Duration="0:0:0.15"/></Storyboard><VisualState.Setters><Setter Target="On.Background" Value="{ThemeResource ToneFillStrong}"/><Setter Target="Cp.Foreground" Value="{ThemeResource ToneText}"/></VisualState.Setters></VisualState>
               </VisualStateGroup>
             </VisualStateManager.VisualStateGroups>
           </Grid>
         </ControlTemplate>
       </Setter.Value>
     </Setter>
+  </Style>
+
+  <!-- The flyouts (Filters, the "+N more" lists): frosted glass, a light edge, radius 12. -->
+  <Style x:Key="GlassFlyout" TargetType="FlyoutPresenter">
+    <Setter Property="Background" Value="{StaticResource PopGlassBrush}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource GlassEdgeBrush}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="CornerRadius" Value="12"/>
+    <Setter Property="Padding" Value="8"/>
   </Style>
 
   <!-- A settings row: label and helper text on the left, the control on the right. -->
