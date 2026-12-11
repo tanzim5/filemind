@@ -21,6 +21,7 @@ public sealed partial class SetupPage : Page
         Stage.Children.Insert(0, Hero.Backdrop(true));
         Centre.Children.Insert(0, Hero.Mark(112));
         Centre.Margin = new Thickness(0, 0, 0, 40);
+        Unloaded += (_, _) => Bar.IsIndeterminate = false;
         Loaded += (_, _) => { Anim.In(Centre, 400, 10); };
     }
 

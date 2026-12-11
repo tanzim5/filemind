@@ -23,6 +23,13 @@ public sealed record LibraryRequest(FileQuery Query, string Title, List<(string 
 
 public sealed record ViewerRequest(FileItem Item, IReadOnlyList<FileItem> Siblings, double? StartAt = null, double? EndAt = null);
 
+public sealed record LibraryState(FileQuery Q, List<(string Label, string Query)> Tags, int Similar, string SimilarName, string? ImagePath, string Title)
+{
+    public string Key => Q.ToQueryString(1, 0) + "|" + string.Join("+", Tags.Select(t => t.Query)) + "|" + Similar + "|" + ImagePath + "|" + Title + "|" + string.Join(",", Q.SoftChips);
+    public static LibraryState Home(string sort) => new(new FileQuery { Sort = sort }, [], 0, "", null, "");
+    public static LibraryState From(LibraryRequest r) => new(r.Query.Clone(), r.Tags is { } tags ? [.. tags] : [], r.Similar, r.SimilarName, null, r.Title);
+}
+
 public sealed partial class LibraryPage : Page
 {
     private const int PageSize = 200;
@@ -30,11 +37,50 @@ public sealed partial class LibraryPage : Page
     /// <summary>Set by the shell or another page right before navigating here.</summary>
     public static LibraryRequest? Request { get; set; }
 
-    private sealed record NavState(FileQuery Q, List<(string Label, string Query)> Tags, int Similar, string SimilarName, string? ImagePath, string Title);
-
     private readonly ObservableCollection<TileVm> _tiles = [];
     private readonly HashSet<int> _sel = [];
-    private readonly Stack<NavState> _back = new(), _fwd = new();
+    private (LibraryState? State, double Scroll)? _wanted;
+    private string _shownKey = "";
+    private double _pendingScroll = -1;
+    public void DevScroll() => ScrollTo(1800);
+    public double ScrollOffset => TileScroll.VerticalOffset;
+    public string CurrentSort => _q.Sort;
+
+    public void Present(LibraryState? state, double scroll)
+    {
+        _wanted = (state, scroll);
+        if (_ready && IsLoaded) _ = ApplyWantedAsync(false);
+    }
+
+    private async Task ApplyWantedAsync(bool force)
+    {
+        if (_wanted is not { } wanted) { if (force) await ReloadAsync(); return; }
+        _wanted = null;
+        if (wanted.State is { Tags.Count: 0, Similar: 0, ImagePath: null } home && !home.Q.IsNarrowed) SearchBox.Text = "";
+        if (wanted.State is { } state && (force || state.Key != _shownKey))
+        {
+            Restore(state);
+            _pendingScroll = wanted.Scroll;
+            await ReloadAsync();
+        }
+        else if (force) { _pendingScroll = wanted.Scroll; await ReloadAsync(); }
+        else ScrollTo(wanted.Scroll);
+    }
+
+    private void ScrollTo(double y) => TileScroll.ChangeView(null, y, null, true);
+
+    private void RestoreScroll()
+    {
+        if (_pendingScroll < 0) return;
+        if (_pendingScroll <= 1) { _pendingScroll = -1; ScrollTo(0); return; }
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (_pendingScroll < 0) return;
+            TileScroll.UpdateLayout();
+            if (TileScroll.ScrollableHeight >= _pendingScroll || !_more) { ScrollTo(Math.Min(_pendingScroll, TileScroll.ScrollableHeight)); _pendingScroll = -1; }
+            else _ = LoadMoreAsync(_cts.Token);
+        });
+    }
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(1200) };
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(2.6) };
     private readonly DispatcherTimer _detailDebounce = new() { Interval = TimeSpan.FromMilliseconds(450) };
@@ -75,7 +121,7 @@ public sealed partial class LibraryPage : Page
         _filtersStack.Children.Clear();
         var byKey = new Dictionary<string, UIElement>
         {
-            ["types"] = SecTypes, ["labels"] = SecLabels, ["spaces"] = SecSpaces, ["sources"] = SecSources,
+            ["types"] = SecTypes, ["spaces"] = SecSpaces, ["sources"] = SecSources,
             ["refine"] = SecDetails, ["colours"] = SecColours, ["moods"] = SecMoods, ["folders"] = SecFolders,
         };
         // The slim sidebar keeps what you reach for all the time; the detailed filters live in the Filters panel.
@@ -84,13 +130,13 @@ public sealed partial class LibraryPage : Page
             byKey[key].Visibility = Visibility.Visible;
             SectionStack.Children.Add(byKey[key]);
         }
-        FiltersBtn.Visibility = Classic ? Visibility.Collapsed : Visibility.Visible;
-        if (Classic) return;
+        FiltersBtn.Visibility = Visibility.Visible;
         var media = new ToggleSwitch { Header = "Only pictures and videos on All", IsOn = FileQuery.DefaultMediaOnly, OnContent = "", OffContent = "" };
         media.Toggled += async (_, _) =>
         {
             if (media.IsOn == FileQuery.DefaultMediaOnly) return;
             FileQuery.DefaultMediaOnly = media.IsOn; Settings.OnlyPicturesVideos = media.IsOn; Settings.Save(AppRuntime.Current.Paths);
+            _shownKey = "";
             await GoAsync(() => { });
         };
         _filtersStack.Children.Add(media);
@@ -99,10 +145,11 @@ public sealed partial class LibraryPage : Page
             byKey[key].Visibility = Visibility.Visible;
             _filtersStack.Children.Add(byKey[key]);
         }
+        SecLabels.Visibility = Visibility.Visible;
+        _filtersStack.Children.Add(SecLabels);
     }
 
     /// <summary>The older layout: every section in the left sidebar, no Filters button.</summary>
-    public static bool Classic => AppRuntime.Current.Settings.SidebarStyle == "classic";
 
     // The detailed filters (Refine, Colours, Looks & moods, Folders) open from the Filters button in the toolbar.
     private readonly StackPanel _filtersStack = new() { Spacing = 18, Padding = new Thickness(4, 4, 8, 8), Width = 340 };
@@ -114,20 +161,14 @@ public sealed partial class LibraryPage : Page
     }
 
     /// <summary>How many of the Filters-panel filters are on: Refine choices, a colour, a folder.</summary>
-    private int FilterCount() => _q.DetailFilters().Count + (_q.Color is not null ? 1 : 0) + (_q.Near is not null ? 1 : 0) + (_q.Root is not null ? 1 : 0);
+    private int FilterCount() => _q.DetailFilters().Count + (_q.Color is not null ? 1 : 0) + (_q.Near is not null ? 1 : 0) + (_q.Root is not null ? 1 : 0) + (_q.Tag is null ? 0 : 1) + ActiveLabels().Count;
 
     /// <summary>The sidebar sections in the default order, with their names for Settings.</summary>
-    public static (string Key, string Name)[] SidebarSections => Classic ? AllSections : BarSections;
+    public static (string Key, string Name)[] SidebarSections => BarSections;
 
     private static readonly (string Key, string Name)[] BarSections =
     [
-        ("types", "File types"), ("labels", "Labels"), ("sources", "Sources"), ("spaces", "Spaces"),
-    ];
-
-    private static readonly (string Key, string Name)[] AllSections =
-    [
-        ("types", "File types"), ("labels", "Labels"), ("spaces", "Spaces"), ("sources", "Sources"),
-        ("refine", "Refine"), ("colours", "Colours"), ("moods", "Looks & moods"), ("folders", "Folders"),
+        ("types", "File types"), ("sources", "Sources"), ("spaces", "Spaces"),
     ];
 
     /// <summary>The order chosen in Settings; sections it doesn't mention keep their default place after it.</summary>
@@ -212,6 +253,7 @@ public sealed partial class LibraryPage : Page
             MakeCollapsible(sec, key);
         Current = this;
         KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
+        SideScroll.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(() => FitSidebar(true));
         BuildFiltersFlyout();
         ApplySections();
         ApplySurface();
@@ -222,8 +264,6 @@ public sealed partial class LibraryPage : Page
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); Toast.IsOpen = false; };
         _detailDebounce.Tick += async (_, _) => { _detailDebounce.Stop(); await ApplyDetailFieldsAsync(); };
 
-        AddAccelerator(VirtualKey.Left, VirtualKeyModifiers.Menu, async () => await GoBackAsync(), true);
-        AddAccelerator(VirtualKey.Right, VirtualKeyModifiers.Menu, async () => await GoForwardAsync(), true);
         AddAccelerator(VirtualKey.A, VirtualKeyModifiers.Control, async () => await SelectAllAsync(), false);
         AddAccelerator(VirtualKey.F, VirtualKeyModifiers.Control, () => { SearchBox.Focus(FocusState.Programmatic); return Task.CompletedTask; }, true);
         // Single keys (never while typing in a box): / search, F favourite, 1-7 colour label, 0 no label for the selected files.
@@ -252,26 +292,25 @@ public sealed partial class LibraryPage : Page
         App.Window?.SetSidebar(FilterPanel);
 
         NavigationCacheMode = NavigationCacheMode.Required;
+        ToolbarRow.SizeChanged += (_, _) => App.Window?.RefreshTitleRegions();
         Loaded += async (_, _) =>
         {
             App.Window?.SetActions(null);
             App.Window?.SetCenter(ToolbarRow);
-            ToolbarRow.SizeChanged += (_, _) => App.Window?.RefreshTitleRegions();      // the mic button must stay clickable when the bar changes size
             PushTitle();
             App.Window?.SyncNav();
             if (_cts.IsCancellationRequested) _cts = new CancellationTokenSource();
             if (AppRuntime.Current.Api is null) { SeedFromSnapshot(); return; }   // launch: the engine is still starting, show the last view
             _timer.Start();
-            if (_ready) return;          // coming back from the viewer: everything is exactly where it was
+            if (_ready) { await ApplyWantedAsync(false); return; }
             _ready = true;
-            ApplyRequest();
             await RefreshFacetsAsync();
-            await ReloadAsync();
+            await ApplyWantedAsync(true);
         };
-        Unloaded += (_, _) => { _timer.Stop(); _cts.Cancel(); };
+        Unloaded += (_, _) => { _timer.Stop(); if (_loading) _shownKey = ""; _cts.Cancel(); };
     }
 
-    private bool _ready, _pending, _fromSnapshot;
+    private bool _ready, _fromSnapshot;
 
     /// <summary>The last launch's first page, shown until the engine has started (see MainWindow.BootAsync).</summary>
     public static LibrarySnapshot? Seed { get; set; }
@@ -293,9 +332,8 @@ public sealed partial class LibraryPage : Page
         if (_ready) return;
         _timer.Start();
         _ready = true;
-        ApplyRequest();
         await RefreshFacetsAsync();
-        await ReloadAsync();
+        await ApplyWantedAsync(true);
     }
 
     private void SaveSnapshot(List<FileItem> items)
@@ -314,57 +352,11 @@ public sealed partial class LibraryPage : Page
     private void UpdateInsets()
     {
         var strip = SuggestStrip.Visibility == Visibility.Visible ? SuggestStrip.ActualHeight + 8 : 0;
-        if (MomentStrip.Visibility == Visibility.Visible) strip = Math.Max(strip, MomentStrip.ActualHeight + 8);
-        SuggestStrip.Margin = MomentStrip.Margin = new Thickness(0, _bandH + 4, 0, 0);
+        SuggestStrip.Margin = new Thickness(0, _bandH + 4, 0, 0);
         TileRepeater.Margin = new Thickness(0, _bandH + 4 + strip, 0, 24);
     }
 
     private void SuggestStrip_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateInsets();
-
-    private int _momentGen;
-
-    /// <summary>For a text search: also look inside the analysed videos and sounds, and offer the best moments above the results.</summary>
-    private async Task ShowMomentsAsync(IReadOnlyList<string> words)
-    {
-        var gen = ++_momentGen;
-        var text = string.Join(" ", words.Where(w => !w.StartsWith("voice:")));
-        if (text.Trim().Length < 2) { HideMoments(); return; }
-        List<MomentHit> hits;
-        try { hits = await Api.SearchMomentsAsync(text, 24); }
-        catch (Exception ex) { App.Log("moments", ex, null); return; }
-        if (gen != _momentGen) return;
-        // Only the clearly best ones: close to the strongest match, one or two per file.
-        var best = hits.Count > 0 ? hits.Max(h => h.Score) : 0;
-        var shown = hits.Where(h => best >= 0.15 && h.Score >= best * 0.85).GroupBy(h => h.FileId).SelectMany(g => g.Take(2)).Take(12).ToList();
-        if (shown.Count == 0) { HideMoments(); return; }
-        MomentRow.Children.Clear();
-        foreach (var m in shown) MomentRow.Children.Add(MomentCard(m));
-        MomentNote.Text = $"{shown.Count} found";
-        MomentStrip.Visibility = Visibility.Visible;
-        UpdateInsets();
-    }
-
-    private void HideMoments()
-    {
-        _momentGen++;
-        MomentRow.Children.Clear();
-        MomentStrip.Visibility = Visibility.Collapsed;
-        UpdateInsets();
-    }
-
-    private FrameworkElement MomentCard(MomentHit m)
-    {
-        var mid = (m.Start + m.End) / 2;
-        var img = new Grid { Width = 190, Height = 110, CornerRadius = new CornerRadius(6), Background = Ui.Brush("GlassFillBrush") };
-        img.Children.Add(new Image { Source = new BitmapImage(Api.MomentFrameUri(m.FileId, mid)) { DecodePixelWidth = 380 }, Stretch = Stretch.UniformToFill });
-        img.Children.Add(new Border { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(6), Padding = new Thickness(6, 1, 6, 1), CornerRadius = new CornerRadius(4), Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xB0, 0, 0, 0)), Child = new TextBlock { Text = m.TimeText, FontSize = 11, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White) } });
-        var card = new StackPanel { Spacing = 5, Width = 190, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
-        card.Children.Add(img);
-        card.Children.Add(new TextBlock { Text = m.File.Name, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis });
-        card.Tapped += (_, _) => Frame.Navigate(typeof(ViewerPage), new ViewerRequest(m.File, [m.File], m.Start, m.End));
-        ToolTipService.SetToolTip(card, "Open at this moment");
-        return card;
-    }
 
     private void TopBand_SizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -373,29 +365,6 @@ public sealed partial class LibraryPage : Page
         UpdateInsets();
         Detail.Margin = new Thickness(16, h + 4, 0, 16);
         Toast.Margin = new Thickness(0, h + 8, 0, 0);
-    }
-
-    protected override async void OnNavigatedTo(NavigationEventArgs e)
-    {
-        base.OnNavigatedTo(e);
-        await ShowAgainAsync();
-    }
-
-    /// <summary>Called whenever the Library is brought to the front: applies a waiting request or a filter chosen from the sidebar.</summary>
-    public async Task ShowAgainAsync()
-    {
-        if (_ready && Request is not null)
-        {
-            _back.Push(Snapshot());
-            ApplyRequest();
-            await ReloadAsync();
-        }
-        else if (_ready && _pending)
-        {
-            _pending = false;
-            if (_cts.IsCancellationRequested) _cts = new CancellationTokenSource();
-            await ReloadAsync();
-        }
     }
 
     private void AddAccelerator(VirtualKey key, VirtualKeyModifiers mods, Func<Task> action, bool evenInTextBox)
@@ -413,17 +382,6 @@ public sealed partial class LibraryPage : Page
     }
 
     private static TileMode ParseMode(string s) => s switch { "rows" => TileMode.Rows, "contact" => TileMode.Contact, "story" => TileMode.Story, _ => TileMode.Masonry };
-
-    private void ApplyRequest()
-    {
-        if (Request is not { } r) return;
-        Request = null;
-        _q = r.Query.Clone();
-        _tags = r.Tags ?? [];
-        _title = r.Title;
-        _similarTo = r.Similar; _similarName = r.SimilarName; _imagePath = null;
-        SyncDetailFields();
-    }
 
     /// <summary>Fills the sidebar's filters without showing the page (the shell builds the Library first, even for another page).</summary>
     public async Task PrimeAsync() { if (!_ready) await RefreshFacetsAsync(); }
@@ -451,6 +409,7 @@ public sealed partial class LibraryPage : Page
     {
         _cts.Cancel();
         _cts = new CancellationTokenSource();
+        _shownKey = Snapshot().Key;
         if (!_fromSnapshot) _tiles.Clear();      // snapshot tiles stay until the live page replaces them
         _offset = 0;
         _more = true;
@@ -560,7 +519,6 @@ public sealed partial class LibraryPage : Page
     {
         if (_loading || !_more) return;
         _loading = true;
-        if (_offset == 0 && _tags.Count == 0) HideMoments();
         Busy.IsActive = _tiles.Count == 0;
         try
         {
@@ -579,7 +537,6 @@ public sealed partial class LibraryPage : Page
             {
                 items = await Api.SearchAsync(_tags.Select(t => t.Query), _q, PageSize, _offset, ct);
                 _more = items.Count == PageSize;
-                if (_offset == 0) _ = ShowMomentsAsync(_tags.Select(t => t.Query).ToList());
             }
             else
             {
@@ -610,7 +567,7 @@ public sealed partial class LibraryPage : Page
         }
         finally
         {
-            if (!ct.IsCancellationRequested) { _loading = false; Busy.IsActive = false; }
+            if (!ct.IsCancellationRequested) { _loading = false; Busy.IsActive = false; RestoreScroll(); }
         }
     }
 
@@ -750,43 +707,21 @@ public sealed partial class LibraryPage : Page
     }
 
     // ------------------------------------------------------------------ navigation (back / forward)
-    private NavState Snapshot() => new(_q.Clone(), [.. _tags], _similarTo, _similarName, _imagePath, _title);
+    private LibraryState Snapshot() => new(_q.Clone(), [.. _tags], _similarTo, _similarName, _imagePath, _title);
 
-    private void Restore(NavState s)
+    private void Restore(LibraryState s)
     {
         _q = s.Q.Clone(); _tags = [.. s.Tags]; _similarTo = s.Similar; _similarName = s.SimilarName; _imagePath = s.ImagePath; _title = s.Title;
         SyncDetailFields();
     }
 
-    /// <summary>Every change of what the library shows goes through here so Back and Forward work.</summary>
+    /// <summary>Every change of the Library view becomes a place in the app's history.</summary>
     private async Task GoAsync(Action change)
     {
-        if (App.Window is { } w && !IsLoaded) { _back.Push(Snapshot()); _fwd.Clear(); change(); _pending = true; w.EnsureLibrary(); return; }
-        _back.Push(Snapshot());
-        _fwd.Clear();
         change();
-        await ReloadAsync();
-    }
-
-    public bool CanStepBack => _back.Count > 0;
-    public bool CanStepForward => _fwd.Count > 0;
-    public Task StepBackAsync() => GoBackAsync();
-    public Task StepForwardAsync() => GoForwardAsync();
-
-    private async Task GoBackAsync()
-    {
-        if (_back.Count == 0) return;
-        _fwd.Push(Snapshot());
-        Restore(_back.Pop());
-        await ReloadAsync();
-    }
-
-    private async Task GoForwardAsync()
-    {
-        if (_fwd.Count == 0) return;
-        _back.Push(Snapshot());
-        Restore(_fwd.Pop());
-        await ReloadAsync();
+        if (_tags.Count == 0) _q.ClearSoft();
+        if (App.Window is { } window) window.GoLibrary(Snapshot());
+        else await ReloadAsync();
     }
 
     // ------------------------------------------------------------------ search
@@ -867,6 +802,19 @@ public sealed partial class LibraryPage : Page
             label.Children.Add(new LineIcon { Kind = "close", Size = 11 });
             var b = new Button { Content = label, Style = Ui.Style("GlassButton"), Padding = new Thickness(10, 3, 10, 3), CornerRadius = new CornerRadius(5), Background = Ui.Brush("AccentTintBrush") };
             b.Click += async (_, _) => await GoAsync(() => _tags.RemoveAt(index));
+            QueryTags.Children.Add(b);
+        }
+        // Soft hints ("Around March") only rank text results, so they belong to a text search; they look quieter than a filter: an outline, no fill.
+        if (_tags.Count == 0 && _q.Soft is not null) _q.ClearSoft();
+        foreach (var soft in _q.SoftChips)
+        {
+            var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            label.Children.Add(new TextBlock { Text = soft, FontSize = 12, MaxWidth = 160, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
+            label.Children.Add(new LineIcon { Kind = "close", Size = 10, Foreground = Ui.Brush("GlassTextTertiaryBrush") });
+            var b = new Button { Content = label, Style = Ui.Style("GlassButton"), Padding = new Thickness(10, 3, 10, 3), CornerRadius = new CornerRadius(5), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+            ToolTipService.SetToolTip(b, "A hint: matches that fit rank higher, nothing is left out. Click to remove.");
+            AutomationProperties.SetName(b, soft + ", a hint. Remove");
+            b.Click += async (_, _) => await GoAsync(() => _q.ClearSoft());
             QueryTags.Children.Add(b);
         }
     }
@@ -1008,7 +956,6 @@ public sealed partial class LibraryPage : Page
         await GoAsync(() => _q.Sort = sort);
     }
 
-    private bool _allSources;
 
     private void Layout_Click(object sender, RoutedEventArgs e)
     {
@@ -1146,25 +1093,64 @@ public sealed partial class LibraryPage : Page
         return new SolidColorBrush(Color.FromArgb(Convert.ToByte(hex[..2], 16), Convert.ToByte(hex[2..4], 16), Convert.ToByte(hex[4..6], 16), Convert.ToByte(hex[6..8], 16)));
     }
 
-    private bool _spacesAll;
+    private int _sideRows = 3;
 
     /// <summary>The Sources chips: the sources in view, the active one first, six at first.</summary>
     private void BuildSourceChips()
     {
         var srcAll = _sources.Where(x => x.Count > 0 || _q.Source == x.Key).OrderByDescending(x => x.Key == _q.Source).ThenByDescending(x => x.Count).ToList();
-        var srcShown = _allSources ? srcAll : srcAll.Take(6).ToList();
+        var srcShown = srcAll.Take(_sideRows * 2).ToList();
         var srcChips = srcShown.Select(x =>
             Chip(x.Label, _q.Source == x.Key, () => GoAsync(() => { _q.Source = _q.Source == x.Key ? null : x.Key; _title = ""; }), x.Color, x.Count, x.Label)).ToList();
-        if (srcAll.Count > 6)
+        if (srcAll.Count > srcShown.Count)
         {
-            var more = new HyperlinkButton { Content = _allSources ? "Show fewer" : $"+{srcAll.Count - 6} more", FontSize = 12, Padding = new Thickness(6, 4, 6, 4) };
-            more.Click += (_, _) => { _allSources = !_allSources; RebuildPanels(); };
+            var more = new HyperlinkButton { Content = $"+{srcAll.Count - srcShown.Count} more", FontSize = 12, Padding = new Thickness(6, 4, 6, 4) };
+            var rest = new StackPanel { Spacing = 5, Width = 240 };
+            foreach (var source in srcAll.Skip(srcShown.Count)) rest.Children.Add(Chip(source.Label, _q.Source == source.Key, () => GoAsync(() => { _q.Source = _q.Source == source.Key ? null : source.Key; _title = ""; }), source.Color, source.Count, source.Label));
+            var flyout = new Flyout { Content = new ScrollViewer { Content = rest, MaxHeight = 450 } };
+            more.Click += (_, _) => flyout.ShowAt(more);
             srcChips.Add(more);
         }
         var byName = new HyperlinkButton { FontSize = 12, Padding = new Thickness(6, 4, 6, 4), Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { new LineIcon { Kind = "text", Size = 12 }, new TextBlock { Text = "By file name" } } } };
         byName.Click += NameGroups_Click;
         srcChips.Add(byName);
         SourceChips.ItemsSource = srcChips;
+    }
+
+    private void BuildSpaceList()
+    {
+        SpaceList.Children.Clear();
+        var shownSpaces = _projects.OrderByDescending(p => p.Id == _q.Project).Take(_sideRows).ToList();
+        var hiddenSpaces = _projects.Count - shownSpaces.Count;
+        foreach (var p in shownSpaces)
+        {
+            var sp = p;
+            SpaceList.Children.Add(SpaceRow(sp.Name, SpaceRing(sp.Id), sp.Count.ToString("N0"), _q.Project == sp.Id, () => GoAsync(() => { _q.Project = _q.Project == sp.Id ? null : sp.Id; _title = ""; })));
+        }
+        if (hiddenSpaces > 0)
+        {
+            var more = new HyperlinkButton { Padding = new Thickness(8, 2, 8, 2), FontSize = 12, Content = $"+{hiddenSpaces:N0} more" };
+            var rest = new StackPanel { Spacing = 2, Width = 240 };
+            foreach (var sp in _projects.Except(shownSpaces)) rest.Children.Add(SpaceRow(sp.Name, SpaceRing(sp.Id), sp.Count.ToString("N0"), _q.Project == sp.Id, () => GoAsync(() => { _q.Project = _q.Project == sp.Id ? null : sp.Id; _title = ""; })));
+            var flyout = new Flyout { Content = new ScrollViewer { Content = rest, MaxHeight = 450 } };
+            more.Click += (_, _) => flyout.ShowAt(more);
+            SpaceList.Children.Add(more);
+        }
+        SpaceList.Children.Add(SpaceRow("Unsorted", null, null, _q.Unassigned, () => GoAsync(() => { _q.Unassigned = !_q.Unassigned; _title = ""; })));
+
+    }
+
+    private void FitSidebar(bool reset)
+    {
+        if (SideScroll.ViewportHeight <= 0 || SectionStack.ActualHeight <= 0) return;
+        if (reset && _sideRows < 3) { _sideRows = 3; BuildSourceChips(); BuildSpaceList(); }
+        for (var i = 0; i < 3; i++)
+        {
+            SectionStack.UpdateLayout();
+            if (SectionStack.ActualHeight <= SideScroll.ViewportHeight + 1 || _sideRows <= 1) break;
+            _sideRows--;
+            BuildSourceChips(); BuildSpaceList();
+        }
     }
 
     private void RebuildPanels()
@@ -1211,22 +1197,8 @@ public sealed partial class LibraryPage : Page
 
             BuildSourceChips();
 
-            SpaceList.Children.Clear();
-            var hiddenSpaces = 0;
-            var shownSpaces = _projects.Select((p, i) => (p, i)).Where(x => _spacesAll || x.i < 5 || x.p.Id == _q.Project).Select(x => x.p).ToList();
-            hiddenSpaces = _projects.Count - shownSpaces.Count;
-            foreach (var p in shownSpaces)
-            {
-                var sp = p;
-                SpaceList.Children.Add(SpaceRow(sp.Name, SpaceRing(sp.Id), sp.Count.ToString("N0"), _q.Project == sp.Id, () => GoAsync(() => { _q.Project = _q.Project == sp.Id ? null : sp.Id; _title = ""; })));
-            }
-            if (hiddenSpaces > 0 || (_spacesAll && _projects.Count > 5))
-            {
-                var more = new HyperlinkButton { Padding = new Thickness(8, 2, 8, 2), FontSize = 12, Content = _spacesAll ? "Show fewer" : $"Show {hiddenSpaces:N0} more" };
-                more.Click += (_, _) => { _spacesAll = !_spacesAll; RebuildPanels(); };
-                SpaceList.Children.Add(more);
-            }
-            SpaceList.Children.Add(SpaceRow("Unsorted", null, null, _q.Unassigned, () => GoAsync(() => { _q.Unassigned = !_q.Unassigned; _title = ""; })));
+            BuildSpaceList();
+            DispatcherQueue.TryEnqueue(() => FitSidebar(false));
 
             // spaces picker in the action bar
             var picked = (SpacePick.SelectedItem as ComboBoxItem)?.Tag;
@@ -1508,7 +1480,7 @@ public sealed partial class LibraryPage : Page
             var found = await Api.GetSourcesAsync(scope.Where(kv => kv.Value is not null && kv.Key != "source").ToDictionary(kv => kv.Key, kv => kv.Value));
             if (gen != _refineGen) return;
             _sources = found;
-            BuildSourceChips();
+            BuildSourceChips(); DispatcherQueue.TryEnqueue(() => FitSidebar(false));
         }
         catch (Exception ex) { App.Log("sources", ex, null); }
     }
@@ -1517,7 +1489,6 @@ public sealed partial class LibraryPage : Page
 
     private async Task FillRefineAsync()
     {
-        var gen = ++_refineGen;
         var scope = new Dictionary<string, object?>
         {
             ["kind"] = _q.Kind == "all" ? null : _q.Kind, ["root"] = _q.Root, ["project"] = _q.Project,
@@ -1530,6 +1501,7 @@ public sealed partial class LibraryPage : Page
         var sig = string.Join("|", scope.Where(kv => kv.Value is not null).Select(kv => kv.Key + "=" + kv.Value)) + "#" + _stats.Total
                   + (ids is null ? "" : "#" + _tiles.Count + ":" + (_tiles.Count > 0 ? _tiles[0].Item.Id + "," + _tiles[^1].Item.Id : ""));
         if (sig == _refineSig && RefineGroups.Children.Count + SourceChips.Children.Count > 0) return;
+        var gen = ++_refineGen;
         _refineSig = sig;
         _ = RefreshSourcesAsync(scope, gen);
         FacetResult r;
@@ -1765,7 +1737,7 @@ public sealed partial class LibraryPage : Page
         }
         if (!many)
         {
-            Item("Open", "", () => Frame.Navigate(typeof(ViewerPage), new ViewerRequest(tile.Item, _tiles.Select(t => t.Item).ToList())), "Enter");
+            Item("Open", "", () => App.Window?.OpenViewer(new ViewerRequest(tile.Item, _tiles.Select(t => t.Item).ToList())), "Enter");
             Item("Show in folder", "", () =>
             {
                 if (!File.Exists(tile.Item.Path)) { ShowToast("That file has moved."); return; }
@@ -1815,7 +1787,7 @@ public sealed partial class LibraryPage : Page
             AfterSelectionChange();
         }
         else if (Held(VirtualKey.Control) || _sel.Count > 0) ToggleCheck(tile);
-        else Frame.Navigate(typeof(ViewerPage), new ViewerRequest(tile.Item, _tiles.Select(t => t.Item).ToList()));
+        else App.Window?.OpenViewer(new ViewerRequest(tile.Item, _tiles.Select(t => t.Item).ToList()));
     }
 
     private void Check_Tapped(object sender, TappedRoutedEventArgs e)
@@ -2041,7 +2013,7 @@ public sealed partial class LibraryPage : Page
     {
         var picked = _tiles.Where(t => t.Checked).ToList();
         if (picked.Count != 1) return;
-        Frame.Navigate(typeof(ViewerPage), new ViewerRequest(picked[0].Item, _tiles.Select(t => t.Item).ToList()));
+        App.Window?.OpenViewer(new ViewerRequest(picked[0].Item, _tiles.Select(t => t.Item).ToList()));
     }
 
     private void CopyPath_Click(object sender, RoutedEventArgs e)

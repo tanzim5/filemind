@@ -50,6 +50,122 @@ _COLOR_LABEL = {k: lab for k, lab, _ in colors.SWATCHES}
 
 _AMBIGUOUS_SOURCES = {"camera", "screenshot", "creation", "flow", "downloads", "attachments"}
 
+# How people say they half remember something. Taken out of the meaning text; real content words stay.
+MEMORY_FILLERS = [
+    r"if (?:i|we) (?:remember|recall)(?: (?:rightly|correctly))?", r"i'?m (?:pretty |fairly |almost )?sure",
+    r"(?:i|we) (?:think|thought|remember|recall|believe|guess|reckon)(?: (?:it|that|there) (?:was|is|had|were))?",
+    r"(?:i|we)(?:'ve| have| had)? (?:saw|seen|see|watched|took|taken|made|shot|filmed|recorded|downloaded|saved|created|edited|"
+    r"got|received|sent|looked at|was looking at|was working on|worked on|used|had)(?: (?:it|them))?",
+    r"(?:that|this|the) one", r"(?:that|the|some) thing(?: with| about| of)?",
+    r"(?:something|anything|some ?thing)(?: (?:with|about|of|like|showing))?",
+    r"there (?:was|is|were)", r"(?:it|that) (?:was|is|had)",
+    r"some (?:kind|sort) of", r"(?:kind|sort) of", r"probably", r"maybe", r"perhaps", r"possibly", r"somewhere"]
+_MEMORY = r"\b(?:" + "|".join(MEMORY_FILLERS) + r")\b"
+
+_VAGUE = r"(?:about|around|roughly|approximately|approx|maybe|probably|perhaps|like|sometime|some time|give or take)"
+_VAGUE_MON = r"(?:about|around|roughly|approximately|sometime(?:\s+(?:in|around))?|some time in|probably in|maybe in)"
+_WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+_MONTH_NAME = ["", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+_UNIT_DAYS = {"day": 1, "week": 7, "month": 30, "year": 365}
+
+# Folder places people name ("on my desktop"). Some need "my" so "a cat in pictures" stays a search.
+_PLACE_LABEL = {"desktop": "Desktop", "downloads": "Downloads", "documents": "Documents", "pictures": "Pictures",
+                "videos": "Videos", "music": "Music", "onedrive": "OneDrive", "dropbox": "Dropbox"}
+_PLACE_PATS = [r"\b(?:probably\s+|maybe\s+)?(?:on|in|from)\s+(?:my\s+|the\s+)?(desktop|onedrive|dropbox)(?:\s+folder)?\b",
+               r"\b(?:probably\s+|maybe\s+)?(?:on|in)\s+(?:my\s+|the\s+)?(downloads?)(?:\s+folder)?\b",
+               r"\b(?:probably\s+|maybe\s+)?in\s+my\s+(documents|pictures|videos|music)(?:\s+folder)?\b",
+               r"\b(?:probably\s+|maybe\s+)?(?:in|from)\s+the\s+(documents|pictures|videos|music)\s+folder\b"]
+
+
+def _fuzzy_date(T, today_dt, today0, off, day_start, add_months):
+    """Half-remembered times. Returns (after, before, label, soft) or None. Soft windows are already widened:
+    search ranks files inside them higher instead of dropping everything outside."""
+    D = _DAY
+    pre = rf"\b(?:{_PREP}\s+)?"
+    ty = today_dt.year
+
+    def month_bounds(mo, y):
+        if y is None:
+            y = ty if day_start(ty, mo, 1) <= today0 + D else ty - 1
+        y2, mo2 = add_months(y, mo, 1)
+        return y, day_start(y, mo, 1), day_start(y2, mo2, 1)
+
+    # "about 2 weeks ago", "around a month ago"
+    if (m := T.take(pre + _VAGUE + r"\s+(\d+)\s+(day|week|month|year)s?\s+(?:ago|back)\b")):
+        n, unit = int(m.group(1)), m.group(2)
+        span = n * _UNIT_DAYS[unit] * D
+        point = today0 - span
+        half = max(span * 0.5, 2 * D)
+        return point - half, min(point + half + D, today0 + D), f"About {n} {unit}{'s' if n != 1 else ''} ago", True
+    # "a few days ago", "a couple of weeks ago", "several months back"
+    if (m := T.take(pre + rf"(?:{_VAGUE}\s+)?(?:a\s+)?(few|couple(?:\s+of)?|several)\s+(day|week|month|year)s?\s+(?:ago|back)\b")):
+        how, unit = m.group(1), m.group(2)
+        u = _UNIT_DAYS[unit] * D
+        if how.startswith("couple"):
+            a, b, label = today0 - 3 * u - D, today0 - u + D, f"A couple of {unit}s ago"
+        else:
+            a, b, label = today0 - 6 * u - D, today0 - u + D, f"A few {unit}s ago"
+        return a, max(b, a + D), label, True
+    if T.take(pre + r"the other day\b"):
+        return today0 - 10 * D, today0 + D, "The other day", True
+    if T.take(pre + r"the other week\b"):
+        return today0 - 24 * D, today0 - 3 * D, "The other week", True
+    if (m := T.take(pre + r"earlier this (year|month|week)\b")):
+        unit = m.group(1)
+        a = {"year": day_start(ty, 1, 1), "month": day_start(ty, today_dt.month, 1),
+             "week": today0 - today_dt.weekday() * D}[unit]
+        return a - 3 * D, today0 + D, f"Earlier this {unit}", True
+    # "last summer": the most recent season that has finished, widened by two weeks either side
+    if (m := T.take(pre + r"(?:the\s+)?(?:last|past|this past)\s+(spring|summer|autumn|fall|winter)\b")):
+        season = m.group(1)
+        start_m, end_m = {"spring": (3, 6), "summer": (6, 9), "autumn": (9, 12), "fall": (9, 12), "winter": (12, 3)}[season]
+        y = ty
+        for _ in range(3):
+            if season == "winter":
+                a, b = day_start(y - 1, 12, 1), day_start(y, 3, 1)
+            else:
+                a, b = day_start(y, start_m, 1), day_start(y, end_m, 1)
+            if b <= today0 + D:
+                break
+            y -= 1
+        return a - 14 * D, b + 14 * D, "Last " + season, True
+    # "around March", "early March", "late May 2025", "the end of June"
+    if (m := T.take(pre + rf"(?:the\s+)?(early|mid|middle of|late|start of|beginning of|end of)[\s-]+(?:the\s+)?({_MON})\b(?:,?\s+(\d{{4}}))?")) or \
+            (m := T.take(pre + rf"{_VAGUE_MON}\s+(?:(early|mid|late)[\s-]+)?({_MON})\b(?:,?\s+(\d{{4}}))?")):
+        part = (m.group(1) or "").replace("middle of", "mid").replace("start of", "early").replace("beginning of", "early").replace("end of", "late")
+        mo = MONTHS[m.group(2)]
+        y, a, b = month_bounds(mo, int(m.group(3)) if m.group(3) else None)
+        if part == "early":
+            win, word = (a - 5 * D, a + 12 * D), "Early"
+        elif part == "mid":
+            win, word = (a + 7 * D, a + 23 * D), "Mid"
+        elif part == "late":
+            win, word = (a + 18 * D, b + 5 * D), "Late"
+        else:
+            win, word = (a - 10 * D, b + 10 * D), "Around"
+        return win[0], win[1], f"{word} {_MONTH_NAME[mo]}" + (f" {y}" if y != ty else ""), True
+    # Exact ones: "over the weekend", "last Tuesday"
+    if (m := T.take(r"\b(?:(?:on|over|during|from|at)\s+)?(the|this|last|this past|past)\s+weekend\b")):
+        sat = today0 - ((today_dt.weekday() - 5) % 7) * D
+        if m.group(1) in ("last", "past") and today_dt.weekday() >= 5:
+            sat -= 7 * D
+        return sat, sat + 2 * D, "Weekend of " + _fmt_day(sat, off), False
+    wd = "|".join(_WEEKDAYS)
+    if (m := T.take(rf"\b(?:(?:on|from|taken|made|dated)\s+(?:last\s+|this past\s+|past\s+)?|(?:last|this past)\s+)({wd})\b")):
+        want = _WEEKDAYS.index(m.group(1))
+        back = (today_dt.weekday() - want) % 7 or 7
+        a = today0 - back * D
+        return a, a + D, f"{m.group(1).title()} {_fmt_day(a, off)}", False
+    return None
+
+
+def _place(T):
+    for pat in _PLACE_PATS:
+        if (m := T.take(pat)):
+            word = m.group(1)
+            return "downloads" if word == "download" else word
+    return None
+
 
 def _norm_numbers(t: str) -> str:
     t = re.sub(r"\bhalf an? (minute|hour)\b", lambda m: "30 seconds" if m.group(1) == "minute" else "30 minutes", t)
@@ -121,7 +237,8 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
     low = re.sub(r"[?!;]+", " ", low)
     low = re.sub(r"\bcolou?rs?\b", "colour", low)
     low = _norm_numbers(low)
-    out = {"text": "", "without": None, "filters": {}, "kinds": [], "color": None, "source": None, "favourite": False, "chips": []}
+    out = {"text": "", "without": None, "filters": {}, "kinds": [], "color": None, "source": None, "favourite": False,
+           "soft": {}, "chips": []}
     if not low.strip():
         return out
     T = _Text(" " + low + " ")
@@ -148,8 +265,17 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
         f["after"], f["before"] = float(a), float(b)
         date_chip = label or _range_label(a, b, off)
 
-    m = T.take(rf"\b(?:{_PREP}\s+)?(?:the\s+)?(today)\b")
-    if m:
+    soft = out["soft"]
+    fuzzy = _fuzzy_date(T, today_dt, today0, off, day_start, add_months)
+    m = None if fuzzy else T.take(rf"\b(?:{_PREP}\s+)?(?:the\s+)?(today)\b")
+    if fuzzy:
+        a, b, label, is_soft = fuzzy
+        if is_soft:
+            soft["after"], soft["before"] = float(a), float(b)
+            chips.append(["date", "Date", label, True])
+        else:
+            set_range(a, b, label)
+    elif m:
         set_range(today0, today0 + _DAY, "Today")
     elif T.take(rf"\b(?:{_PREP}\s+)?yesterday\b"):
         set_range(today0 - _DAY, today0, "Yesterday")
@@ -200,25 +326,20 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
         b = point + half
         b += (-(b - today0)) % _DAY
         set_range(a, b + (_DAY if b <= a else 0), f"About {n} {unit}{'s' if n != 1 else ''} ago")
-    elif (m := T.take(r"\b(?:in|from|during|of)?\s*(?:the\s+)?last\s+(spring|summer|autumn|fall|winter)\b")):
-        season = m.group(1)
-        start_m, end_m = {"spring": (3, 6), "summer": (6, 9), "autumn": (9, 12), "fall": (9, 12), "winter": (12, 3)}[season]
-        y = today_dt.year
-        for _ in range(2):                                   # most recent finished season
-            ys, ye = (y, y) if season != "winter" else (y - 1, y)
-            if season == "winter":
-                a, b = day_start(ys, 12, 1), day_start(ye, 3, 1)
-            else:
-                a, b = day_start(ys, start_m, 1), day_start(ye, end_m, 1)
-            if b <= today0 + _DAY:
-                break
-            y -= 1
-        set_range(a, b, "Last " + season)
     else:
         date_chip = _absolute_dates(T, f, today_dt, today0, off, day_first, day_start, add_months, _range_label)
 
     if date_chip:
-        chips.append(("date", "Date", date_chip))
+        chips.append(["date", "Date", date_chip, False])
+
+    # ---- a folder place ("probably on my desktop"): a soft hint, read before the kinds so "in my videos" is a place
+    place = _place(T)
+    if place:
+        soft["place"] = place
+        chips.append(["place", "Place (preferred)", _PLACE_LABEL[place], True])
+
+    # ---- how people half remember things ("I think I saw", "that one", "something with")
+    T.take_all(_MEMORY)
 
     # ---- length of a video or sound
     dur_unit = r"(seconds?|secs?|minutes?|mins?|hours?|hrs?)\b"
@@ -293,7 +414,7 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
         kinds.append("video")
     for k, pat in KIND_WORDS:
         for _ in range(3):
-            m = T.take(rf"\b(?:{pat})\b(?:\s+(?:of|with|showing|where|that|about|from)\b)?")
+            m = T.take(rf"(?:\b(?:an?|the)\s+)?\b(?:{pat})\b(?:\s+(?:of|with|showing|where|that|about|from)\b)?")
             if not m:
                 break
             if k not in kinds:
@@ -318,7 +439,8 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
             key = _COLOR_BARE[m.group(1)] if m else None
         if key:
             out["color"] = key
-            chips.append(("color", "Colour", _COLOR_LABEL.get(key, key.title())))
+            color_chip = ["color", "Colour", _COLOR_LABEL.get(key, key.title()), False]
+            chips.append(color_chip)
     # ---- where it came from
     if T.take(r"\bscreenshots?\b"):
         out["source"] = "screenshot"
@@ -351,15 +473,23 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
         words.pop(0)
     while words and words[-1] in GLUE_END:
         words.pop()
+    # an article left in front of another article or glue word lost its noun ("a a car", "a from")
+    words = [w for i, w in enumerate(words) if not (w in ("a", "an", "the") and i + 1 < len(words) and
+                                                     (words[i + 1] in ("a", "an", "the") or words[i + 1] in GLUE_START))]
     if all(w in ("a", "an", "the") for w in words):
         words = []                                    # only an article is left: nothing to search by meaning
     leftover = " ".join(words).strip(" .,")
     out["text"] = leftover
+    # A colour beside other content ("a red picture of a car") ranks red higher; a colour alone ("red photos") filters.
+    if out["color"] and leftover:
+        soft["color"] = out["color"]
+        out["color"] = None
+        color_chip[1], color_chip[3] = "Colour (preferred)", True
     if leftover:
         chips.append(("text", "Text", leftover))
     if out["without"]:
         chips.append(("without", "Without", out["without"]))
-    out["chips"] = [{"key": k, "label": l, "value": v} for k, l, v in chips]
+    out["chips"] = [{"key": c[0], "label": c[1], "value": c[2], "soft": bool(c[3]) if len(c) > 3 else False} for c in chips]
     return out
 
 

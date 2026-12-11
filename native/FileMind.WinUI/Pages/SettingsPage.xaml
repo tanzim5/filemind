@@ -82,9 +82,37 @@
           </StackPanel>
         </Border>
 
-        <Border x:Name="SecQuick" Style="{StaticResource GlassCard}">
+        <Border x:Name="SecSidebar" Style="{StaticResource GlassCard}">
           <StackPanel Spacing="14">
-            <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="search" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Quick search" Style="{StaticResource CardTitle}"/></StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="f-all" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Sidebar order" Style="{StaticResource CardTitle}"/></StackPanel>
+            <TextBlock Text="Choose where each section sits in the Library's left sidebar. Labels, Refine, Colours, Looks &amp; moods and Folders are under the Filters button. Drag a row up or down to move it. You can also fold a section by clicking its name there." Style="{StaticResource Helper}" TextWrapping="Wrap"/>
+            <ListView x:Name="OrderList" SelectionMode="None" CanReorderItems="True" CanDragItems="True" AllowDrop="True" IsItemClickEnabled="False"
+                      ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" DragItemsCompleted="Order_DragCompleted"/>
+            <Button Content="Reset to the default order" Click="OrderReset_Click" Style="{StaticResource GlassButton}" HorizontalAlignment="Left"/>
+          </StackPanel>
+        </Border>
+
+        <Border x:Name="SecViewer" Style="{StaticResource GlassCard}">
+          <StackPanel Spacing="14">
+            <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="f-video" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Viewer" Style="{StaticResource CardTitle}"/></StackPanel>
+            <Grid ColumnSpacing="16">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
+              <StackPanel Spacing="2"><TextBlock Text="Default volume"/><TextBlock Text="What videos and sounds start at." Style="{StaticResource Helper}"/></StackPanel>
+              <Slider x:Name="VolumeSlider" Grid.Column="1" Width="220" VerticalAlignment="Center" Minimum="0" Maximum="100" ValueChanged="Volume_Changed"/>
+              <TextBlock x:Name="VolumeLabel" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource SecondaryText}"/>
+            </Grid>
+            <StackPanel Spacing="4">
+              <RadioButtons x:Name="SimilarChoice" Header="Similar files" SelectionChanged="Similar_Changed">
+                <RadioButton Tag="below" Content="Below the file"/>
+                <RadioButton Tag="side" Content="In the side panel"/>
+              </RadioButtons>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <Border x:Name="SecSearch" Style="{StaticResource GlassCard}">
+          <StackPanel Spacing="14">
+            <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="search" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Search &amp; voice" Style="{StaticResource CardTitle}"/></StackPanel>
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <StackPanel Spacing="2"><TextBlock Text="Shortcut"/><TextBlock Text="Opens over any app, anywhere in Windows. Type, or press Alt+V to talk." Style="{StaticResource Helper}"/></StackPanel>
@@ -108,38 +136,11 @@
               <StackPanel Spacing="2"><TextBlock Text="Keep running in the tray"/><TextBlock Text="When the window is closed, so the shortcut keeps working." Style="{StaticResource Helper}"/></StackPanel>
               <ToggleSwitch x:Name="KeepSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Keep_Toggled"/>
             </Grid>
-          </StackPanel>
-        </Border>
-
-        <Border x:Name="SecSidebar" Style="{StaticResource GlassCard}">
-          <StackPanel Spacing="14">
-            <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="f-all" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Sidebar order" Style="{StaticResource CardTitle}"/></StackPanel>
-            <TextBlock Text="Choose where each section sits in the Library's left sidebar. Refine, Colours, Looks &amp; moods and Folders are under the Filters button. Drag a row up or down to move it. You can also fold a section by clicking its name there." Style="{StaticResource Helper}" TextWrapping="Wrap"/>
-            <RadioButtons x:Name="SidebarStyleChoice" Header="Sidebar layout" SelectionChanged="SidebarStyle_Changed">
-              <RadioButton Tag="slim" Content="Slim: types, sources, spaces and labels; the rest under Filters"/>
-              <RadioButton Tag="classic" Content="Classic: every section in the sidebar"/>
+            <RadioButtons x:Name="OcrChoice" Header="Find words inside pictures (OCR)" SelectionChanged="Ocr_Changed">
+              <RadioButton Tag="screens" Content="Screenshots only"/>
+              <RadioButton Tag="all" Content="Every picture (slower)"/>
+              <RadioButton Tag="off" Content="Off"/>
             </RadioButtons>
-            <ListView x:Name="OrderList" SelectionMode="None" CanReorderItems="True" CanDragItems="True" AllowDrop="True" IsItemClickEnabled="False"
-                      ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" DragItemsCompleted="Order_DragCompleted"/>
-            <Button Content="Reset to the default order" Click="OrderReset_Click" Style="{StaticResource GlassButton}" HorizontalAlignment="Left"/>
-          </StackPanel>
-        </Border>
-
-        <Border x:Name="SecViewer" Style="{StaticResource GlassCard}">
-          <StackPanel Spacing="14">
-            <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="f-video" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Viewer" Style="{StaticResource CardTitle}"/></StackPanel>
-            <Grid ColumnSpacing="16">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Default volume"/><TextBlock Text="What videos and sounds start at." Style="{StaticResource Helper}"/></StackPanel>
-              <Slider x:Name="VolumeSlider" Grid.Column="1" Width="220" VerticalAlignment="Center" Minimum="0" Maximum="100" ValueChanged="Volume_Changed"/>
-              <TextBlock x:Name="VolumeLabel" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource SecondaryText}"/>
-            </Grid>
-            <StackPanel Spacing="4">
-              <RadioButtons x:Name="SimilarChoice" Header="Similar files" SelectionChanged="Similar_Changed">
-                <RadioButton Tag="below" Content="Below the file"/>
-                <RadioButton Tag="side" Content="In the side panel"/>
-              </RadioButtons>
-            </StackPanel>
           </StackPanel>
         </Border>
 
@@ -165,6 +166,22 @@
           </StackPanel>
         </Border>
 
+        <Border x:Name="SecUpdates" Style="{StaticResource GlassCard}">
+          <StackPanel Spacing="14">
+            <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="info" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Updates" Style="{StaticResource CardTitle}"/></StackPanel>
+            <Grid ColumnSpacing="16">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel Spacing="2"><TextBlock Text="Check for updates"/><TextBlock Text="Checks every 12 hours, and asks before changing anything." Style="{StaticResource Helper}"/></StackPanel>
+              <ToggleSwitch x:Name="UpdatesSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Updates_Toggled"/>
+            </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Button x:Name="UpdateCheckBtn" Content="Check now" Click="UpdateCheck_Click" Style="{StaticResource GlassButton}"/>
+              <Button x:Name="UpdateInstallBtn" Content="Update" Click="UpdateInstall_Click" Style="{StaticResource GlassAccentButton}" Visibility="Collapsed"/>
+              <TextBlock x:Name="UpdateStatus" Style="{StaticResource Helper}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
         <Border x:Name="SecFolders" Style="{StaticResource GlassCard}">
           <StackPanel Spacing="14">
             <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="f-spaces" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Folders" Style="{StaticResource CardTitle}"/></StackPanel>
@@ -179,12 +196,9 @@
           </StackPanel>
         </Border>
 
-        <Border x:Name="SecStorage" Style="{StaticResource GlassCard}">
-          <StackPanel Spacing="14">
-            <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="f-library" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Storage" Style="{StaticResource CardTitle}"/></StackPanel>
-            <TextBlock Text="Everything File Mind keeps on this PC, what it is for and how much room it takes. Your own files are never copied or moved." Style="{StaticResource Helper}" TextWrapping="Wrap"/>
-            <TextBlock x:Name="StorageTotal" Style="{StaticResource SecondaryText}" Text="Adding it up…"/>
-            <StackPanel x:Name="StorageList" Spacing="10"/>
+        <Border x:Name="SecPrivacy" Style="{StaticResource GlassCard}">
+          <StackPanel x:Name="PrivacyBody" Spacing="10">
+            <TextBlock Text="Privacy" Style="{StaticResource CardTitle}" Margin="0,0,0,2"/>
           </StackPanel>
         </Border>
 
@@ -192,24 +206,18 @@
           <StackPanel Spacing="14">
             <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="info" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="About" Style="{StaticResource CardTitle}"/></StackPanel>
             <TextBlock x:Name="About" Style="{StaticResource Helper}" IsTextSelectionEnabled="True"/>
-            <Grid ColumnSpacing="16">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Check for updates"/><TextBlock Text="Looks once a day, and asks before changing anything." Style="{StaticResource Helper}"/></StackPanel>
-              <ToggleSwitch x:Name="UpdatesSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Updates_Toggled"/>
-            </Grid>
-            <RadioButtons x:Name="OcrChoice" Header="Find words inside pictures (OCR)" SelectionChanged="Ocr_Changed">
-              <RadioButton Tag="screens" Content="Screenshots only"/>
-              <RadioButton Tag="all" Content="Every picture (slower)"/>
-              <RadioButton Tag="off" Content="Off"/>
-            </RadioButtons>
-            <StackPanel Orientation="Horizontal" Spacing="10">
-              <Button x:Name="UpdateCheckBtn" Content="Check now" Click="UpdateCheck_Click" Style="{StaticResource GlassButton}"/>
-              <Button x:Name="UpdateInstallBtn" Content="Update" Click="UpdateInstall_Click" Style="{StaticResource GlassAccentButton}" Visibility="Collapsed"/>
-              <TextBlock x:Name="UpdateStatus" Style="{StaticResource Helper}" VerticalAlignment="Center" TextWrapping="Wrap"/>
-            </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="10">
               <Button Content="Reset appearance and layout" Click="Reset_Click" Style="{StaticResource GlassButton}"/>
             </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <Border x:Name="SecStorage" Style="{StaticResource GlassCard}">
+          <StackPanel Spacing="14">
+            <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="f-library" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Storage" Style="{StaticResource CardTitle}"/></StackPanel>
+            <TextBlock Text="Everything File Mind keeps on this PC, what it is for and how much room it takes. Your own files are never copied or moved." Style="{StaticResource Helper}" TextWrapping="Wrap"/>
+            <TextBlock x:Name="StorageTotal" Style="{StaticResource SecondaryText}" Text="Adding it up…"/>
+            <StackPanel x:Name="StorageList" Spacing="10"/>
           </StackPanel>
         </Border>
       </StackPanel>

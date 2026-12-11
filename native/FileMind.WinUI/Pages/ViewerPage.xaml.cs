@@ -181,7 +181,7 @@ public sealed partial class ViewerPage : Page
 
     private void PushTitle() => App.Window?.SetTitle(_item.Name, $"{KindName(_item)} · {_item.SizeText}");
 
-    private void GoBack() { if (Frame.CanGoBack) Frame.GoBack(); }
+    private void GoBack() { _ = App.Window?.GoBackAnyAsync(); }
     private void Prev_Click(object sender, RoutedEventArgs e) { if (_index > 0) Show(_index - 1); }
     private void Next_Click(object sender, RoutedEventArgs e) { if (_index < _siblings.Count - 1) Show(_index + 1); }
 
@@ -470,11 +470,13 @@ public sealed partial class ViewerPage : Page
     // ------------------------------------------------------------------ one file
     private void Show(int index)
     {
-        Teardown();
+        _stale = _imageScroller is not null && _siblings[index].Kind == "image" ? [.. MediaHost.Children] : null;
+        Teardown(keepStage: _stale is not null);
         _cts.Cancel();
         _cts = new CancellationTokenSource();
         _index = index;
         _item = _siblings[index];
+        App.Window?.ViewerMoved(new ViewerRequest(_item, _siblings));
         _info = null;
         _zoom = 1; ZoomText.Text = "100%"; ZoomTransform.ScaleX = ZoomTransform.ScaleY = 1;
         SimilarScroll.ChangeView(null, 0, null, true);
@@ -529,8 +531,10 @@ public sealed partial class ViewerPage : Page
         else { SimilarTabText.Foreground = Ui.Brush("GlassTextSecondaryBrush"); InfoTabText.ClearValue(TextBlock.ForegroundProperty); }
     }
 
-    private void Teardown()
+    private List<UIElement>? _stale;
+    private void Teardown(bool keepStage = false)
     {
+        if (!keepStage) _stale = null;
         _tick.Stop();
         var old = _player;
         _player = null; _imageScroller = null; _bars = []; ResetTransport();
@@ -539,7 +543,7 @@ public sealed partial class ViewerPage : Page
             // Detach the picture from the player first, then let go of the player a moment later,
             // so no frame is being rendered from a player that is already gone.
             foreach (var child in MediaHost.Children.OfType<MediaPlayerElement>()) child.SetMediaPlayer(null);
-            MediaHost.Children.Clear();
+            if (!keepStage) MediaHost.Children.Clear();
             StageHost.Margin = new Thickness(24, 24, 24, 88);
             if (old is not null)
             {
@@ -773,6 +777,12 @@ public sealed partial class ViewerPage : Page
         sv.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler((_, e) => StopPan(e)), true);
         StageHost.CanDrag = true;
         _imageScroller = sv;
+        var stale = _stale; _stale = null;
+        if (stale is null) { MediaHost.Children.Add(sv); return; }
+        sv.Opacity = 0;
+        void Swap() { sv.Opacity = 1; foreach (var old in stale) MediaHost.Children.Remove(old); }
+        if (img.Source is BitmapImage bi) { bi.ImageOpened += (_, _) => Swap(); bi.ImageFailed += (_, _) => Swap(); }
+        else Swap();
         MediaHost.Children.Add(sv);
     }
 
@@ -809,7 +819,7 @@ public sealed partial class ViewerPage : Page
                 try { player.PlaybackSession.Position = TimeSpan.FromSeconds(at.From); MarkRange(at.From, at.To); } catch (Exception) { }
             });
         }
-        var element = new MediaPlayerElement { AreTransportControlsEnabled = false, Stretch = Stretch.Uniform, AutoPlay = true, Background = new SolidColorBrush(Colors.Transparent), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var element = new MediaPlayerElement { AreTransportControlsEnabled = false, Stretch = Stretch.Uniform, AutoPlay = true, PosterSource = _item.HasThumb ? new BitmapImage(Api.ThumbUri(_item.Id)) : null, Background = new SolidColorBrush(Colors.Transparent), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         element.SetMediaPlayer(player);
         // The player paints black wherever the picture does not reach, so the element is sized to the picture itself: no bars.
         double vw = _item.Width ?? 0, vh = _item.Height ?? 0;

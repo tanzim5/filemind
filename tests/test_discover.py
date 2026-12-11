@@ -1,4 +1,5 @@
 import sqlite3
+import time
 import tempfile
 import unittest
 from pathlib import Path
@@ -84,10 +85,15 @@ class DiscoverPersistenceTests(unittest.TestCase):
         with patch.object(d.embedder, "ready", return_value=False):
             d._cache.update(key=None, groups=[], ids={}); d._building = False
             first = d.request_groups()
-            for _ in range(100):                                     # the first build runs in the background
-                if not d._building:
-                    break
-                __import__("time").sleep(0.05)
+            def wait_for_build():
+                # Finish before the next test replaces db.conn with a thread-local fixture.
+                for _ in range(100):
+                    if not d._building:
+                        return
+                    time.sleep(0.05)
+                self.fail("Discover did not finish rebuilding")
+
+            wait_for_build()
             d._cache.update(key=None, groups=[], ids={})             # a restart forgets the memory
             again = d.request_groups()
             self.assertFalse(again["building"])
@@ -95,4 +101,5 @@ class DiscoverPersistenceTests(unittest.TestCase):
             c.execute("INSERT INTO files(id, root_id, path, name, ext, kind, size, mtime, status) VALUES(2,1,'b.png','b.png','.png','image',1,2,'done')")
             c.commit()
             stale = d.request_groups()
+            wait_for_build()
             self.assertTrue(stale["building"] and stale.get("stale"))
