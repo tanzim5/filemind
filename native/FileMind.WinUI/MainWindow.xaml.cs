@@ -50,6 +50,8 @@ public sealed partial class MainWindow : Window
         });
         ContentFrame.Navigated += (_, e) =>
         {
+            ContentFrame.BackStack.Clear();
+            ContentFrame.ForwardStack.Clear();
             SyncRail(e.SourcePageType);
             Pages.Anim.In(e.Content as UIElement, 150, 10);
             SetActions(null);              // the new page puts its own buttons in the bar once it has loaded
@@ -109,8 +111,8 @@ public sealed partial class MainWindow : Window
     /// <summary>Keeps the back and forward buttons in step with what Back would do right now.</summary>
     public void SyncNav()
     {
-        var back = SettingsScrim.Visibility == Visibility.Visible || (ContentFrame.Content is Pages.LibraryPage lp && lp.CanStepBack) || ContentFrame.CanGoBack;
-        var fwd = SettingsScrim.Visibility != Visibility.Visible && ((ContentFrame.Content is Pages.LibraryPage lp2 && lp2.CanStepForward) || ContentFrame.CanGoForward);
+        var back = SettingsScrim.Visibility == Visibility.Visible || _history.CanGoBack;
+        var fwd = SettingsScrim.Visibility != Visibility.Visible && _history.CanGoForward;
         BackBtn.IsEnabled = back; FwdBtn.IsEnabled = fwd;
     }
 
@@ -271,19 +273,73 @@ public sealed partial class MainWindow : Window
         Root.KeyboardAccelerators.Add(esc);
     }
 
-    /// <summary>Back from wherever you are: close Settings, step back inside the Library, or return to the previous page.</summary>
+    public sealed record Place(string Page, Pages.LibraryState? Library = null, Pages.ViewerRequest? Viewer = null, double Scroll = 0);
+
+    private static bool SamePlace(Place a, Place b) => a.Page == b.Page && a.Page switch
+    {
+        "library" => a.Library?.Key == b.Library?.Key,
+        "viewer" => a.Viewer?.Item.Id == b.Viewer?.Item.Id,
+        _ => true,
+    };
+
+    private readonly FileMind.Core.NavHistory<Place> _history = new(SamePlace);
+
+    private void CaptureCurrent()
+    {
+        if (_history.Current is { Page: "library" } cur && ContentFrame.Content is Pages.LibraryPage lp && lp.IsLoaded)
+            _history.ReplaceCurrent(cur with { Scroll = lp.ScrollOffset });
+    }
+
+    private void Go(Place place)
+    {
+        CaptureCurrent();
+        _history.Visit(place);
+        Show(place);
+        SyncNav();
+    }
+
+    private void Show(Place place)
+    {
+        switch (place.Page)
+        {
+            case "library":
+                if (ContentFrame.Content is not Pages.LibraryPage) ContentFrame.Navigate(typeof(Pages.LibraryPage));
+                Pages.LibraryPage.Current?.Present(place.Library, place.Scroll);
+                break;
+            case "discover": ContentFrame.Navigate(typeof(Pages.DiscoverPage)); break;
+            case "spaces": ContentFrame.Navigate(typeof(Pages.SpacesPage)); break;
+            case "duplicates": ContentFrame.Navigate(typeof(Pages.DuplicatesPage)); break;
+            case "viewer" when place.Viewer is not null: ContentFrame.Navigate(typeof(Pages.ViewerPage), place.Viewer); break;
+        }
+        if (place.Page != "viewer") _current = place.Page;
+        MarkNav(_current);
+    }
+
+    public void GoLibrary(Pages.LibraryState state) => Go(new Place("library", state));
+    public void OpenViewer(Pages.ViewerRequest request) => Go(new Place("viewer", Viewer: request));
+    public void ViewerMoved(Pages.ViewerRequest request)
+    {
+        if (_history.Current is { Page: "viewer" } cur) _history.ReplaceCurrent(cur with { Viewer = request });
+    }
+    public void GoHome() => Go(new Place("library", Pages.LibraryState.Home(Pages.LibraryPage.Current?.CurrentSort ?? "mtime")));
+
+    /// <summary>Back from wherever you are, returning to the Library's previous view and scroll position.</summary>
     public async Task GoBackAnyAsync()
     {
         if (SettingsScrim.Visibility == Visibility.Visible) { CloseSettings(); return; }
-        if (ContentFrame.Content is Pages.LibraryPage lp && lp.CanStepBack) { await lp.StepBackAsync(); return; }
-        if (ContentFrame.CanGoBack) ContentFrame.GoBack();
+        CaptureCurrent();
+        if (_history.Back() is { } place) Show(place);
+        SyncNav();
+        await Task.CompletedTask;
     }
 
     public async Task GoForwardAnyAsync()
     {
         if (SettingsScrim.Visibility == Visibility.Visible) return;
-        if (ContentFrame.Content is Pages.LibraryPage lp && lp.CanStepForward) { await lp.StepForwardAsync(); return; }
-        if (ContentFrame.CanGoForward) ContentFrame.GoForward();
+        CaptureCurrent();
+        if (_history.Forward() is { } place) Show(place);
+        SyncNav();
+        await Task.CompletedTask;
     }
 
     private void SyncRail(Type page)
@@ -488,20 +544,21 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Other pages hand the Library a request (set on LibraryPage.Request) and bring it to the front.</summary>
-    public void ShowLibrary() => Select("library");
+    public void ShowLibrary()
+    {
+        if (Pages.LibraryPage.Request is { } request) { Pages.LibraryPage.Request = null; GoLibrary(Pages.LibraryState.From(request)); }
+        else GoHome();
+    }
     public void ShowPage(string tag) => Select(tag);
 
     private void Rail_Click(object sender, RoutedEventArgs e) => Select((string)((FrameworkElement)sender).Tag);
 
     private void Select(string tag)
     {
-        if (tag is not ("settings" or "quick")) { _current = tag; MarkNav(tag); }
         switch (tag)
         {
             case "library": ShowLibraryPage(); break;
-            case "discover": ContentFrame.Navigate(typeof(Pages.DiscoverPage)); break;
-            case "spaces": ContentFrame.Navigate(typeof(Pages.SpacesPage)); break;
-            case "duplicates": ContentFrame.Navigate(typeof(Pages.DuplicatesPage)); break;
+            case "discover" or "spaces" or "duplicates": Go(new Place(tag)); break;
             case "settings": OpenSettings(); break;
             case "quick": App.Launcher?.Toggle(); break;
         }
@@ -565,27 +622,19 @@ public sealed partial class MainWindow : Window
 
     private void Quick_Click(object sender, RoutedEventArgs e) => App.Launcher?.Toggle();
 
-    /// <summary>The sidebar is the Library's filter panel; using it from another page brings the Library forward.</summary>
-    public void EnsureLibrary() { if (_current != "library" || ContentFrame.Content is not Pages.LibraryPage) Select("library"); }
-
-    /// <summary>Shows the Library once: from a viewer or another page it steps back to the Library already in history instead of stacking another.</summary>
     private void ShowLibraryPage()
     {
-        for (var i = 0; i < 6 && ContentFrame.Content is not Pages.LibraryPage && ContentFrame.CanGoBack
-                         && ContentFrame.BackStack.Any(e => e.SourcePageType == typeof(Pages.LibraryPage)); i++)
-            ContentFrame.GoBack();
-        if (ContentFrame.Content is Pages.LibraryPage lp) _ = lp.ShowAgainAsync();
-        else
+        if (SettingsScrim.Visibility == Visibility.Visible) CloseSettings();
+        GoHome();
+        if (!_devPageDone && AppRuntime.Current.Api is not null)
         {
-            ContentFrame.Navigate(typeof(Pages.LibraryPage));
             // Screenshot helper: land on another page, with the Library already built behind it.
             var dev = Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE");
             if (!_devPageDone && dev is "discover" or "spaces" or "duplicates")
             {
                 _devPageDone = true;
-                var page = dev switch { "discover" => typeof(Pages.DiscoverPage), "spaces" => typeof(Pages.SpacesPage), _ => typeof(Pages.DuplicatesPage) };
                 _ = Pages.LibraryPage.Current?.PrimeAsync();
-                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => ContentFrame.Navigate(page));
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => Select(dev));
             }
             else if (!_devPageDone && dev == "voice")
             {
@@ -597,10 +646,10 @@ public sealed partial class MainWindow : Window
             }
             else if (!_devPageDone && dev == "library-scroll")
             {
-                // Screenshot helper: scrolls the sidebar so the overlap between filters and destinations can be checked.
+                // Screenshot helper: scrolls the Library so the overlap between filters and destinations can be checked.
                 _devPageDone = true;
                 var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(9) };
-                t.Tick += (_, _) => { t.Stop(); if (SidebarHost.Content is Border { Child: ScrollViewer sv }) sv.ChangeView(null, 500, null, true); };
+                t.Tick += (_, _) => { t.Stop(); Pages.LibraryPage.Current?.DevScroll(); };
                 t.Start();
             }
             else if (!_devPageDone && dev is "new-space" or "quick" or "quick-empty")
@@ -611,7 +660,7 @@ public sealed partial class MainWindow : Window
                 t.Tick += (_, _) =>
                 {
                     t.Stop();
-                    if (dev == "new-space") { ContentFrame.Navigate(typeof(Pages.SpacesPage)); var t2 = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) }; t2.Tick += (_, _) => { t2.Stop(); (ContentFrame.Content as Pages.SpacesPage)?.DevNewSpace(); }; t2.Start(); }
+                    if (dev == "new-space") { Select("spaces"); var t2 = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) }; t2.Tick += (_, _) => { t2.Stop(); (ContentFrame.Content as Pages.SpacesPage)?.DevNewSpace(); }; t2.Start(); }
                     else { if (dev == "quick") App.Launcher?.DevQuery("drum"); App.Launcher?.Toggle(); }
                 };
                 t.Start();
@@ -671,7 +720,7 @@ public sealed partial class MainWindow : Window
         try
         {
             var page = await AppRuntime.Current.Api!.GetFilesAsync(new Core.FileQuery { Kind = video ? "video" : "all" }, 40, 0);
-            if (page.Files.Count > 0) ContentFrame.Navigate(typeof(Pages.ViewerPage), new Pages.ViewerRequest(page.Files[0], page.Files));
+            if (page.Files.Count > 0) OpenViewer(new Pages.ViewerRequest(page.Files[0], page.Files));
         }
         catch (Exception ex) { App.Log("dev-viewer", ex, ex.Message); }
     }
