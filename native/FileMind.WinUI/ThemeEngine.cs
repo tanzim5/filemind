@@ -63,7 +63,7 @@ public static class ThemeEngine
     public static double PanelOpacity(AppSettings st) => !IsLiquid(st) ? 1 : 1 - 0.20 * Math.Clamp(st.Transparency, 0, 1);
 
     /// <summary>One look now: clear glass with a bright top edge. (The older frosted style is gone.)</summary>
-    public static bool IsLiquid(AppSettings st) => st.Glass && st.Theme is not ("amoled" or "white" or "dark");
+    public static bool IsLiquid(AppSettings st) => st.Glass;
     /// <summary>True while the liquid-glass surface style is applied (set by <see cref="Apply"/>).</summary>
     public static bool Liquid { get; private set; }
 
@@ -169,6 +169,21 @@ public static class ThemeEngine
             Set("OverlayBrush", p.Dark ? Windows.UI.Color.FromArgb(0xD8, Lift(surf, 8).R, Lift(surf, 8).G, Lift(surf, 8).B) : Windows.UI.Color.FromArgb(0xE6, 255, 255, 255));
         }
 
+        if (p.Key is "dark" or "amoled" or "white")
+        {
+            Set("DividerBrush", p.Dark ? C("#28282B") : C("#E4E4E7"));
+            Set("GlassTextSecondaryBrush", p.Dark ? C("#CECED2") : C("#404044"));
+            Set("GlassTextTertiaryBrush", p.Dark ? C("#A1A1AA") : C("#626269"));
+            Set("GlassTextPrimaryBrush", p.Dark ? C("#FAFAFA") : C("#161618"));
+            if (!Liquid)
+            {
+                Set("SurfaceBrush", p.Panel);
+                Set("OverlayBrush", p.Panel);
+                Set("GlassFillBrush", p.Dark ? C("#151517") : C("#F6F6F8"));
+                Set("GlassFillStrongBrush", p.Dark ? C("#212124") : C("#EBEBEF"));
+                Set("GlassFillHoverBrush", p.Dark ? C("#29292D") : C("#E2E2E6"));
+            }
+        }
         var ac = AccentColor(st);
         Set("AccentFillBrush", Windows.UI.Color.FromArgb(Liquid ? (byte)0xCC : (byte)0xFF, ac.R, ac.G, ac.B));
         Set("AccentTintBrush", Windows.UI.Color.FromArgb(Liquid ? (byte)0x4D : (byte)0x33, ac.R, ac.G, ac.B));
@@ -185,13 +200,14 @@ public static class ThemeEngine
         // True black stays solid, since blur over black only adds grey.
         if (Application.Current.Resources.TryGetValue("ToolbarGlassBrush", out var tv) && tv is AcrylicBrush glass)
         {
-            glass.TintColor = p.Panel; glass.FallbackColor = Windows.UI.Color.FromArgb(0xF8, p.Panel.R, p.Panel.G, p.Panel.B);
+            glass.AlwaysUseFallback = !Liquid;
+            glass.TintColor = p.Panel; glass.FallbackColor = Windows.UI.Color.FromArgb(0xFF, p.Panel.R, p.Panel.G, p.Panel.B);
             glass.TintOpacity = p.Dark ? 0.90 : 0.92;
             glass.TintLuminosityOpacity = p.Dark ? 0.9 : 0.95;
             if (Liquid)
             {
                 // Much more of the blurred scene shows through (low tint) while the luminosity layer keeps text legible.
-                glass.TintColor = p.Dark ? C("#262624") : C("#FAF9F5");
+                glass.TintColor = p.Panel;
                 glass.TintOpacity = p.Dark ? 0.55 : 0.60;
                 glass.TintLuminosityOpacity = p.Dark ? 0.85 : 0.90;
             }

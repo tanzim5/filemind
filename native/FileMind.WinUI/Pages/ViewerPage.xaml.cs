@@ -441,6 +441,7 @@ public sealed partial class ViewerPage : Page
     private void FitStage()
     {
         var h = Scroll.ActualHeight;
+        if (h < 100) h = App.Window?.Content.XamlRoot?.Size.Height ?? 0;
         if (h < 100) return;
         var v = _full ? h : IsPdf ? Math.Max(h - 110, 420) : Math.Clamp(h - 150, 520, 760);     // a PDF reader takes the whole middle
         StageCard.Height = DetailsCard.Height = v;
@@ -540,6 +541,7 @@ public sealed partial class ViewerPage : Page
     private List<UIElement>? _stale;
     private void Teardown(bool keepStage = false)
     {
+        _videoCover = null;
         if (!keepStage) _stale = null;
         _tick.Stop();
         var old = _player;
@@ -740,7 +742,7 @@ public sealed partial class ViewerPage : Page
 
     private void BuildImage()
     {
-        var img = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Source = new BitmapImage(Api.FileUri(_item.Id)) };
+        var img = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var frame = new Grid { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         frame.Children.Add(img);
         var sv = new ScrollViewer
@@ -784,12 +786,25 @@ public sealed partial class ViewerPage : Page
         StageHost.CanDrag = true;
         _imageScroller = sv;
         var stale = _stale; _stale = null;
-        if (stale is null) { MediaHost.Children.Add(sv); return; }
-        sv.Opacity = 0;
-        void Swap() { sv.Opacity = 1; foreach (var old in stale) MediaHost.Children.Remove(old); }
-        if (img.Source is BitmapImage bi) { bi.ImageOpened += (_, _) => Swap(); bi.ImageFailed += (_, _) => Swap(); }
-        else Swap();
+        if (stale is null && new TileVm(_item, Api).Thumb is { } thumb)
+        {
+            var preview = new Image { Source = thumb, Stretch = Stretch.Uniform, IsHitTestVisible = false };
+            MediaHost.Children.Add(preview);
+            stale = [preview];
+        }
+        var token = _cts.Token;
+        img.ImageOpened += (_, _) =>
+        {
+            if (token.IsCancellationRequested || stale is null) return;
+            foreach (var old in stale) MediaHost.Children.Remove(old);
+            stale = null;
+        };
+        img.ImageFailed += (_, _) =>
+        {
+            if (!token.IsCancellationRequested) ShowStageMessage("This picture could not be opened.");
+        };
         MediaHost.Children.Add(sv);
+        img.Source = new BitmapImage(Api.FileUri(_item.Id));
     }
 
     /// <summary>A numbered image sequence plays as a small preview video, made the first time it is opened.</summary>
@@ -825,7 +840,7 @@ public sealed partial class ViewerPage : Page
                 try { player.PlaybackSession.Position = TimeSpan.FromSeconds(at.From); MarkRange(at.From, at.To); } catch (Exception) { }
             });
         }
-        var element = new MediaPlayerElement { AreTransportControlsEnabled = false, Stretch = Stretch.Uniform, AutoPlay = true, PosterSource = _item.HasThumb ? new BitmapImage(Api.ThumbUri(_item.Id)) : null, Background = new SolidColorBrush(Colors.Transparent), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var element = new MediaPlayerElement { AreTransportControlsEnabled = false, Stretch = Stretch.Uniform, AutoPlay = true, PosterSource = new TileVm(_item, Api).Thumb, Background = new SolidColorBrush(Colors.Transparent), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         element.SetMediaPlayer(player);
         // The player paints black wherever the picture does not reach, so the element is sized to the picture itself: no bars.
         double vw = _item.Width ?? 0, vh = _item.Height ?? 0;
@@ -837,12 +852,24 @@ public sealed partial class ViewerPage : Page
         }
         player.PlaybackSession.NaturalVideoSizeChanged += (s, _) => DispatcherQueue.TryEnqueue(() =>
         {
+            if (_player != player) return;
             if (s.NaturalVideoWidth > 0 && s.NaturalVideoHeight > 0) { vw = s.NaturalVideoWidth; vh = s.NaturalVideoHeight; Fit(); }
         });
-        MediaHost.SizeChanged += (_, _) => Fit();
+        void Resize(object sender, SizeChangedEventArgs args) => Fit();
+        MediaHost.SizeChanged += Resize;
+        element.Unloaded += (_, _) => MediaHost.SizeChanged -= Resize;
         Fit();
         player.MediaFailed += (_, a) => DispatcherQueue.TryEnqueue(() => App.Log("viewer-video", null, a.ErrorMessage));
         MediaHost.Children.Add(element);
+        if (element.PosterSource is { } poster)
+        {
+            _videoCover = new Image { Source = poster, Stretch = Stretch.Uniform, IsHitTestVisible = false };
+            MediaHost.Children.Add(_videoCover);
+            player.MediaFailed += (_, _) => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_player == player) ShowStageMessage("This video could not be played.");
+            });
+        }
         VolumeSlider.Value = _volume * 100;
         HookPlayer(player, true);
         element.Tapped += (_, _) => TogglePlay();
@@ -972,6 +999,7 @@ public sealed partial class ViewerPage : Page
             ((SolidColorBrush)_bars[i].Fill).Color = i < _playedBars ? Orange : (hover >= 0 && i <= hover ? Color.FromArgb(235, 255, 176, 150) : AudioIdle);
     }
 
+    private Image? _videoCover;
     private void UpdateProgress()
     {
         try
@@ -980,6 +1008,11 @@ public sealed partial class ViewerPage : Page
             var d = _player.PlaybackSession.NaturalDuration.TotalSeconds;
             if (d <= 0) d = _duration;
             var p = _player.PlaybackSession.Position.TotalSeconds;
+            if (_videoCover is not null && (p > 0 || _player.PlaybackSession.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Paused))
+            {
+                MediaHost.Children.Remove(_videoCover);
+                _videoCover = null;
+            }
             _settingPosition = true;
             SeekSlider.Value = d > 0 ? Math.Clamp(p / d * 1000, 0, 1000) : 0;
             _settingPosition = false;

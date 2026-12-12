@@ -21,10 +21,38 @@ public sealed partial class DiscoverPage : Page
     {
         InitializeComponent();
         KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
-        var spaces = new Button { Content = "Spaces", Style = Ui.Style("GlassButton"), Padding = new Thickness(14, 4, 14, 4), CornerRadius = new CornerRadius(7) };
-        spaces.Click += (_, _) => App.Window?.ShowPage("spaces");
-        Loaded += async (_, _) => { App.Window?.SetTitle("Discover"); App.Window?.SetActions(spaces); await LoadAsync(); };
+        AllSpaces.Click += (_, _) => App.Window?.ShowPage("spaces");
+        SpaceStrip.SizeChanged += (_, _) => DrawSpaces();
+        Loaded += async (_, _) => { App.Window?.SetTitle("Discover"); await Task.WhenAll(LoadAsync(), LoadSpacesAsync()); };
         Unloaded += (_, _) => _cts.Cancel();
+    }
+
+    private List<ProjectEntry> _spaces = [];
+    private int _shown = -1;
+    private async Task LoadSpacesAsync()
+    {
+        try
+        {
+            _spaces = (await Api.GetProjectsAsync(_cts.Token)).Where(s => s.Count > 0)
+                .OrderByDescending(s => s.Cover.Count()).ThenByDescending(s => s.Count).ToList();
+            SpaceHint.Text = "Create a space to collect related files.";
+            SpaceHint.Visibility = _spaces.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            DrawSpaces();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { SpaceHint.Text = ex.Message; }
+    }
+
+    private void DrawSpaces()
+    {
+        int count = Math.Min(_spaces.Count, Math.Max(1, (int)(SpaceStrip.ActualWidth / 208)));
+        if (_shown == count || count == 0) return;
+        _shown = count;
+        SpaceStrip.Children.Clear();
+        SpaceStrip.Columns = count;
+        foreach (var s in _spaces.Take(count))
+            SpaceStrip.Children.Add(SpacesPage.Card(s.Name, s.Count, s.Cover.Take(3).Select(x => x.Id).ToList(),
+                LibraryPage.SpaceRing(s.Id), () => SpacesPage.Open(s)));
     }
 
     private async Task LoadAsync()

@@ -15,7 +15,7 @@ public sealed partial class SpacesPage : Page
     private readonly CancellationTokenSource _cts = new();
     private readonly Button _organise;
     private readonly StackPanel _bar;
-    private ApiClient Api => AppRuntime.Current.Api!;
+    private static ApiClient Api => AppRuntime.Current.Api!;
 
     public SpacesPage()
     {
@@ -23,7 +23,7 @@ public sealed partial class SpacesPage : Page
         KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
 
         // The top bar's right side: the primary "Organise for me" button and a plus for an empty space.
-        var white = new SolidColorBrush(Colors.White);
+        var white = Ui.Brush("GlassHighlightBrush");
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
         row.Children.Add(new LineIcon { Kind = "sparkle", Size = 14, Foreground = white, VerticalAlignment = VerticalAlignment.Center });
         row.Children.Add(new TextBlock { Text = "Organise for me", FontSize = 12.5, Foreground = white, VerticalAlignment = VerticalAlignment.Center });
@@ -63,7 +63,7 @@ public sealed partial class SpacesPage : Page
     }
 
     /// <summary>A stack of up to three thumbnails (first one in front, the others fanned behind), then ring, name and count.</summary>
-    private UIElement Card(string name, int count, List<int> covers, string ring, Action open, UIElement? extra = null, bool dashed = false)
+    internal static UIElement Card(string name, int count, List<int> covers, string ring, Action open, UIElement? extra = null, bool dashed = false)
     {
         const double W = 152, H = 108;
         var stack = new Grid { Width = 190, Height = H + 30, HorizontalAlignment = HorizontalAlignment.Center };
@@ -91,12 +91,12 @@ public sealed partial class SpacesPage : Page
     }
 
     /// <summary>One slightly turned white card with a soft shadow; null shows an empty one.</summary>
-    private UIElement StackCard(double w, double h, int? thumb, double rotation, double dx, double dy)
+    private static UIElement StackCard(double w, double h, int? thumb, double rotation, double dx, double dy)
     {
         var inner = new Grid { CornerRadius = new CornerRadius(5), Background = Ui.Brush("GlassFillStrongBrush") };
         if (thumb is { } id) inner.Children.Add(new Image { Source = new BitmapImage(Api.ThumbUri(id)) { DecodePixelWidth = 320 }, Stretch = Stretch.UniformToFill });
         else inner.Children.Add(new LineIcon { Kind = "spaces", Size = 26, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
-        var white = new SolidColorBrush(Colors.White);
+        var white = Ui.Brush("GlassHighlightBrush");
         return new Border
         {
             Width = w, Height = h, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(3), BorderBrush = white, Background = white, Child = inner,
@@ -106,7 +106,7 @@ public sealed partial class SpacesPage : Page
         };
     }
 
-    private static void Open(ProjectEntry p)
+    internal static void Open(ProjectEntry p)
     {
         LibraryPage.Request = new LibraryRequest(new FileQuery { Project = p.Id }, p.Name);
         App.Window?.ShowLibrary();

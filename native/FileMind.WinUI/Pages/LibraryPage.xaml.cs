@@ -1116,8 +1116,8 @@ public sealed partial class LibraryPage : Page
     {
         var col = new StackPanel { Spacing = 3, HorizontalAlignment = HorizontalAlignment.Center };
         col.Children.Add(new LineIcon { Kind = icon, Size = 16, HorizontalAlignment = HorizontalAlignment.Center });
-        col.Children.Add(new TextBlock { Text = label, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center });
-        col.Children.Add(new TextBlock { Text = count.ToString("N0"), FontSize = 10.5, Opacity = 0.55, HorizontalAlignment = HorizontalAlignment.Center });
+        col.Children.Add(new TextBlock { Text = label, FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.Medium, HorizontalAlignment = HorizontalAlignment.Center });
+        col.Children.Add(new TextBlock { Text = count.ToString("N0"), FontSize = 11, Opacity = 0.78, HorizontalAlignment = HorizontalAlignment.Center });
         var b = new ToggleButton { Content = col, IsChecked = on, Style = Ui.Style("GlassChip"), HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(4, 6, 4, 5), CornerRadius = new CornerRadius(7) };
         b.Click += async (_, _) => await SetKind(kind);
         return b;
@@ -1145,14 +1145,17 @@ public sealed partial class LibraryPage : Page
             var more = new HyperlinkButton { Content = $"+{srcAll.Count - srcShown.Count} more", FontSize = 12, Padding = new Thickness(6, 4, 6, 4) };
             more.Click += (_, _) =>
             {
-                var rest = new StackPanel { Spacing = 5, Width = 240 };
-                var flyout = new Flyout { Content = new ScrollViewer { Content = rest, MaxHeight = 450 } };
+                var flyout = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Right };
                 foreach (var source in srcAll.Skip(srcShown.Count))
-                    rest.Children.Add(Chip(source.Label, _q.Source == source.Key, () =>
+                {
+                    var option = new MenuFlyoutItem
                     {
-                        flyout.Hide();
-                        return GoAsync(() => { _q.Source = _q.Source == source.Key ? null : source.Key; _title = ""; });
-                    }, source.Color, source.Count, source.Label));
+                        Text = $"{source.Label}    {source.Count:N0}",
+                        Icon = new FontIcon { Glyph = "\uEA3B", FontSize = 10, Foreground = Brush(source.Color) }
+                    };
+                    option.Click += async (_, _) => await GoAsync(() => { _q.Source = source.Key; _title = ""; });
+                    flyout.Items.Add(option);
+                }
                 flyout.ShowAt(more);
             };
             srcChips.Add(more);

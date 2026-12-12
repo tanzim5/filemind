@@ -30,6 +30,14 @@ public static class UpdateService
     public const string MsiMarker = "installed-by-msi.txt";
     public const string WingetId = "Tanzim.FileMind";
 
+    public static bool HasInstaller(InstallMode mode, UpdateInfo info) => mode switch
+    {
+        InstallMode.Msi => !string.IsNullOrWhiteSpace(info.MsiUrl) && !string.IsNullOrWhiteSpace(info.MsiSha256),
+        InstallMode.Zip => !string.IsNullOrWhiteSpace(info.ZipUrl) && !string.IsNullOrWhiteSpace(info.Sha256),
+        InstallMode.Winget => true,
+        _ => false
+    };
+
     public static InstallMode DetectMode(string appDir)
     {
         var p = appDir.Replace('/', '\\');
@@ -56,8 +64,8 @@ public static class UpdateService
         return false;
     }
 
-    /// <summary>Reads GitHub's "latest release". Null when there is nothing newer (or it cannot be reached).</summary>
-    public static async Task<UpdateInfo?> CheckAsync(HttpClient http, string current, CancellationToken ct = default)
+    /// <summary>Reads GitHub's "latest release". Null when there is nothing newer. Manual checks can surface connection errors.</summary>
+    public static async Task<UpdateInfo?> CheckAsync(HttpClient http, string current, CancellationToken ct = default, bool reportFailure = false)
     {
         try
         {
@@ -65,11 +73,11 @@ public static class UpdateService
             req.Headers.UserAgent.ParseAdd("FileMind-Updater");
             req.Headers.Accept.ParseAdd("application/vnd.github+json");
             using var resp = await http.SendAsync(req, ct);
-            if (!resp.IsSuccessStatusCode) return null;
+            resp.EnsureSuccessStatusCode();
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
             return Parse(doc.RootElement, current);
         }
-        catch (Exception) { return null; }
+        catch (Exception) when (!reportFailure) { return null; }
     }
 
     public static UpdateInfo? Parse(JsonElement release, string current)

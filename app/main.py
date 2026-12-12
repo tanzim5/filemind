@@ -142,6 +142,11 @@ def known_folders():
 @app.post("/api/workspace/files")
 def workspace_files(body: dict = Body(...)):
     # Only resolve existing indexed items, never open arbitrary paths from a client.
+    if "paths" in body:
+        paths = list(dict.fromkeys(str(path) for path in body["paths"][:20]))
+        rows = {r["path"]: _file_dict(r) for r in db.conn().execute(
+            f"SELECT * FROM files WHERE status='done' AND path IN ({','.join('?' for _ in paths) or 'NULL'})", paths)}
+        return {"files": [rows[path] for path in paths if path in rows]}
     ids = list(dict.fromkeys(int(i) for i in body.get("ids", [])[:200]))
     rows = {r["id"]: _file_dict(r) for r in db.conn().execute(
         f"SELECT * FROM files WHERE status='done' AND id IN ({','.join('?' for _ in ids) or 'NULL'})", ids)}
@@ -181,6 +186,7 @@ def directories():
             groups[key] = {"path": path, "files": 0, "covers": []}
         group = groups[key]
         group["files"] += 1
+        group["latest"] = max(group.get("latest", 0), row["mtime"] or 0)
         if row["thumb"]:
             covers = group["covers"]
             covers.append((row["mtime"] or 0, row["id"]))

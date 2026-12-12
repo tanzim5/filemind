@@ -35,7 +35,7 @@
             </Grid>
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Transparency"/><TextBlock Text="Higher reveals more desktop in Dark, Light and Match Windows." Style="{StaticResource Helper}"/></StackPanel>
+              <StackPanel Spacing="2"><TextBlock Text="Transparency"/><TextBlock Text="Works with every theme. Turn off Glass for pure AMOLED black." Style="{StaticResource Helper}"/></StackPanel>
               <Slider x:Name="GlassSlider" Grid.Column="1" Width="220" VerticalAlignment="Center" Minimum="0" Maximum="100" StepFrequency="5" ValueChanged="Glass_Changed"/>
               <TextBlock x:Name="GlassValue" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource SecondaryText}"/>
             </Grid>
@@ -179,7 +179,7 @@
             <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="info" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Updates" Style="{StaticResource CardTitle}"/></StackPanel>
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Check for updates"/><TextBlock Text="Checks every 12 hours, and asks before changing anything." Style="{StaticResource Helper}"/></StackPanel>
+              <StackPanel Spacing="2"><TextBlock Text="Check for updates"/><TextBlock Text="Checks every 12 hours. MSI updates download automatically and install on exit." Style="{StaticResource Helper}"/></StackPanel>
               <ToggleSwitch x:Name="UpdatesSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Updates_Toggled"/>
             </Grid>
             <StackPanel Orientation="Horizontal" Spacing="10">

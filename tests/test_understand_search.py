@@ -74,6 +74,10 @@ class SoftHintSearchTests(unittest.TestCase):
         groups = {g["path"]: g for g in main.directories()}
         self.assertEqual(sum(g["files"] for g in groups.values()), 3)
         self.assertEqual(groups[folder]["covers"], [1])
+        self.assertIn("latest", groups[folder])
+        files = main.files(directory=folder)["files"]
+        paths = [files[0]["path"], "missing", files[0]["path"]]
+        self.assertEqual([f["id"] for f in main.workspace_files({"paths": paths})["files"]], [1])
         self.assertEqual(groups[folder + "/sub"]["files"], 1)
         self.assertEqual(main.files(directory=folder, ids_only=True)["ids"], [1])
         for query in ("photos", "a blue bicycle"):

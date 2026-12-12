@@ -247,7 +247,7 @@ public sealed partial class SettingsPage : Page
     // Each theme is a small picture of the window (sidebar, page, accent line), so you choose by look, not by name.
     private void BuildThemes()
     {
-        GlassSwitch.IsEnabled = St.Theme is not ("amoled" or "white" or "dark");
+        GlassSwitch.IsEnabled = true;
         GlassSlider.IsEnabled = GlassSwitch.IsEnabled && St.Glass;
         ThemeChips.Children.Clear();
         var accent = (SolidColorBrush)Ui.Brush("AccentBrush")!;
@@ -282,7 +282,7 @@ public sealed partial class SettingsPage : Page
             col.Children.Add(Label(p.Name, selected));
             var btn = new Button { Content = col, Padding = new Thickness(0), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
             AutomationProperties.SetName(btn, p.Name + " theme");
-            btn.Click += (_, _) => { St.Theme = p.Key; Save(); App.Window?.ApplyGlass(); BuildThemes(); BuildSurfaces(); BuildAccents(); };
+            btn.Click += (_, _) => { St.Theme = p.Key; if (p.Key == "amoled") GlassSwitch.IsOn = false; Save(); App.Window?.ApplyGlass(); BuildThemes(); BuildSurfaces(); BuildAccents(); };
             ThemeChips.Children.Add(btn);
         }
     }
@@ -419,6 +419,12 @@ public sealed partial class SettingsPage : Page
 
     private void ShowUpdate(UpdateInfo info)
     {
+        if (!UpdateService.HasInstaller(Updater.Mode, info))
+        {
+            UpdateStatus.Text = $"Version {info.Version} has no verified package for this installation.";
+            UpdateInstallBtn.Visibility = Visibility.Collapsed;
+            return;
+        }
         UpdateStatus.Text = $"Version {info.Version} is available.";
         UpdateInstallBtn.Content = Updater.ReadyMsi is not null ? "Restart to update" : Updater.Mode switch { InstallMode.Winget => "Update with winget", _ => "Download and install" };
         if (Updater.ReadyMsi is not null) UpdateStatus.Text = $"Version {info.Version} is downloaded. It installs when you close File Mind, or now.";
@@ -431,9 +437,16 @@ public sealed partial class SettingsPage : Page
         UpdateCheckBtn.IsEnabled = false; UpdateStatus.Text = "Checking…";
         try
         {
+            if (Updater.Mode == InstallMode.Store) { UpdateStatus.Text = "Check for updates in Microsoft Store."; return; }
+            if (!Updater.Available) { UpdateStatus.Text = "Updates are disabled for development builds."; return; }
             var info = await Updater.CheckAsync(true);
-            if (info is null) { UpdateStatus.Text = $"File Mind {Updater.CurrentVersion} is the latest version (or GitHub could not be reached)."; UpdateInstallBtn.Visibility = Visibility.Collapsed; }
+            if (info is null) { UpdateStatus.Text = $"File Mind {Updater.CurrentVersion} is up to date."; UpdateInstallBtn.Visibility = Visibility.Collapsed; }
             else ShowUpdate(info);
+        }
+        catch (Exception ex)
+        {
+            UpdateStatus.Text = "Could not check for updates. Try again when connected.";
+            App.Log("update-check", ex, ex.Message);
         }
         finally { UpdateCheckBtn.IsEnabled = true; }
     }
@@ -500,8 +513,10 @@ public sealed partial class SettingsPage : Page
         UpdatesSwitch.IsOn = rt.Settings.CheckUpdates;
         MediaOnlySwitch.IsOn = rt.Settings.OnlyPicturesVideos;
         OcrChoice.SelectedIndex = rt.Settings.OcrMode switch { "all" => 1, "off" => 2, _ => 0 };
-        UpdateCheckBtn.IsEnabled = Updater.Available;
-        if (!Updater.Available) UpdateStatus.Text = "Updates are off while running from a source checkout.";
+        UpdateCheckBtn.IsEnabled = Updater.Available && Updater.Mode != InstallMode.Store;
+        UpdatesSwitch.IsEnabled = UpdateCheckBtn.IsEnabled;
+        if (Updater.Mode == InstallMode.Store) UpdateStatus.Text = "Managed by Microsoft Store.";
+        else if (!Updater.Available) UpdateStatus.Text = "Updates are off while running from a source checkout.";
         else if (Updater.Pending is { } p) ShowUpdate(p);
     }
 

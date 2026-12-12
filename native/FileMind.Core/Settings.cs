@@ -9,6 +9,10 @@ public sealed class AppSettings
     /// <summary>"masonry", "rows", "contact" or "story".</summary>
     public string Layout { get; set; } = "masonry";
     public int ThumbnailMB { get; set; } = 128;
+    public string FolderSort { get; set; } = "files";
+    public Dictionary<string, int> FolderVisits { get; set; } = [];
+    public List<string> RecentQueries { get; set; } = [];
+    public List<string> RecentPaths { get; set; } = [];
     public List<string> PinnedFolders { get; set; } = [];
     public List<string> PinnedQueries { get; set; } = [];
     public double TileSize { get; set; } = 260;

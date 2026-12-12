@@ -18,14 +18,14 @@ public static class Updater
     public static event Action? Changed;
     private static DispatcherTimer? _timer;
 
-    /// <summary>Asks GitHub for the latest release. Automatic checks happen at most once a day and only when the setting is on.</summary>
+    /// <summary>Asks GitHub for the latest release. Automatic checks happen at most every 12 hours and only when the setting is on.</summary>
     public static async Task<UpdateInfo?> CheckAsync(bool manual)
     {
         var rt = AppRuntime.Current;
-        if (!Available) return null;
+        if (!Available || Mode == InstallMode.Store) return null;
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         if (!manual && (!rt.Settings.CheckUpdates || now - rt.Settings.LastUpdateCheck < 43200)) return Pending;
-        Pending = await UpdateService.CheckAsync(rt.Http, CurrentVersion);
+        Pending = await UpdateService.CheckAsync(rt.Http, CurrentVersion, reportFailure: manual);
         rt.Settings.LastUpdateCheck = now;
         rt.Settings.Save(rt.Paths);
         return Pending;
@@ -49,7 +49,8 @@ public static class Updater
             var rt = AppRuntime.Current;
             var info = await CheckAsync(false);
             if (info is null || info.Version == rt.Settings.SkipVersion || ReadyMsi is not null) return;
-            if (Mode != InstallMode.Msi || info.MsiUrl is null || !rt.Settings.CheckUpdates) { Changed?.Invoke(); return; }
+            if (!UpdateService.HasInstaller(Mode, info)) return;
+            if (Mode != InstallMode.Msi || !rt.Settings.CheckUpdates) { Changed?.Invoke(); return; }
             ReadyMsi = await UpdateService.DownloadMsiAsync(rt.Http, info, Path.Combine(Path.GetTempPath(), "filemind-update"), null, CancellationToken.None);
             Changed?.Invoke();
             if (rt.Settings.NotifiedVersion != info.Version)
@@ -85,10 +86,11 @@ public static class Updater
         {
             case InstallMode.Store: return;
             case InstallMode.Winget:
-                Process.Start(new ProcessStartInfo("powershell.exe") { ArgumentList = { "-NoExit", "-Command", $"winget upgrade --id {UpdateService.WingetId}" }, UseShellExecute = true });
+                Process.Start(new ProcessStartInfo("powershell.exe") { ArgumentList = { "-NoExit", "-Command", $"winget upgrade --id {UpdateService.WingetId} --exact --source winget" }, UseShellExecute = true });
                 return;
         }
-        if (Mode == InstallMode.Msi && info.MsiUrl is not null)
+        if (!UpdateService.HasInstaller(Mode, info)) throw new InvalidOperationException("No matching installer available.");
+        if (Mode == InstallMode.Msi)
         {
             try
             {
