@@ -13,11 +13,14 @@ public static class ThemeEngine
 {
     private static Color C(string hex) => Windows.UI.Color.FromArgb(255, Convert.ToByte(hex[1..3], 16), Convert.ToByte(hex[3..5], 16), Convert.ToByte(hex[5..7], 16));
 
-    // Two calm, warm, solid looks (dark and light) in the spirit of Claude. Older theme keys fall back to dark.
+    // Keep Dark and Light first for the Windows theme mapping.
     public static readonly Palette[] All =
     [
         new("ink", "Dark", true, C("#1F1E1D"), C("#262624")),
         new("paper", "Light", false, C("#F5F4EE"), C("#FAF9F5")),
+        new("dark", "Full Dark", true, C("#111214"), C("#191A1D")),
+        new("amoled", "AMOLED", true, C("#000000"), C("#000000")),
+        new("white", "Pure White", false, C("#F5F6F8"), C("#FFFFFF")),
     ];
 
     public static readonly string[] Accents = ["#D97757", "#FF5A1F", "#F43F5E", "#F59E0B", "#22A559", "#3B82F6", "#8B5CF6"];
@@ -56,11 +59,11 @@ public static class ThemeEngine
     // the page never drops below ~30 % opacity, the sidebar below ~16 % (the blurred acrylic behind keeps text legible).
     // Glass is for the control layer: the sidebar lets the wallpaper through, while the page the files sit on stays nearly solid so
     // pictures keep their colour (stacked see-through layers are what made it look muddy).
-    public static double RailOpacity(AppSettings st) => !st.Glass ? 1 : 1 - 0.85 * Math.Clamp(st.Transparency, 0, 1);
-    public static double PanelOpacity(AppSettings st) => !st.Glass ? 1 : 1 - 0.20 * Math.Clamp(st.Transparency, 0, 1);
+    public static double RailOpacity(AppSettings st) => !IsLiquid(st) ? 1 : 1 - 0.85 * Math.Clamp(st.Transparency, 0, 1);
+    public static double PanelOpacity(AppSettings st) => !IsLiquid(st) ? 1 : 1 - 0.20 * Math.Clamp(st.Transparency, 0, 1);
 
     /// <summary>One look now: clear glass with a bright top edge. (The older frosted style is gone.)</summary>
-    public static bool IsLiquid(AppSettings st) => st.Glass;
+    public static bool IsLiquid(AppSettings st) => st.Glass && st.Theme is not ("amoled" or "white" or "dark");
     /// <summary>True while the liquid-glass surface style is applied (set by <see cref="Apply"/>).</summary>
     public static bool Liquid { get; private set; }
 

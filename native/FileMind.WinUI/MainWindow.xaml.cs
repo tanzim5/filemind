@@ -29,6 +29,13 @@ public sealed partial class MainWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "filemind.ico"));
         RestorePlacement();
         AddShortcuts();
+        AppWindow.Changed += (_, change) =>
+        {
+            if ((change.DidVisibilityChange || change.DidPresenterChange || change.DidSizeChange)
+                && (!AppWindow.IsVisible || AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized }))
+                Pages.TileVm.DropCache();
+        };
+        VisibilityChanged += (_, args) => { if (!args.Visible) Pages.TileVm.DropCache(); };
         ApplyGlass();
         // The only accelerators are Ctrl+digits, Alt+arrows and Esc; none of them should pop a key-name tooltip over the page.
         Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
@@ -203,9 +210,9 @@ public sealed partial class MainWindow : Window
             var hov = Windows.UI.Color.FromArgb(p.Dark ? (byte)0x24 : (byte)0x1A, fg.R, fg.G, fg.B);
             bar.ButtonHoverBackgroundColor = hov; bar.ButtonPressedBackgroundColor = hov;
             var amoled = p.Key == "amoled";
-            SystemBackdrop = amoled || !st.Glass ? null : Backdrop(p);
-            Root.Background = new SolidColorBrush(amoled ? Colors.Black : st.Glass ? Colors.Transparent : p.Panel);
-            if (amoled) { RailCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 8, 8, 8)); PanelCard.Background = new SolidColorBrush(Colors.Black); BuildRail(); return; }
+            SystemBackdrop = !ThemeEngine.Liquid ? null : Backdrop(p);
+            Root.Background = new SolidColorBrush(amoled ? Colors.Black : ThemeEngine.Liquid ? Colors.Transparent : p.Panel);
+            if (amoled) { RailCard.Background = new SolidColorBrush(Colors.Black); PanelCard.Background = new SolidColorBrush(Colors.Black); BuildRail(); return; }
             RailCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.RailOpacity(st)), p.Rail.R, p.Rail.G, p.Rail.B));
             PanelCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.PanelOpacity(st)), p.Panel.R, p.Panel.G, p.Panel.B));
             BuildRail();
@@ -318,7 +325,11 @@ public sealed partial class MainWindow : Window
     }
 
     public void GoLibrary(Pages.LibraryState state) => Go(new Place("library", state));
-    public void OpenViewer(Pages.ViewerRequest request) => Go(new Place("viewer", Viewer: request));
+    public void OpenViewer(Pages.ViewerRequest request)
+    {
+        Pages.LibraryPage.Current?.RememberFile(request.Item);
+        Go(new Place("viewer", Viewer: request));
+    }
     public void ViewerMoved(Pages.ViewerRequest request)
     {
         if (_history.Current is { Page: "viewer" } cur) _history.ReplaceCurrent(cur with { Viewer = request });
@@ -623,7 +634,30 @@ public sealed partial class MainWindow : Window
             Grid.SetColumn(count, 1); row.Children.Add(count);
             _counts[key] = count;
             var icon = new FontIcon { Glyph = glyphs[key], FontSize = 16, Foreground = (Brush)Application.Current.Resources["AccentBrush"] };
-            Nav.MenuItems.Add(new NavigationViewItem { Tag = key, Content = row, Icon = icon, MinHeight = 32, Height = 32 });
+            var item = new NavigationViewItem { Tag = key, Content = row, Icon = icon, MinHeight = 32, Height = 32 };
+            if (key == "folders")
+            {
+                ToolTipService.SetToolTip(item, "Right-click for pinned folders");
+                item.RightTapped += (_, e) =>
+                {
+                    e.Handled = true;
+                    var menu = new MenuFlyout();
+                    foreach (var path in AppRuntime.Current.Settings.PinnedFolders)
+                    {
+                        var entry = new MenuFlyoutItem { Text = path };
+                        entry.Click += (_, _) =>
+                        {
+                            var query = new Core.FileQuery { DirectoryPath = path, Sort = Pages.LibraryPage.Current?.CurrentSort ?? "mtime" };
+                            GoLibrary(Pages.LibraryState.From(new Pages.LibraryRequest(query, System.IO.Path.GetFileName(path))));
+                        };
+                        menu.Items.Add(entry);
+                    }
+                    if (menu.Items.Count == 0)
+                        menu.Items.Add(new MenuFlyoutItem { Text = "Right-click a folder card to pin it", IsEnabled = false });
+                    menu.ShowAt(item, e.GetPosition(item));
+                };
+            }
+            Nav.MenuItems.Add(item);
         }
         MarkNav(_current);
     }
@@ -654,6 +688,11 @@ public sealed partial class MainWindow : Window
                 var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
                 t.Tick += (_, _) => { t.Stop(); Pages.LibraryPage.Current?.ToggleVoice(); };
                 t.Start();
+            }
+            else if (!_devPageDone && dev is "workspace" or "compare" or "versions" or "transcripts" or "tray" or "index-options")
+            {
+                _devPageDone = true;
+                _ = Pages.LibraryPage.Current?.DevWorkspaceAsync(dev);
             }
             else if (!_devPageDone && dev == "viewer-return")
             {

@@ -35,7 +35,7 @@
             </Grid>
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Transparency"/><TextBlock Text="Lower shows more of your desktop." Style="{StaticResource Helper}"/></StackPanel>
+              <StackPanel Spacing="2"><TextBlock Text="Transparency"/><TextBlock Text="Higher reveals more desktop in Dark, Light and Match Windows." Style="{StaticResource Helper}"/></StackPanel>
               <Slider x:Name="GlassSlider" Grid.Column="1" Width="220" VerticalAlignment="Center" Minimum="0" Maximum="100" StepFrequency="5" ValueChanged="Glass_Changed"/>
               <TextBlock x:Name="GlassValue" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource SecondaryText}"/>
             </Grid>
@@ -45,6 +45,14 @@
         <Border x:Name="SecLibrary" Style="{StaticResource GlassCard}">
           <StackPanel Spacing="14">
             <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="f-library" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Library" Style="{StaticResource CardTitle}"/></StackPanel>
+            <StackPanel Spacing="6">
+              <TextBlock Text="Thumbnail cache budget"/>
+              <ComboBox x:Name="CacheBudget" SelectionChanged="Cache_Changed">
+                <ComboBoxItem Content="64 MB" Tag="64"/><ComboBoxItem Content="128 MB" Tag="128"/>
+                <ComboBoxItem Content="256 MB" Tag="256"/><ComboBoxItem Content="512 MB" Tag="512"/>
+              </ComboBox>
+              <TextBlock Text="The gallery releases cached previews when minimized. Visible images can use additional memory." Style="{StaticResource Helper}" TextWrapping="Wrap"/>
+            </StackPanel>
             <StackPanel Spacing="8"><TextBlock Text="Layout"/><StackPanel x:Name="LayoutRow" Orientation="Horizontal" Spacing="8"/></StackPanel>
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>

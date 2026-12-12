@@ -244,6 +244,7 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
     low = re.sub(r"\b(720|1080|2160)\s+p\b", r"\1p", low)
     low = re.sub(r"\b(?:now |and )?(?:show me |give me )?(?:just |only )?(?:the |those |these )?"
                  r"(vertical|horizontal|square|4k|8k|1080p|720p) ones[., ]*$", r"\1", low)
+    low = re.sub(r"\b(?:now |and )?(?:show me )?(?:only |just )?(?:the )?(nighttime|night|daytime|outdoor|indoor|sunset) ones\b", r"\1", low)
     out = {"text": "", "without": None, "filters": {}, "kinds": [], "color": None, "source": None, "favourite": False,
            "soft": {}, "chips": []}
     if not low.strip():
@@ -449,7 +450,9 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
             color_chip = ["color", "Colour", _COLOR_LABEL.get(key, key.title()), False]
             chips.append(color_chip)
     # ---- where it came from
-    if T.take(r"\bscreenshots?\b"):
+    if T.take(r"\b(?:exclude|excluding|without|no)\s+(?:ai[ -]?)?generated(?:\s+(?:images|content|ones|files))?\b"):
+        out["source"] = "non_generated"
+    elif T.take(r"\bscreenshots?\b"):
         out["source"] = "screenshot"
     elif T.take(r"\b(?:from|on)\s+(?:my\s+)?(?:phone|camera|iphone|android)\b"):
         out["source"] = "camera"
@@ -465,7 +468,9 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
                 out["source"] = key
                 break
     if out["source"]:
-        chips.append(("source", "Source", names.LABEL[out["source"]][0] if out["source"] in names.LABEL else out["source"]))
+        key = out["source"]
+        label = "Exclude known generators" if key == "non_generated" else names.LABEL.get(key, (key,))[0]
+        chips.append(("source", "Source", label))
 
     # ---- "without ..."
     rest = re.sub(r"\s+", " ", T.s).strip()

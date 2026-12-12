@@ -8,8 +8,9 @@
     <DataTemplate x:Key="TileTemplate" x:DataType="local:TileVm">
       <Grid CornerRadius="6" Background="{x:Bind Placeholder}" CanDrag="True" Tag="{x:Bind}"
             DragStarting="Tile_DragStarting" Tapped="Tile_Tapped" RightTapped="Tile_RightTapped"
-            PointerEntered="Tile_PointerEntered" PointerExited="Tile_PointerExited">
+            PointerMoved="Tile_Moved" PointerEntered="Tile_PointerEntered" PointerExited="Tile_PointerExited">
         <Image Source="{x:Bind Thumb}" Stretch="UniformToFill" Visibility="{x:Bind ThumbVisible}"/>
+        <Image x:Name="ScrubPreview" Stretch="UniformToFill" IsHitTestVisible="False" Visibility="Collapsed"/>
         <local:LineIcon Kind="{x:Bind IconKind}" Size="38" Opacity="0.5" Visibility="{x:Bind GlyphVisible}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         <local:AudioCard Vm="{x:Bind}" Visibility="{x:Bind AudioVisible}"/>
         <Rectangle Fill="{StaticResource TileScrimBrush}" Height="70" VerticalAlignment="Bottom"
@@ -254,7 +255,9 @@
             <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
           <local:LineIcon Kind="search" Size="14" VerticalAlignment="Center"/>
-          <StackPanel x:Name="QueryTags" Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"/>
+          <ScrollViewer x:Name="ChipScroll" Grid.Column="1" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" VerticalAlignment="Center">
+            <StackPanel x:Name="QueryTags" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center"/>
+          </ScrollViewer>
           <Grid Grid.Column="2" VerticalAlignment="Center">
             <TextBlock x:Name="SearchHint" Text="Search your files…" FontSize="13.5" IsHitTestVisible="False"
                        VerticalAlignment="Center" Foreground="{StaticResource GlassTextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
@@ -277,6 +280,9 @@
       </Border>
 
       <StackPanel x:Name="ToolButtons" Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+        <Button x:Name="ToolsBtn" Style="{StaticResource BoxButton}" Click="Workspace_Click" ToolTipService.ToolTip="Workspace tools and tray (Ctrl+J)" AutomationProperties.Name="Workspace">
+          <FontIcon Glyph="&#xE712;" FontSize="15"/>
+        </Button>
         <Button x:Name="FiltersBtn" Style="{StaticResource BoxButton}" Padding="10,0" ToolTipService.ToolTip="Filters (Ctrl+Shift+F)" AutomationProperties.Name="Filters">
           <StackPanel Orientation="Horizontal" Spacing="7"><local:LineIcon Kind="filter" Size="14"/><TextBlock Text="Filters" FontSize="12.5"/>
             <Border x:Name="FilterBadge" Visibility="Collapsed" CornerRadius="8" MinWidth="16" Height="16" Padding="5,0" Background="{StaticResource AccentBrush}" VerticalAlignment="Center">
@@ -301,6 +307,8 @@
               <MenuFlyoutItem Text="Masonry · original shapes" Tag="masonry" Click="Layout_Click"/>
               <MenuFlyoutItem Text="Rows · edge-to-edge gallery" Tag="rows" Click="Layout_Click"/>
               <MenuFlyoutItem Text="Contact sheet · see more at once" Tag="contact" Click="Layout_Click"/>
+              <MenuFlyoutItem Text="Compact spacing" Tag="compact" Click="Density_Click"/>
+              <MenuFlyoutItem Text="Comfortable spacing" Tag="comfortable" Click="Density_Click"/>
               <MenuFlyoutItem Text="Storyboard · wide frames" Tag="story" Click="Layout_Click"/>
             </MenuFlyout>
           </Button.Flyout>
@@ -316,7 +324,7 @@
     <Border x:Name="TopBand" VerticalAlignment="Top" Margin="0,54,0,0" MinHeight="36" Background="{StaticResource ToolbarGlassBrush}" Padding="12,0,12,0" SizeChanged="TopBand_SizeChanged">
       <Grid ColumnSpacing="14" MinHeight="36">
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <TextBlock x:Name="PageTitle" Text="Library" Style="{StaticResource TitleText}" FontSize="24" VerticalAlignment="Center" Margin="0,0,0,3"/>
+        <TextBlock x:Name="PageTitle" Text="Library" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,0,1" MaxWidth="260" TextTrimming="CharacterEllipsis"/>
         <TextBlock x:Name="Summary" Grid.Column="1" Style="{StaticResource SecondaryText}" FontSize="12.5" VerticalAlignment="Center" Margin="0,2,0,0"/>
         <local:WrapPanel x:Name="ActiveChips" Grid.Column="2" Spacing="4" VerticalAlignment="Center" Margin="0,5"/>
         <StackPanel x:Name="IndexStrip" Grid.Column="3" Visibility="Collapsed" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">

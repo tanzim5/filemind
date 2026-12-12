@@ -156,12 +156,15 @@ public sealed partial class ViewerPage : Page
         _tick.Tick += (_, _) => UpdateProgress();
     }
 
+    private bool _quickLook;
+
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
         SetSimilarPlacement(AppRuntime.Current.Settings.SimilarFiles == "side");
         if (e.Parameter is ViewerRequest r)
         {
+            _quickLook = r.Quick;
             _siblings = r.Siblings.Count > 0 ? r.Siblings : [r.Item];
             var i = -1;
             for (var k = 0; k < _siblings.Count; k++) if (_siblings[k].Id == r.Item.Id) { i = k; break; }
@@ -203,6 +206,9 @@ public sealed partial class ViewerPage : Page
         var handled = true;
         switch (e.Key)
         {
+            case Windows.System.VirtualKey.Space when _quickLook:
+                if (!e.KeyStatus.WasKeyDown) GoBack();
+                break;
             case Windows.System.VirtualKey.Space when media: TogglePlay(); break;
             case Windows.System.VirtualKey.K when media && !ctrl: TogglePlay(); break;
             case Windows.System.VirtualKey.Left when ctrl || !media: Prev_Click(this, new RoutedEventArgs()); break;
@@ -874,11 +880,21 @@ public sealed partial class ViewerPage : Page
     private async void BuildAudio()
     {
         _volume = 0.5;      // so does a sound
-        var player = new MediaPlayer { Volume = _volume, AutoPlay = false, Source = MediaSource.CreateFromUri(Api.FileUri(_item.Id)) };
+        var player = new MediaPlayer { Volume = _volume, AutoPlay = false };
         _player = player;
         VolumeSlider.Value = _volume * 100;
         HookPlayer(player, false);
+        if (_openAt is { } target)
+        {
+            _openAt = null;
+            player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_player != player) return;
+                Seek(target.From);
+            });
+        }
 
+        player.Source = MediaSource.CreateFromUri(Api.FileUri(_item.Id));
         const int n = 64;
         var bars = new Grid { Height = 190, Background = new SolidColorBrush(Colors.Transparent) };
         for (var i = 0; i < n; i++) bars.ColumnDefinitions.Add(new ColumnDefinition());

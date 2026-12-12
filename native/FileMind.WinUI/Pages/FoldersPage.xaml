@@ -11,7 +11,7 @@
               ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Hidden">
       <GridView.ItemTemplate>
         <DataTemplate x:DataType="local:FolderCard">
-          <StackPanel Width="252" Margin="6,4,6,12" Spacing="6" ToolTipService.ToolTip="{x:Bind Location}" AutomationProperties.Name="{x:Bind Location}">
+          <StackPanel Width="252" RightTapped="FolderMenu" Margin="6,4,6,12" Spacing="6" ToolTipService.ToolTip="{x:Bind Location}" AutomationProperties.Name="{x:Bind Location}">
             <Grid Height="138" CornerRadius="8" Background="{StaticResource GlassFillStrongBrush}">
               <local:LineIcon Kind="folder" Foreground="{StaticResource AccentBrush}" Size="36" HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <Grid ColumnSpacing="2">
@@ -37,7 +37,7 @@
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
               <local:LineIcon Kind="folder" Foreground="{StaticResource AccentBrush}" Size="15" VerticalAlignment="Center"/>
-              <TextBlock Grid.Column="1" Text="{x:Bind Name}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+              <TextBlock Grid.Column="1" Text="{x:Bind Caption}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
               <TextBlock Grid.Column="2" Text="{x:Bind Count}" Style="{StaticResource SecondaryText}"/>
             </Grid>
             <TextBlock Text="{x:Bind Location}" Style="{StaticResource SecondaryText}" TextTrimming="CharacterEllipsis"/>

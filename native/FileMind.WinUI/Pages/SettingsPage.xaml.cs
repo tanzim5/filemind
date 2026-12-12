@@ -21,6 +21,7 @@ public sealed partial class SettingsPage : Page
     {
         InitializeComponent();
         Loaded += async (_, _) => await FillAsync();
+        CacheBudget.SelectedIndex = St.ThumbnailMB switch { 64 => 0, 256 => 2, 512 => 3, _ => 1 };
         GlassSlider.Value = St.Transparency * 100;
         GlassSwitch.IsOn = St.Glass; GlassSlider.IsEnabled = St.Glass;
         VoiceEngineBox.SelectedIndex = St.VoiceEngine == "windows" ? 1 : 0; ShowVoiceNote();
@@ -37,6 +38,14 @@ public sealed partial class SettingsPage : Page
         BuildAll(); BuildPrivacy(); BuildSections();
         _ready = true;
         Labels(); GlassValue.Text = $"{GlassSlider.Value:0} %";
+    }
+
+    private void Cache_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready || CacheBudget.SelectedItem is not ComboBoxItem item) return;
+        St.ThumbnailMB = int.Parse((string)item.Tag);
+        TileVm.DropCache();
+        Save();
     }
 
     private void Similar_Changed(object sender, SelectionChangedEventArgs e)
@@ -238,6 +247,8 @@ public sealed partial class SettingsPage : Page
     // Each theme is a small picture of the window (sidebar, page, accent line), so you choose by look, not by name.
     private void BuildThemes()
     {
+        GlassSwitch.IsEnabled = St.Theme is not ("amoled" or "white" or "dark");
+        GlassSlider.IsEnabled = GlassSwitch.IsEnabled && St.Glass;
         ThemeChips.Children.Clear();
         var accent = (SolidColorBrush)Ui.Brush("AccentBrush")!;
         // The last tile follows Windows' own light or dark setting.
@@ -445,6 +456,7 @@ public sealed partial class SettingsPage : Page
         St.Layout = d.Layout; St.TileSize = d.TileSize; St.TileGap = d.TileGap; St.ShowNames = d.ShowNames; St.Volume = d.Volume; St.SimilarFiles = d.SimilarFiles;
         Save();
         _ready = false;
+        CacheBudget.SelectedIndex = St.ThumbnailMB switch { 64 => 0, 256 => 2, 512 => 3, _ => 1 };
         GlassSlider.Value = St.Transparency * 100;
         SizeSlider.Value = St.TileSize; GapSlider.Value = St.TileGap; NamesSwitch.IsOn = St.ShowNames; VolumeSlider.Value = St.Volume * 100;
         SimilarChoice.SelectedIndex = St.SimilarFiles == "side" ? 1 : 0;

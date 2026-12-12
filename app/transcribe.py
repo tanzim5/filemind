@@ -135,3 +135,25 @@ def _schedule_unload():
     _whisper_timer = threading.Timer(IDLE_SECONDS + 1, unload_if_idle)
     _whisper_timer.daemon = True
     _whisper_timer.start()
+
+
+def matches(query, limit=80):
+    """Search completed local transcripts only. Ignore stale and half-written caches."""
+    needle = " ".join(query.casefold().split())
+    if not needle:
+        return
+    for row in db.conn().execute("SELECT id,size,mtime FROM files WHERE kind='audio' AND status='done' ORDER BY mtime DESC"):
+        try:
+            path = _cache_path(row["id"], row)
+            if not path.is_file():
+                continue
+            segments = json.loads(path.read_text(encoding="utf-8"))["segments"]
+            for segment in segments:
+                text = segment["text"]
+                if needle in " ".join(text.casefold().split()):
+                    yield row["id"], float(segment["start"]), float(segment["end"]), text
+                    limit -= 1
+                    if limit <= 0:
+                        return
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue

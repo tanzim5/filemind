@@ -116,11 +116,83 @@ def _register_sequence(c, root_id: int, info: dict, seen: set) -> bool:
     return True
 
 
+_prefs_path = DATA_DIR / "indexing.json"
+
+
+def _preferences():
+    try:
+        return json.loads(_prefs_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+_prefs = _preferences()
+_last_cpu = None
+_next_check = 0.0
+
+
+def configure_workspace(body):
+    global _prefs
+    if "exclude" in body:
+        excluded = sorted({x.strip().casefold() for x in body["exclude"].split(";")
+                           if x.strip() and not any(ch in x for ch in "/\\:")})
+        prefs = {"exclude": excluded, "yield": bool(body.get("yield"))}
+        tmp = _prefs_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(prefs), encoding="utf-8")
+        tmp.replace(_prefs_path)
+        _prefs = prefs
+    return {"exclude": "; ".join(_prefs.get("exclude", [])), "yield": bool(_prefs.get("yield"))}
+
+
+def _excluded(path, root):
+    if not _prefs.get("exclude"):
+        return False
+    parts = Path(os.path.relpath(path, root)).parts[:-1]
+    return any(part.casefold() in _prefs["exclude"] for part in parts)
+
+
+def _busy():
+    """Sample Windows CPU only while processing a queue, never while idle."""
+    global _last_cpu
+    if os.name != "nt":
+        return False
+    import ctypes
+    idle, kernel, user = (ctypes.c_ulonglong() for _ in range(3))
+    if not ctypes.windll.kernel32.GetSystemTimes(*(ctypes.byref(v) for v in (idle, kernel, user))):
+        return False
+    old = _last_cpu
+    _last_cpu = idle.value, kernel.value + user.value
+    return old is not None and _last_cpu[1] > old[1] and idle.value-old[0] < .1*(_last_cpu[1]-old[1])
+
+
+def _yield_if_busy(c):
+    global _next_check
+    if not _prefs.get("yield") or time.monotonic() < _next_check:
+        return
+    paused = False
+    while _prefs.get("yield") and not state["stop"] and _busy():
+        if not paused:
+            c.commit()
+            invalidate()
+            state.update(phase="paused", message="Waiting for CPU usage to fall")
+            paused = True
+        time.sleep(2)
+    state.update(phase="embedding")
+    _next_check = time.monotonic() + 2
+
+
 def scan(root_id: int, root: str) -> int:
     """Walk the folder, register new/changed files, drop vanished ones. Returns file count."""
     c = conn()
     seen = set()
-    for dirpath, dirnames, filenames in os.walk(root):
+    excluded = set(_prefs.get("exclude", []))
+    skipped = []
+    def inaccessible(error):
+        skipped.append(os.path.normcase(error.filename or root))
+    for dirpath, dirnames, filenames in os.walk(root, onerror=inaccessible):
+        if excluded:
+            skipped.extend(os.path.normcase(os.path.join(dirpath, d)) for d in dirnames if d.casefold() in excluded)
+            dirnames[:] = [d for d in dirnames if d.casefold() not in excluded]
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and os.path.join(dirpath, d) != str(DATA_DIR)]   # never File Mind's own data
         members = set()
         for info in sequences.detect(filenames):          # thousands of numbered frames become one item
@@ -152,7 +224,10 @@ def scan(root_id: int, root: str) -> int:
                 c.execute("UPDATE files SET mtime=?, size=?, status='pending', vec=NULL, width=NULL, height=NULL, duration=NULL, fps=NULL, codec=NULL WHERE id=?",
                           (st.st_mtime, st.st_size, row["id"]))
     existing = c.execute("SELECT id, path FROM files WHERE root_id=?", (root_id,)).fetchall()
-    gone = [r["id"] for r in existing if r["path"] not in seen]
+    # Exclusion pauses indexing. Preserve existing tags, memberships and offline folders.
+    protected = tuple(os.path.join(p, "") for p in skipped)
+    gone = [r["id"] for r in existing if r["path"] not in seen
+            and not os.path.normcase(r["path"]).startswith(protected)]
     for fid in gone:
         c.execute("DELETE FROM files WHERE id=?", (fid,))
         c.execute("DELETE FROM project_files WHERE file_id=?", (fid,))
@@ -175,18 +250,20 @@ def _run(root_id: int, root: str):
             "ORDER BY CASE kind WHEN 'image' THEN 0 WHEN 'doc' THEN 1 WHEN 'text' THEN 1 WHEN 'audio' THEN 2 ELSE 3 END, "
             "mtime DESC, id",                 # recent files first: they're the ones people look for
             (root_id,)).fetchall()
+        if _prefs.get("exclude"):
+            pending = [r for r in pending if not _excluded(r["path"], root)]
         # regenerate thumbnails made by older versions (different size)
         for r in c.execute("SELECT id, path, kind, thumb FROM files WHERE root_id=? AND status='done' "
                            "AND kind IN ('image','video')", (root_id,)).fetchall():
             p = Path(r["path"])
-            if p.exists() and r["thumb"] != extract._thumb_path(p).name:
+            if r["thumb"] != extract._thumb_path(p).name and not _excluded(p, root) and p.exists():
                 t = extract.make_thumb(p, r["kind"])
                 if t:
                     c.execute("UPDATE files SET thumb=? WHERE id=?", (t, r["id"]))
         for r in c.execute("SELECT id, path, kind FROM files WHERE root_id=? AND status='done' "
                            "AND kind IN ('doc','text','code') AND (thumb IS NULL OR thumb='')", (root_id,)).fetchall():
             p = Path(r["path"])
-            t = extract.make_thumb(p, r["kind"]) if p.exists() else None
+            t = extract.make_thumb(p, r["kind"]) if not _excluded(p, root) and p.exists() else None
             if t:
                 c.execute("UPDATE files SET thumb=? WHERE id=?", (t, r["id"]))
         c.commit()
@@ -224,6 +301,9 @@ def _run(root_id: int, root: str):
         pool = ThreadPoolExecutor(max_workers=max(PREP_WORKERS.values()), thread_name_prefix="prep")
         try:
             while (nxt < len(pending) or ahead) and not state["stop"]:
+                _yield_if_busy(c)
+                if state["stop"]:
+                    break
                 while nxt < len(pending) and len(ahead) < 16 and sum(not f.done() for _, f in ahead) < PREP_WORKERS[speed()]:
                     ahead.append((pending[nxt], pool.submit(work, pending[nxt])))
                     nxt += 1

@@ -8,6 +8,8 @@ namespace FileMind.Pages;
 public sealed class FolderCard(FolderGroup group, ApiClient api)
 {
     public string Location => group.Path;
+    public bool Pinned => AppRuntime.Current.Settings.PinnedFolders.Contains(Location);
+    public string Caption => (Pinned ? "Pinned Â· " : "") + Name;
     public string Name => Path.GetFileName(Location) is { Length: > 0 } name ? name : Location;
     public string Count => group.Files.ToString("N0");
     public GridLength ExtraWidth => new(group.Covers.Length > 1 ? 1 : 0, GridUnitType.Star);
@@ -46,7 +48,7 @@ public sealed partial class FoldersPage : Page
 
     private async Task LoadFoldersAsync()
     {
-        Note.Text = "Loading folders…";
+        Note.Text = "Loading folders...";
         try
         {
             var api = AppRuntime.Current.Api!;
@@ -54,12 +56,29 @@ public sealed partial class FoldersPage : Page
             if (!IsLoaded) return;
             App.Window?.SetCount("folders", groups.Count.ToString("N0"));
             Note.Text = groups.Count == 0 ? "Add a folder to see its files here."
-                : $"{groups.Count:N0} folders  ·  {groups.Sum(g => g.Files):N0} files";
-            Cards.ItemsSource = groups.Select(g => new FolderCard(g, api)).ToList();
+                : $"{groups.Count:N0} folders  Â·  {groups.Sum(g => g.Files):N0} files";
+            Cards.ItemsSource = groups.OrderByDescending(g => AppRuntime.Current.Settings.PinnedFolders.Contains(g.Path)).Select(g => new FolderCard(g, api)).ToList();
         }
         catch (Exception ex) { Note.Text = "Couldn't load folders. " + ex.Message; }
     }
 
+    private void FolderMenu(object sender, Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: FolderCard card } row) return;
+        e.Handled = true;
+        var menu = new MenuFlyout();
+        var toggle = new MenuFlyoutItem { Text = card.Pinned ? "Unpin folder" : "Pin folder" };
+        toggle.Click += async (_, _) =>
+        {
+            var settings = AppRuntime.Current.Settings;
+            if (card.Pinned) settings.PinnedFolders.Remove(card.Location);
+            else settings.PinnedFolders.Add(card.Location);
+            settings.Save(AppRuntime.Current.Paths);
+            await LoadFoldersAsync();
+        };
+        menu.Items.Add(toggle);
+        menu.ShowAt(row, e.GetPosition(row));
+    }
     private void OpenFolder(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is not FolderCard folder) return;
