@@ -14,6 +14,8 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Shell.AddHandler(UIElement.PointerMovedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(TrackLight), true);
+        Shell.PointerExited += (_, _) => GlassLight.Visibility = Visibility.Collapsed;
         SystemBackdrop = Backdrop(ThemeEngine.Find(AppRuntime.Current.Settings.Theme));
 
         ExtendsContentIntoTitleBar = true;
@@ -176,6 +178,8 @@ public sealed partial class MainWindow : Window
             if (p.Key == "amoled" && !st.Glass) return;
             byte a(double v) => (byte)(Math.Clamp(v, 0.05, 1) * 255);
             ThemeEngine.Apply(st, Root);
+            _hoverLight = st.Glass && st.GlassHover;
+            GlassLight.Visibility = Visibility.Collapsed;
             RailCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.RailOpacity(st)), p.Rail.R, p.Rail.G, p.Rail.B));
             PanelCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.PanelOpacity(st)), p.Panel.R, p.Panel.G, p.Panel.B));
         }
@@ -192,6 +196,21 @@ public sealed partial class MainWindow : Window
         return _glass;
     }
 
+    private bool _hoverLight;
+    private void TrackLight(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (!_hoverLight) return;
+        var target = e.OriginalSource as DependencyObject;
+        while (target != null && target != Shell &&
+               target is not (Microsoft.UI.Xaml.Controls.Primitives.ButtonBase or NavigationViewItem or ToggleSwitch or Slider))
+            target = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(target);
+        if (target == null || target == Shell) { GlassLight.Visibility = Visibility.Collapsed; return; }
+        var point = e.GetCurrentPoint(Shell).Position;
+        LightOffset.X = point.X - 95;
+        LightOffset.Y = point.Y - 95;
+        GlassLight.Visibility = Visibility.Visible;
+    }
+
     public void ApplyGlass()
     {
         try
@@ -200,6 +219,8 @@ public sealed partial class MainWindow : Window
             byte a(double v) => (byte)(Math.Clamp(v, 0.05, 1) * 255);
             var p = ThemeEngine.Find(st.Theme);
             ThemeEngine.Apply(st, Root);
+            _hoverLight = st.Glass && st.GlassHover;
+            GlassLight.Visibility = Visibility.Collapsed;
             Pages.LibraryPage.Current?.ApplySurface();
             (ContentFrame.Content as Pages.ViewerPage)?.ApplySurface();
             App.Launcher?.ApplyTheme();
@@ -619,19 +640,13 @@ public sealed partial class MainWindow : Window
     private void Nav_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
     {
         if (args.InvokedItemContainer?.Tag is not string tag) return;
-        if (tag == "history")
-        {
-            MarkNav(_current);
-            _ = Pages.LibraryPage.Current?.HistoryAsync();
-            return;
-        }
         Select(tag);
     }
 
     private string _current = "library";
 
     private static readonly (string Key, string Label)[] Destinations =
-        [("library", "Library"), ("folders", "Folders"), ("discover", "Discover"), ("duplicates", "Duplicates"), ("history", "History")];
+        [("library", "Library"), ("folders", "Folders"), ("discover", "Discover"), ("duplicates", "Duplicates")];
 
     private readonly Dictionary<string, TextBlock> _counts = [];
 
@@ -640,7 +655,7 @@ public sealed partial class MainWindow : Window
     {
         var previous = _counts.ToDictionary(x => x.Key, x => x.Value.Text);
         Nav.MenuItems.Clear(); _counts.Clear();
-        var glyphs = new Dictionary<string, string> { ["history"] = "\uE81C", ["library"] = "", ["discover"] = "", ["folders"] = "", ["duplicates"] = "" };
+        var glyphs = new Dictionary<string, string> { ["library"] = "", ["discover"] = "", ["folders"] = "", ["duplicates"] = "" };
         foreach (var (key, label) in Destinations)
         {
             var row = new Grid { ColumnSpacing = 8 };
@@ -651,7 +666,7 @@ public sealed partial class MainWindow : Window
             Grid.SetColumn(count, 1); row.Children.Add(count);
             _counts[key] = count;
             var icon = new FontIcon { Glyph = glyphs[key], FontSize = 17, Foreground = (Brush)Application.Current.Resources["AccentBrush"] };
-            var item = new NavigationViewItem { Tag = key, Content = row, Icon = icon, MinHeight = 35, Height = 35, SelectsOnInvoked = key != "history" };
+            var item = new NavigationViewItem { Tag = key, Content = row, Icon = icon, MinHeight = 35, Height = 35 };
             if (key == "folders")
             {
                 ToolTipService.SetToolTip(item, "Right-click for pinned folders");
@@ -706,7 +721,7 @@ public sealed partial class MainWindow : Window
                 t.Tick += (_, _) => { t.Stop(); Pages.LibraryPage.Current?.ToggleVoice(); };
                 t.Start();
             }
-            else if (!_devPageDone && dev is "history" or "workspace" or "compare" or "versions" or "transcripts" or "tray" or "index-options")
+            else if (!_devPageDone && dev is "name-groups" or "documents" or "history" or "workspace" or "compare" or "versions" or "transcripts" or "tray" or "index-options")
             {
                 _devPageDone = true;
                 _ = Pages.LibraryPage.Current?.DevWorkspaceAsync(dev);

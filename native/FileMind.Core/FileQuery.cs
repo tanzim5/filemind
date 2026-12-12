@@ -158,7 +158,8 @@ public sealed class FileQuery
         var body = new Dictionary<string, object?> { ["qs"] = queries.ToArray(), ["limit"] = limit, ["offset"] = offset };
         foreach (var (k, v) in Clock()) body[k] = v;
         if (Kind != "all") body["kinds"] = new[] { Kind };
-        else if (MediaOnlyActive) body["kinds"] = new[] { "image", "video" };
+        body["contextual"] = true;
+        if (Pattern is not null) body["pattern"] = Pattern;
         if (DirectoryPath is not null) body["directory"] = DirectoryPath;
         if (Root is not null) body["root"] = Root;
         if (Project is not null) body["project"] = Project;

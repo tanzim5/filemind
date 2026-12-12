@@ -32,6 +32,7 @@ that runs on your own machine. Type what you remember ("red logo on black", "a m
 - **Search in plain language.** Stack several searches as tags to narrow down.
 - **Search by voice.** Press the microphone and speak. A Whisper model on this PC turns your voice into text (it downloads once) and stops listening when you pause. Settings can switch to Windows speech recognition instead.
 - **Search with a reference.** Open any image, video or audio file and choose *Search with this file*, optionally adding words.
+- **Search from memory.** Press Enter after each clue. Dates and colours normally lift likely matches, while “only red photos” and manually chosen filters narrow the results. Remove a clue to broaden the search.
 - **Find by details.** "4K videos of motorcycles", "vertical clips under 30 seconds", "images larger than 20 MB": media details become exact filters, the rest searches by meaning.
 - **Search the way you remember.** "That red picture from about 2 weeks ago", "a pdf about taxes from around March", "something with a dog, last summer, probably on my desktop": vague times, colours beside other words and folder places rank matching files first instead of hiding the rest.
 - **Find moments.** Search inside videos and sounds and open the result at the matching time.
@@ -72,7 +73,7 @@ that runs on your own machine. Type what you remember ("red logo on black", "a m
 Open **…** next to search or press **Ctrl+J** in the Library.
 
 - Collect a selection in the **Tray**, then drag the originals together. Select two photos or videos for **Compare**. Zoom is linked. Videos can start together muted, with no frame-sync guarantee.
-- **History** in the sidebar lists your last 20 searches and 20 opened files on this device. Pin a phrase to keep it when clearing history. Clearing also resets folder open counts.
+- **History** (the clock inside the Library search bar) lists your last 20 searches and 20 opened files on this device. Pin a phrase to keep it when clearing history. Clearing also resets folder open counts.
 - **Folders** filters by name or path and sorts by file count, name, most recently modified file or opens in File Mind. Pinned folders stay first. Right-click a card to pin it. **Discover** previews your spaces above visual themes.
 - **Search transcripts** looks through existing audio transcripts and opens matching timestamps. Transcribe an audio file first.
 - **Version stacks** uses filename endings like v2, rev3 and final within a folder. **Suggested projects** looks for mixed media and related production subfolders. Both leave files in place.

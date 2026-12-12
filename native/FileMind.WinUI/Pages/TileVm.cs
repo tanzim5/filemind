@@ -28,8 +28,29 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
     public FileItem Item { get; } = item;
     public string Name => Item.Name;
     public bool HasThumb => Item.HasThumb;
-    public Visibility ThumbVisible => Item.HasThumb ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility GlyphVisible => Item.HasThumb || Item.Kind == "audio" ? Visibility.Collapsed : Visibility.Visible;
+    private bool IsWord => Item.Ext.Equals(".docx", StringComparison.OrdinalIgnoreCase);
+    public Visibility DocumentVisible => IsWord ? Visibility.Visible : Visibility.Collapsed;
+    private string? _excerpt;
+    public string DocumentText
+    {
+        get
+        {
+            if (!IsWord) return "";
+            if (_excerpt == null) { _excerpt = Name; _ = LoadExcerptAsync(); }
+            return _excerpt;
+        }
+    }
+    private async Task LoadExcerptAsync()
+    {
+        try
+        {
+            var text = await WordPreview.ReadAsync(Item.Path, 900);
+            if (text.Length > 0) { _excerpt = text; Raise(nameof(DocumentText)); }
+        }
+        catch (Exception) { /* Keep the filename for unavailable or protected documents. */ }
+    }
+    public Visibility ThumbVisible => Item.HasThumb && !IsWord ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility GlyphVisible => IsWord || Item.HasThumb || Item.Kind == "audio" ? Visibility.Collapsed : Visibility.Visible;
     public Visibility AudioVisible => Item.Kind == "audio" ? Visibility.Visible : Visibility.Collapsed;
     public string IconKind => Item.Kind switch { "audio" => "music", "video" => "video", _ => "file" };
     public Visibility LabelVisible => Item.Label is null ? Visibility.Collapsed : Visibility.Visible;
@@ -83,7 +104,7 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
     {
         get
         {
-            if (!Item.HasThumb) return null;
+            if (IsWord || !Item.HasThumb) return null;
             var width = Math.Clamp(DecodeWidth, 100, 480);
             var key = $"{Item.Path}|{Item.Mtime}|{Item.Size}|{width}";
             if (Cache.TryGetValue(key, out var hit))

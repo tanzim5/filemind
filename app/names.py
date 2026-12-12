@@ -17,11 +17,11 @@ def _mj(n: str) -> bool:
 
 
 RULES = [
-    ("midjourney", "Midjourney", "#6d5bd0", _mj),
+    ("huggingface", "Hugging Face", "#e9a800", lambda n: n.startswith(("hf_", "huggingface", "hugging_face", "hugging-face"))),
     ("chatgpt", "ChatGPT", "#10a37f", lambda n: n.startswith("chatgpt image") or n.startswith("chatgpt")),
     ("nanobanana", "Nano Banana / Gemini", "#f2b705", lambda n: bool(re.search(r"nano[ _-]?banana|gemini_generated|^gemini", n))),
     ("flow", "Google Flow / Veo", "#4285f4", lambda n: bool(re.match(r"^(flow|whisk|veo)[ _\-]", n)) or "google flow" in n),
-    ("higgsfield", "Higgsfield", "#e5484d", lambda n: n.startswith("hf_") and re.match(r"^hf_\d{8}", n) is not None),
+    ("higgsfield", "Higgsfield", "#e5484d", lambda n: n.startswith("higgsfield")),
     ("dreamina", "Dreamina", "#00b4d8", lambda n: n.startswith("dreamina")),
     ("seedance", "Seedance", "#ff7a45", lambda n: n.startswith("seedance") or "seedance" in n[:20]),
     ("comfyui", "ComfyUI", "#46a876", lambda n: n.startswith("comfyui")),
@@ -37,6 +37,7 @@ RULES = [
     ("leonardo", "Leonardo", "#a16207", lambda n: n.startswith("leonardo")),
     ("ideogram", "Ideogram", "#0891b2", lambda n: n.startswith("ideogram")),
     ("whatsapp", "WhatsApp", "#25d366", lambda n: n.startswith("whatsapp") or bool(re.match(r"^(img|vid|aud|ptt)-\d{8}-wa", n))),
+    ("midjourney", "Midjourney", "#6d5bd0", _mj),
     ("screenshot", "Screenshots", "#64748b", lambda n: bool(re.match(r"^(screenshot|screen shot|snip|capture)", n))),
     ("camera", "Camera & phone", "#78716c", lambda n: bool(re.match(r"^(img_|dsc|dscf|dji_|pxl_|mvimg|vid_|mov_|gopr|p\d{7}|_dsc)", n))),
     ("creation", "creation_… exports", "#db2777", lambda n: bool(re.match(r"^creation_\d+", n))),
@@ -122,7 +123,7 @@ def parse(name: str) -> dict:
             m = re.search(r"(\w{3})\w* (\d{1,2}), (\d{4}), (\d{2})_(\d{2})", stem)
             if m and m.group(1).lower() in _MONTHS:
                 out["date"] = f"{m.group(3)}-{_MONTHS[m.group(1).lower()]:02d}-{int(m.group(2)):02d} {m.group(4)}:{m.group(5)}"
-        elif src == "higgsfield":
+        elif src == "huggingface":
             m = re.match(r"hf_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})", n)
             if m:
                 out["date"] = f"{m.group(1)}-{m.group(2)}-{m.group(3)} {m.group(4)}:{m.group(5)}"

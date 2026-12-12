@@ -10,6 +10,10 @@
             DragStarting="Tile_DragStarting" Tapped="Tile_Tapped" RightTapped="Tile_RightTapped"
             PointerMoved="Tile_Moved" PointerEntered="Tile_PointerEntered" PointerExited="Tile_PointerExited">
         <Image Source="{x:Bind Thumb}" Stretch="UniformToFill" Visibility="{x:Bind ThumbVisible}"/>
+        <Border Visibility="{x:Bind DocumentVisible}" Background="#FAFAF8" Padding="16">
+          <TextBlock Text="{x:Bind DocumentText, Mode=OneWay}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                     FontFamily="Segoe UI, Nirmala UI" FontSize="12" Foreground="#212121"/>
+        </Border>
         <Image x:Name="ScrubPreview" Stretch="UniformToFill" IsHitTestVisible="False" Visibility="Collapsed"/>
         <local:LineIcon Kind="{x:Bind IconKind}" Size="38" Opacity="0.5" Visibility="{x:Bind GlyphVisible}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         <local:AudioCard Vm="{x:Bind}" Visibility="{x:Bind AudioVisible}"/>
@@ -63,6 +67,7 @@
             <StackPanel x:Name="SecSources" Spacing="8">
               <TextBlock Text="Sources" Style="{StaticResource SectionLabel}"/>
               <local:WrapPanel x:Name="SourceChips" Columns="2" Spacing="6"/>
+              <StackPanel x:Name="NameRows" Visibility="Collapsed" Spacing="4"/>
             </StackPanel>
 
             <StackPanel x:Name="QuickColours" Spacing="6">
@@ -273,9 +278,13 @@
               </TextBox.Resources>
             </TextBox>
           </Grid>
-          <Button x:Name="VoiceBtn" Grid.Column="3" Style="{StaticResource BarButton}" Width="26" Height="26" Click="Voice_Click"
+          <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2">
+          <Button Style="{StaticResource BarButton}" Width="26" Height="26" Click="History_Click"
+                  AutomationProperties.Name="Search history" ToolTipService.ToolTip="Recent and pinned searches">
+            <FontIcon Glyph="&#xE81C;" FontSize="15"/></Button>
+          <Button x:Name="VoiceBtn" Style="{StaticResource BarButton}" Width="26" Height="26" Click="Voice_Click"
                   ToolTipService.ToolTip="Search by voice" AutomationProperties.Name="Search by voice">
-            <local:LineIcon x:Name="VoiceIcon" Kind="mic" Size="15"/></Button>
+            <local:LineIcon x:Name="VoiceIcon" Kind="mic" Size="15"/></Button></StackPanel>
         </Grid>
       </Border>
 

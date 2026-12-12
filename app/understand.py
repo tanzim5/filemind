@@ -462,7 +462,7 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
         for key, (label, _) in names.LABEL.items():
             if key in _AMBIGUOUS_SOURCES:
                 continue
-            words = {key, label.lower().split(" ")[0]}
+            words = {key, "hugging face" if key == "huggingface" else label.lower().split(" ")[0]}
             alt = "|".join(map(re.escape, words))
             if T.take(rf"\b(?:from|by|made (?:with|in|by)|generated (?:with|by|in)|in|on|using|with)?\s*\b({alt})\b(?:\s+(?:images?|videos?|pics?|clips?|files?|generations?))?"):
                 out["source"] = key

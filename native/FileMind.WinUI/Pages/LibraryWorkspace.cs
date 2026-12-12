@@ -57,6 +57,8 @@ public sealed partial class LibraryPage
         {
             await Task.Delay(2600);
             if (!IsLoaded) return;
+            if (page == "name-groups") NameGroups_Click(this, new RoutedEventArgs());
+            if (page == "documents") await GoAsync(() => _q.Kind = "doc");
             if (page == "history") await HistoryAsync();
             if (page == "workspace") Workspace_Click(ToolsBtn, new RoutedEventArgs());
             if (page == "compare") await CompareAsync(_tiles.Where(t => t.Item.Kind == "image").Take(2).Select(t => t.Item).ToList());
@@ -318,11 +320,7 @@ public sealed partial class LibraryPage
         await Dialogs.ShowAsync(root, "History", list, null, "Done", width: 560, gotClose: c => close = c);
         if (query != null)
         {
-            var u = await Api.UnderstandAsync(query);
-            var fresh = new FileQuery { Sort = _q.Sort };
-            var words = fresh.Apply(u);
-            if (words.Length > 0 && u.Without is { Length: > 0 } omit) words += " without " + omit;
-            App.Window?.GoLibrary(new LibraryState(fresh, words.Length == 0 ? [] : [(words, words)], 0, "", null, ""));
+            App.Window?.GoLibrary(new LibraryState(new FileQuery { Sort = _q.Sort }, [(query, query)], 0, "", null, ""));
         }
         if (file != null && (await Api.ResolveAsync([file.Id])).Files.FirstOrDefault() is { } current && current.Path == file.Path)
             App.Window?.OpenViewer(new ViewerRequest(current, [current]));

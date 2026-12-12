@@ -20,9 +20,17 @@ public sealed partial class SettingsPage : Page
     public SettingsPage()
     {
         InitializeComponent();
+        // Keep the native controls and their disabled states, but share the live app accent.
+        foreach (var key in new[] { "ToggleSwitchFillOn", "ToggleSwitchStrokeOn", "SliderThumbBackground", "SliderTrackValueFill" })
+        {
+            Resources[key] = Ui.Brush("AccentBrush");
+            Resources[key + "PointerOver"] = Ui.Brush("AccentFillBrush");
+            Resources[key + "Pressed"] = Ui.Brush("AccentOnStrokeBrush");
+        }
         Loaded += async (_, _) => await FillAsync();
         CacheBudget.SelectedIndex = St.ThumbnailMB switch { 64 => 0, 256 => 2, 512 => 3, _ => 1 };
         GlassSlider.Value = St.Transparency * 100;
+        HoverSwitch.IsOn = St.GlassHover;
         GlassSwitch.IsOn = St.Glass; GlassSlider.IsEnabled = St.Glass;
         VoiceEngineBox.SelectedIndex = St.VoiceEngine == "windows" ? 1 : 0; ShowVoiceNote();
         MinSideBox.SelectedIndex = Math.Max(0, new[] { 0, 256, 300, 512, 720, 1080 }.ToList().IndexOf(St.MinSide));
@@ -247,7 +255,16 @@ public sealed partial class SettingsPage : Page
     // Each theme is a small picture of the window (sidebar, page, accent line), so you choose by look, not by name.
     private void BuildThemes()
     {
-        GlassSwitch.IsEnabled = true;
+        GlassOptions.Visibility = St.Glass ? Visibility.Visible : Visibility.Collapsed;
+        ThemeSummary.Text = St.Theme switch
+        {
+            "ink" => "Dark   ·   Warm charcoal with softer contrast.",
+            "paper" => "Light   ·   Warm white with a cream sidebar.",
+            "dark" => "Full Dark   ·   Cool graphite with deeper shadows.",
+            "amoled" => St.Glass ? "AMOLED   ·   Turn off Glass for pure black." : "AMOLED   ·   Pure black canvas and sidebar.",
+            "white" => "Pure White   ·   Crisp white with a pale grey sidebar.",
+            _ => "Match Windows   ·   Switches between Dark and Light with Windows."
+        };
         GlassSlider.IsEnabled = GlassSwitch.IsEnabled && St.Glass;
         ThemeChips.Children.Clear();
         var accent = (SolidColorBrush)Ui.Brush("AccentBrush")!;
@@ -325,7 +342,7 @@ public sealed partial class SettingsPage : Page
     private void BuildAccents()
     {
         AccentRow.Children.Clear();
-        // Six of our own, then the accent colour Windows itself is using.
+        // Include the system accent as the final swatch.
         foreach (var hex in ThemeEngine.Accents.Append("system"))
         {
             var c = hex == "system" ? ThemeEngine.SystemAccent() : Windows.UI.Color.FromArgb(255, Convert.ToByte(hex[1..3], 16), Convert.ToByte(hex[3..5], 16), Convert.ToByte(hex[5..7], 16));
@@ -333,7 +350,7 @@ public sealed partial class SettingsPage : Page
             var b = new Button { Width = 28, Height = 28, Padding = new Thickness(0), CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(c),
                 BorderBrush = new SolidColorBrush(selected ? (ThemeEngine.Find(St.Theme).Dark ? Colors.White : Windows.UI.Color.FromArgb(255, 24, 24, 28)) : Colors.Transparent), BorderThickness = new Thickness(2.5) };
             ToolTipService.SetToolTip(b, hex == "system" ? "Windows accent colour" : hex);
-            b.Click += (_, _) => { St.Accent = hex; Save(); App.Window?.ApplyGlass(); BuildAccents(); };
+            b.Click += (_, _) => { St.Accent = hex; Save(); App.Window?.ApplyGlass(); BuildThemes(); BuildAccents(); };
             AccentRow.Children.Add(b);
         }
     }
@@ -344,7 +361,15 @@ public sealed partial class SettingsPage : Page
     private void GlassSwitch_Toggled(object sender, RoutedEventArgs e)
     {
         if (!_ready) return;
-        St.Glass = GlassSwitch.IsOn; GlassSlider.IsEnabled = St.Glass; Save(); App.Window?.ApplyGlass();
+        St.Glass = GlassSwitch.IsOn;
+        Save(); App.Window?.ApplyGlass(); BuildThemes();
+    }
+
+    private void HoverSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        St.GlassHover = HoverSwitch.IsOn;
+        Save(); App.Window?.ApplyGlass();
     }
 
     private void ShowVoiceNote() => VoiceEngineNote.Text = St.VoiceEngine == "windows"

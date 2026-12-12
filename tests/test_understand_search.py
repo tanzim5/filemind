@@ -102,6 +102,28 @@ class SoftHintSearchTests(unittest.TestCase):
         ids = [f["id"] for f in r["files"]]
         self.assertEqual((ids[0], sorted(ids)), (4, [1, 2, 3, 4]))
 
+    def test_contextual_clues_prefer_instead_of_excluding(self):
+        for qs, now, first in [(["red file from last year"], ts(2027, 11, 28), 4),
+                               (["file from 3 months ago"], ts(2026, 6, 12), 1),
+                               (["a dog", "around March"], ts(2026, 11, 28), 1)]:
+            body = dict(qs=qs, now=now, utc_offset_min=0, contextual=True)
+            ids = [f["id"] for f in main.search(body)["files"]]
+            self.assertEqual((ids[0], sorted(ids)), (first, [1, 2, 3, 4]))
+            self.assertEqual([f["id"] for f in main.search(dict(body, color="red"))["files"]], [4])
+
+    def test_contextual_explicit_only_and_paging(self):
+        body = dict(qs=["only red photos"], contextual=True)
+        self.assertEqual([f["id"] for f in main.search(body)["files"]], [4])
+        body["qs"] = ["blue", "red"]
+        ids = [f["id"] for f in main.search(body)["files"]]
+        self.assertEqual(ids[0], 4)
+        self.assertEqual([f["id"] for f in main.search(dict(body, offset=2, limit=2))["files"]], ids[2:])
+
+    def test_filename_prefix_wins_over_uuid_and_downloads(self):
+        for prefix, key in [("HF_", "huggingface"), ("higgsfield_", "higgsfield"), ("dreamina_", "dreamina")]:
+            name = prefix + "20261211_225126_9f4bd30a-63fe-4f9d-8d87-83484162bf30.mp4"
+            self.assertEqual(main.names_mod.source_of(name, "C:/Downloads/" + name), key)
+
     def test_colour_alone_filters(self):
         self.assertEqual([f["id"] for f in self.ask("red photos")["files"]], [4])
 

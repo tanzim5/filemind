@@ -583,6 +583,7 @@ public sealed partial class ViewerPage : Page
             case "video": BuildVideo(); break;
             case "audio": BuildAudio(); break;
             case "doc" when _item.Ext.Equals(".pdf", StringComparison.OrdinalIgnoreCase): BuildPdf(); break;
+            case "doc" when _item.Ext.Equals(".docx", StringComparison.OrdinalIgnoreCase):
             case "text" or "code": BuildText(); break;
             case "doc" when _item.HasThumb:
                 MediaHost.Children.Add(new Image { Source = new BitmapImage(Api.ThumbUri(_item.Id)), Stretch = Stretch.Uniform, MaxHeight = 560, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
@@ -720,15 +721,17 @@ public sealed partial class ViewerPage : Page
     /// <summary>The start of a text or code file, selectable, in a quiet page-like panel.</summary>
     private async void BuildText()
     {
-        var box = new TextBlock { FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 13, LineHeight = 21, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        var word = _item.Ext.Equals(".docx", StringComparison.OrdinalIgnoreCase);
+        var box = new TextBlock { FontFamily = new FontFamily(word ? "Segoe UI, Nirmala UI" : "Cascadia Mono, Consolas"), FontSize = word ? 16 : 13, LineHeight = 21, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
         var page = new Border { MaxWidth = 860, Margin = new Thickness(24, 6, 24, 18), Padding = new Thickness(28, 24, 28, 24), CornerRadius = new CornerRadius(6), Background = Ui.Brush("GlassFillBrush"), BorderBrush = Ui.Brush("GlassStrokeBrush"), BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Top, Child = box };
         MediaHost.Children.Add(new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalAlignment = HorizontalAlignment.Stretch });
         var ct = _cts.Token;
         try
         {
-            var text = await Task.Run(() =>
+            var path = _item.Path;
+            var text = word ? await WordPreview.ReadAsync(path, 60000, ct) : await Task.Run(() =>
             {
-                using var r = new StreamReader(_item.Path, System.Text.Encoding.UTF8, true);
+                using var r = new StreamReader(path, System.Text.Encoding.UTF8, true);
                 var buf = new char[60000];
                 var n = r.Read(buf, 0, buf.Length);
                 var t = new string(buf, 0, n).Replace("\t", "    ");
@@ -1152,15 +1155,15 @@ public sealed partial class ViewerPage : Page
     }
 
     // ------------------------------------------------------------------ details panel
-    private static TextBlock Small(string text) => new() { Text = text, FontSize = 12, Foreground = Ui.Brush("GlassTextSecondaryBrush") };
-    private static TextBlock Value(string text) => new() { Text = text, FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Foreground = Ui.Brush("GlassTextPrimaryBrush") };
+    private static TextBlock Small(string text) => new() { Text = text, FontSize = 13, Foreground = Ui.Brush("GlassTextSecondaryBrush") };
+    private static TextBlock Value(string text) => new() { Text = text, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Foreground = Ui.Brush("GlassTextPrimaryBrush") };
 
     private static UIElement Header(string icon, string text, string? hint = null)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         if (icon.Length > 0) row.Children.Add(new LineIcon { Kind = icon, Size = 14, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
-        row.Children.Add(new TextBlock { Text = text.ToUpperInvariant(), FontSize = 10.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, CharacterSpacing = 70, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
-        if (hint is not null) row.Children.Add(new TextBlock { Text = "· " + hint, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
+        row.Children.Add(new TextBlock { Text = text, FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextPrimaryBrush") });
+        if (hint is not null) row.Children.Add(new TextBlock { Text = hint, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
         return row;
     }
 

@@ -25,20 +25,27 @@
         <Border x:Name="SecAppearance" Style="{StaticResource GlassCard}">
           <StackPanel Spacing="14">
             <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="f-discover" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Appearance" Style="{StaticResource CardTitle}"/></StackPanel>
-            <StackPanel Spacing="8"><TextBlock Text="Theme"/><local:WrapPanel x:Name="ThemeChips" Spacing="8"/></StackPanel>
+            <StackPanel Spacing="8"><TextBlock Text="Theme"/><local:WrapPanel x:Name="ThemeChips" Spacing="8"/><TextBlock x:Name="ThemeSummary" Style="{StaticResource Helper}"/></StackPanel>
             <StackPanel Spacing="8" Visibility="Collapsed"><TextBlock Text="Surface"/><StackPanel x:Name="SurfaceRow" Orientation="Horizontal" Spacing="8"/></StackPanel>
-            <StackPanel Spacing="8"><TextBlock Text="Accent colour"/><StackPanel x:Name="AccentRow" Orientation="Horizontal" Spacing="10"/></StackPanel>
+            <StackPanel Spacing="8"><TextBlock Text="Accent colour"/><local:WrapPanel x:Name="AccentRow" Spacing="9"/></StackPanel>
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Glass"/><TextBlock Text="Let the desktop show through the window. Off makes it solid." Style="{StaticResource Helper}"/></StackPanel>
+              <StackPanel Spacing="2"><TextBlock Text="Glass"/><TextBlock Text="Blend the desktop into frosted panels." Style="{StaticResource Helper}"/></StackPanel>
               <ToggleSwitch x:Name="GlassSwitch" Grid.Column="1" OnContent="" OffContent="" Toggled="GlassSwitch_Toggled"/>
             </Grid>
-            <Grid ColumnSpacing="16">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Transparency"/><TextBlock Text="Works with every theme. Turn off Glass for pure AMOLED black." Style="{StaticResource Helper}"/></StackPanel>
-              <Slider x:Name="GlassSlider" Grid.Column="1" Width="220" VerticalAlignment="Center" Minimum="0" Maximum="100" StepFrequency="5" ValueChanged="Glass_Changed"/>
-              <TextBlock x:Name="GlassValue" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource SecondaryText}"/>
-            </Grid>
+            <StackPanel x:Name="GlassOptions" Spacing="4">
+              <Grid>
+                <TextBlock Text="Transparency"/>
+                <TextBlock x:Name="GlassValue" HorizontalAlignment="Right" Style="{StaticResource SecondaryText}"/>
+              </Grid>
+              <Slider x:Name="GlassSlider" AutomationProperties.Name="Transparency" Minimum="0" Maximum="100"
+                      StepFrequency="5" Foreground="{StaticResource AccentBrush}" ValueChanged="Glass_Changed"/>
+              <Grid>
+                <TextBlock Text="Follow pointer with a soft highlight" VerticalAlignment="Center"/>
+                <ToggleSwitch x:Name="HoverSwitch" HorizontalAlignment="Right" AutomationProperties.Name="Hover highlight"
+                              OnContent="" OffContent="" Toggled="HoverSwitch_Toggled"/>
+              </Grid>
+            </StackPanel>
           </StackPanel>
         </Border>
 
@@ -57,13 +64,13 @@
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
               <StackPanel Spacing="2"><TextBlock Text="Tile size"/><TextBlock Text="How large the tiles are." Style="{StaticResource Helper}"/></StackPanel>
-              <Slider x:Name="SizeSlider" Grid.Column="1" Width="220" VerticalAlignment="Center" Minimum="140" Maximum="560" StepFrequency="10" ValueChanged="Look_Changed"/>
+              <Slider x:Name="SizeSlider" Grid.Column="1" Width="220" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Minimum="140" Maximum="560" StepFrequency="10" ValueChanged="Look_Changed"/>
               <TextBlock x:Name="SizeLabel" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource SecondaryText}"/>
             </Grid>
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
               <StackPanel Spacing="2"><TextBlock Text="Spacing"/><TextBlock Text="The gap between tiles." Style="{StaticResource Helper}"/></StackPanel>
-              <Slider x:Name="GapSlider" Grid.Column="1" Width="220" VerticalAlignment="Center" Minimum="2" Maximum="32" StepFrequency="1" ValueChanged="Look_Changed"/>
+              <Slider x:Name="GapSlider" Grid.Column="1" Width="220" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Minimum="2" Maximum="32" StepFrequency="1" ValueChanged="Look_Changed"/>
               <TextBlock x:Name="GapLabel" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource SecondaryText}"/>
             </Grid>
             <Grid ColumnSpacing="16">
@@ -106,7 +113,7 @@
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
               <StackPanel Spacing="2"><TextBlock Text="Default volume"/><TextBlock Text="What videos and sounds start at." Style="{StaticResource Helper}"/></StackPanel>
-              <Slider x:Name="VolumeSlider" Grid.Column="1" Width="220" VerticalAlignment="Center" Minimum="0" Maximum="100" ValueChanged="Volume_Changed"/>
+              <Slider x:Name="VolumeSlider" Grid.Column="1" Width="220" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Minimum="0" Maximum="100" ValueChanged="Volume_Changed"/>
               <TextBlock x:Name="VolumeLabel" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource SecondaryText}"/>
             </Grid>
             <StackPanel Spacing="4">

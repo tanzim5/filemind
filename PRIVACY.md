@@ -4,7 +4,7 @@ Last updated: 12 December 2026
 
 File Mind processes your files, previews, search index and searches on your PC. Whisper processes voice locally. Optional Windows speech has separate privacy implications described below.
 
-History keeps the most recent 20 Library searches and 20 opened file paths in local settings, along with folder visit counts. Use History to clear those records. Pinned phrases and folders remain until unpinned. The drag tray lasts for the session. Indexing preferences are saved in indexing.json. Exclusions skip future scans and retain existing index entries. File Mind trims cached video previews periodically and searches transcripts locally.
+History keeps the most recent 20 Library searches and 20 opened file paths in local settings, along with folder visit counts. Use the clock in the Library search bar to clear those records. Pinned phrases and folders remain until unpinned. The drag tray lasts for the session. Indexing preferences are saved in indexing.json. Exclusions skip future scans and retain existing index entries. File Mind trims cached video previews periodically and searches transcripts locally.
 
 There are no accounts, no analytics, no telemetry and no ads. File Mind does not collect or send information about you or about how you use it.
 

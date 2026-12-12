@@ -765,7 +765,7 @@ public sealed partial class LibraryPage : Page
         {
             e.Handled = true;
             SearchBox.Text = "";
-            await ApplySmartAsync(text);   // "4K vertical clips of a car": the details become Refine filters, "car" a search tag
+            await ApplySmartAsync(text);
         }
         else if (e.Key == VirtualKey.Back && SearchBox.Text.Length == 0 && _tags.Count > 0)
         {
@@ -796,7 +796,7 @@ public sealed partial class LibraryPage : Page
     private bool _listening;
 
     private void UpdateHint() => SearchHint.Text = _listening ? "Listening… say what you are looking for"
-        : _imagePath is not null || _similarTo > 0 ? "Add words to refine…" : "Search your files…";
+        : _imagePath is not null || _similarTo > 0 ? "Add words to refine…" : _tags.Count > 0 ? "Add another clue…" : "Search your files…";
 
     /// <summary>The reference as a small chip at the left of the pill: its thumbnail, and × to drop it.</summary>
     private FrameworkElement? ReferenceChip()
@@ -901,7 +901,7 @@ public sealed partial class LibraryPage : Page
         var said = result.Text.Trim();
         if (said.Length == 0) { SearchBox.Text = draft; ShowToast("Didn't catch that. Try again (Alt+V)."); return; }
         SearchBox.Text = "";
-        if (string.IsNullOrWhiteSpace(draft)) await ApplySmartAsync(said, result.Understood);
+        if (string.IsNullOrWhiteSpace(draft)) await ApplySmartAsync(said);
         else await ApplySmartAsync($"{draft.Trim()} {said}");
     }
 
@@ -1136,10 +1136,11 @@ public sealed partial class LibraryPage : Page
     /// <summary>The Sources chips: the sources in view, the active one first, six at first.</summary>
     private void BuildSourceChips()
     {
+        if (NameRows.Visibility == Visibility.Visible && _q.Pattern is not null) NameRows.Visibility = Visibility.Collapsed;
         var srcAll = _sources.Where(x => x.Count > 0 || _q.Source == x.Key).OrderByDescending(x => x.Key == _q.Source).ThenByDescending(x => x.Count).ToList();
         var srcShown = srcAll.Take(_sideRows * 2).ToList();
         var srcChips = srcShown.Select(x =>
-            Chip(x.Label, _q.Source == x.Key, () => GoAsync(() => { _q.Source = _q.Source == x.Key ? null : x.Key; _title = ""; }), x.Color, x.Count, x.Label, compact: true)).ToList();
+            Chip(x.Label, _q.Source == x.Key, () => GoAsync(() => { _q.Source = _q.Source == x.Key ? null : x.Key; _q.Pattern = null; _title = ""; }), x.Color, x.Count, x.Label, compact: true)).ToList();
         if (srcAll.Count > srcShown.Count)
         {
             var more = new HyperlinkButton { Content = $"+{srcAll.Count - srcShown.Count} more", FontSize = 12, Padding = new Thickness(6, 4, 6, 4) };
@@ -1153,7 +1154,7 @@ public sealed partial class LibraryPage : Page
                         Text = $"{source.Label}    {source.Count:N0}",
                         Icon = new FontIcon { Glyph = "\uEA3B", FontSize = 10, Foreground = Brush(source.Color) }
                     };
-                    option.Click += async (_, _) => await GoAsync(() => { _q.Source = source.Key; _title = ""; });
+                    option.Click += async (_, _) => await GoAsync(() => { _q.Source = source.Key; _q.Pattern = null; _title = ""; });
                     flyout.Items.Add(option);
                 }
                 flyout.ShowAt(more);
@@ -1273,8 +1274,8 @@ public sealed partial class LibraryPage : Page
     {
         var button = new Button
         {
-            Width = 24, Height = 24, MinWidth = 0, MinHeight = 0, Style = Ui.Style("GlassButton"),
-            Padding = new Thickness(0), CornerRadius = new CornerRadius(6),
+            Width = 22, Height = 22, MinWidth = 0, MinHeight = 0, Style = Ui.Style("GlassButton"),
+            Padding = new Thickness(0), CornerRadius = new CornerRadius(11),
             Background = fill, HorizontalAlignment = HorizontalAlignment.Center,
             BorderThickness = new Thickness(selected ? 2 : 1),
             BorderBrush = Ui.Brush(selected ? "AccentBrush" : "GlassStrokeBrush")
@@ -1443,28 +1444,42 @@ public sealed partial class LibraryPage : Page
 
     private async void NameGroups_Click(object sender, RoutedEventArgs e)
     {
+        if (NameRows.Visibility == Visibility.Visible)
+        {
+            NameRows.Visibility = Visibility.Collapsed;
+            FitSidebar(true);
+            return;
+        }
         List<NameGroup> groups;
         try { groups = await Api.GetNameGroupsAsync(); }
         catch (Exception ex) { ShowToast(ex.Message); return; }
-        var list = new StackPanel { Spacing = 8 };
-        Action? closeDialog = null;
-        if (groups.Count == 0) list.Children.Add(new TextBlock { Text = "No shared name patterns found. Files from known tools are already under Sources.", TextWrapping = TextWrapping.Wrap });
-        foreach (var g in groups)
+        if (groups.Count == 0) { ShowToast("No repeated file names found"); return; }
+
+        void Page(int start)
         {
-            var pattern = g.Pattern;
-            var view = new Button { Content = "View", Style = Ui.Style("GlassAccentButton"), Padding = new Thickness(14, 5, 14, 5) };
-            view.Click += async (_, _) => { closeDialog?.Invoke(); await GoAsync(() => { _q.Pattern = pattern; _title = "Names like “" + pattern + "”"; }); };
-            var line = new Grid { ColumnSpacing = 12 };
-            line.ColumnDefinitions.Add(new ColumnDefinition());
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var text = new StackPanel();
-            text.Children.Add(new TextBlock { Text = $"{pattern}  ·  {g.Count:N0} files", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-            text.Children.Add(new TextBlock { Text = string.Join(", ", g.Names), FontSize = 12, Opacity = 0.6, TextTrimming = TextTrimming.CharacterEllipsis });
-            line.Children.Add(text);
-            Grid.SetColumn(view, 1); line.Children.Add(view);
-            list.Children.Add(line);
+            NameRows.Children.Clear();
+            foreach (var g in groups.Skip(start).Take(3))
+                NameRows.Children.Add(Chip(g.Pattern, _q.Pattern == g.Pattern, () => GoAsync(() =>
+                {
+                    _q.Pattern = _q.Pattern == g.Pattern ? null : g.Pattern;
+                    _q.Source = null;
+                    _title = "";
+                }), count: g.Count, tooltip: string.Join(", ", g.Names), compact: true));
+            if (groups.Count > 3)
+            {
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                var prev = new HyperlinkButton { Content = "Previous", IsEnabled = start > 0 };
+                var next = new HyperlinkButton { Content = "Next", IsEnabled = start + 3 < groups.Count };
+                prev.Click += (_, _) => Page(start - 3);
+                next.Click += (_, _) => Page(start + 3);
+                row.Children.Add(prev);
+                row.Children.Add(next);
+                NameRows.Children.Add(row);
+            }
+            NameRows.Visibility = Visibility.Visible;
+            FitSidebar(true);
         }
-        await Dialogs.ShowAsync(XamlRoot, "Group by file name", new ScrollViewer { MaxHeight = 460, Content = list, Padding = new Thickness(0, 0, 14, 0) }, null, "Close", width: 520, gotClose: h => closeDialog = h);
+        Page(0);
     }
 
     // ------------------------------------------------------------------ refine
@@ -1666,25 +1681,13 @@ public sealed partial class LibraryPage : Page
         else { await ApplyTagsAsync(ids, TagInfo.Favourite, null); ShowToast($"Added {ids.Count:N0} to Favourites."); }
     }
 
-    private async Task ApplySmartAsync(string input, Understood? known = null)
+    private async void History_Click(object sender, RoutedEventArgs e) => await HistoryAsync();
+
+    private Task ApplySmartAsync(string input)
     {
         Remember(_recentQueries, input);
-        var u = known;
-        if (u is null)
-        {
-            try { u = await Api.UnderstandAsync(input); }
-            catch (Exception ex) { App.Log("understand", ex, null); u = new Understood { Text = input }; }
-        }
-        await GoAsync(() =>
-        {
-            var leftover = _q.Apply(u);
-            // With a reference picture on the pill the words refine it, so the reference stays; otherwise they start a text search.
-            var words = leftover.Length > 0 && u.Without is { Length: > 0 } w ? leftover + " without " + w : leftover;
-            if (words.Length > 0) _tags.Add((words, words));
-            _title = "";
-            SyncDetailFields();
-        });
-        if (u.Chips.Count > 0) ShowToast("Understood: " + u.Summary);
+        // Keep the complete clue removable. Only the engine interprets its meaning.
+        return GoAsync(() => { _tags.Add((input, input)); _title = ""; });
     }
 
     private void SyncDetailFields()

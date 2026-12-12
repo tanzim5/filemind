@@ -878,7 +878,8 @@ def _search_filter(body):
                 f"SELECT file_id FROM file_labels WHERE label IN ({','.join('?' * len(wanted))})", wanted)}
     smallest, side = _min_side()
     directory = os.path.normcase(body.get("directory") or "")
-    if not (directory or color or source or project or tagged is not None or labelled is not None or smallest or any(value is not None for value in filters.values())):
+    pattern = body.get("pattern")
+    if not (pattern or directory or color or source or project or tagged is not None or labelled is not None or smallest or any(value is not None for value in filters.values())):
         return None
     members = None
     if project:
@@ -887,6 +888,8 @@ def _search_filter(body):
             members = {r[0] for r in db.conn().execute("SELECT file_id FROM project_files WHERE project_id=?", (project,))}
 
     def keep(r):
+        if pattern and (names_mod.source_of_row(r) or names_mod.signature(r["name"]) != pattern):
+            return False
         if directory and os.path.normcase(os.path.dirname(r["path"])) != directory:
             return False
         if tagged is not None and r["id"] not in tagged:
@@ -961,13 +964,35 @@ def search(body: dict = Body(...)):
     if not qs:
         return {"files": []}
     its = [understand_mod.understand(q, **_ask_context(body)) for q in qs]
+    contextual = body.get("contextual") is True
+    if contextual:
+        for q, it in zip(qs, its):
+            strict = re.match(r"^(only|strictly|exactly)\b", q, re.I)
+            if strict:
+                if "color" in it["soft"]:
+                    it["color"] = it["soft"].pop("color")
+                for key in ("after", "before"):
+                    if key in it["soft"]:
+                        it["filters"][key] = it["soft"].pop(key)
+                it["text"] = re.sub(r"^(only|strictly|exactly)\b\s*", "", it["text"], flags=re.I)
+            else:
+                if it["color"]:
+                    it["soft"]["color"], it["color"] = it["color"], None
+                if {"after", "before"} <= it["filters"].keys():
+                    for key in ("after", "before"):
+                        it["soft"][key] = it["filters"].pop(key)
+                if it["text"] and it["soft"].get("color"):
+                    it["text"] = it["soft"]["color"] + " " + it["text"]
     merged, flt = dict(body), dict(body.get("filters") or {})
     soft = dict(body.get("soft") or {})              # soft hints: rank higher, never exclude
     for it in its:                                   # what was said joins what was already chosen; chosen filters win
         for k, v in it["filters"].items():
             flt.setdefault(k, v)
         for k, v in it.get("soft", {}).items():
-            soft.setdefault(k, v)
+            if contextual:
+                soft[k] = v  # The latest correction supersedes a previous guess.
+            else:
+                soft.setdefault(k, v)
         if it["color"] and not merged.get("color"):
             merged["color"] = it["color"]
         if it["source"] and not merged.get("source"):
@@ -982,7 +1007,7 @@ def search(body: dict = Body(...)):
         soft.pop("color", None)
     place_roots = _place_roots(soft.get("place"))
     has_text = any(it["text"] for it in its)
-    if not has_text:                                 # nothing to rank by meaning: the soft hints become the filters
+    if not has_text and not contextual:              # nothing to rank by meaning: the soft hints become the filters
         if "after" in soft:
             flt.setdefault("after", soft["after"]); flt.setdefault("before", soft["before"])
         if soft.get("color") and not merged.get("color"):
@@ -992,6 +1017,20 @@ def search(body: dict = Body(...)):
     merged["filters"] = flt
     keep = _search_filter(merged)
     chips = [c for it in its for c in it["chips"]]
+    if contextual and not has_text and not any(it["without"] for it in its):
+        # A memory made entirely of metadata has no semantic vector. Rank lightweight
+        # rows and fetch full records only for the requested page.
+        boost = _soft_boost(soft, place_roots)
+        conn = db.conn()
+        rows = conn.execute("SELECT id,name,path,root_id,kind,size,width,height,duration,fps,mtime,taken,codec,pal "
+                            "FROM files WHERE status='done'")
+        ranked = sorted(((boost(r) if boost else 0, _when(r) or 0, r["id"]) for r in rows
+                         if (not root or root == r["root_id"]) and (not kinds or r["kind"] in kinds)
+                         and (not keep or keep(r))), reverse=True)
+        ids = [fid for _, _, fid in ranked[offset:offset + limit]]
+        page = {r["id"]: _file_dict(r) for r in conn.execute(
+            f"SELECT * FROM files WHERE id IN ({','.join('?' for _ in ids) or 'NULL'})", ids)}
+        return {"files": [page[i] for i in ids if i in page], "understood": []}
     if not has_text and (kinds or flt or merged.get("color") or merged.get("source") or merged.get("tag") or merged.get("place_root")):
         # "files from 1 month ago", "red photos": nothing to look for by meaning, so these are just the matching files
         params = {k: v for k, v in flt.items() if k in _DETAIL_PARAMS}
@@ -1002,6 +1041,8 @@ def search(body: dict = Body(...)):
     for q, it in zip(qs, its):
         if it["without"]:
             negs.append(embedder.embed_query(it["without"]))
+        if contextual and has_text and not it["text"]:
+            continue
         text = it["text"] or {"video": "a video", "image": "a photo", "audio": "a sound"}.get(kinds[0] if kinds else "", q)
         vecs.append(embedder.embed_query(text)); texts.append(text)
     qvec = vecs[0] if len(vecs) == 1 else np.vstack(vecs)
