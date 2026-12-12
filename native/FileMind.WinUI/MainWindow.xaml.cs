@@ -393,7 +393,7 @@ public sealed partial class MainWindow : Window
             QueueTitleRegions();
             // The Library is created first, even when something else is shown, so its filters already sit in the sidebar.
             Select("library");
-            if (snap is not null) { try { if (Pages.LibraryPage.Current is { } lib) await lib.GoLiveAsync(); } catch (Exception ex) { App.Log("boot", ex, ex.Message); } _ = FillCountsAsync(); }
+            if (snap is not null) { try { if (Pages.LibraryPage.Current is { } lib) await lib.GoLiveAsync(); } catch (Exception ex) { App.Log("boot", ex, ex.Message); } }
             Pages.LibraryPage.Seed = null;
             Updater.StartBackground();
             OcrService.Start();
@@ -568,7 +568,12 @@ public sealed partial class MainWindow : Window
     {
         if (tag == "spaces") tag = "discover";
         foreach (var item in Nav.MenuItems.OfType<NavigationViewItem>())
-            if ((string)item.Tag == tag) { if (!ReferenceEquals(Nav.SelectedItem, item)) Nav.SelectedItem = item; return; }
+        {
+            var selected = (string)item.Tag == tag;
+            if (item.Icon is FontIcon icon)
+                icon.Foreground = (Brush)Application.Current.Resources[selected ? "AccentBrush" : "GlassTextSecondaryBrush"];
+            if (selected && !ReferenceEquals(Nav.SelectedItem, item)) Nav.SelectedItem = item;
+        }
     }
 
     private void Nav_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
@@ -586,6 +591,7 @@ public sealed partial class MainWindow : Window
     /// <summary>Builds the four destinations: an accent-coloured icon, the name, and a quiet count on the right.</summary>
     public void BuildRail()
     {
+        var previous = _counts.ToDictionary(x => x.Key, x => x.Value.Text);
         Nav.MenuItems.Clear(); _counts.Clear();
         var glyphs = new Dictionary<string, string> { ["library"] = "", ["discover"] = "", ["folders"] = "", ["duplicates"] = "" };
         foreach (var (key, label) in Destinations)
@@ -593,33 +599,18 @@ public sealed partial class MainWindow : Window
             var row = new Grid { ColumnSpacing = 8 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
-            var count = new TextBlock { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)Application.Current.Resources["GlassTextTertiaryBrush"] };
+            row.Children.Add(new TextBlock { Text = label, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center });
+            var count = new TextBlock { Text = previous.GetValueOrDefault(key, ""), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)Application.Current.Resources["GlassTextTertiaryBrush"] };
             Grid.SetColumn(count, 1); row.Children.Add(count);
             _counts[key] = count;
-            var icon = new FontIcon { Glyph = glyphs[key], FontSize = 16, Foreground = (Brush)Application.Current.Resources["AccentBrush"] };
+            var icon = new FontIcon { Glyph = glyphs[key], FontSize = 15, Foreground = (Brush)Application.Current.Resources[key == _current ? "AccentBrush" : "GlassTextSecondaryBrush"] };
             Nav.MenuItems.Add(new NavigationViewItem { Tag = key, Content = row, Icon = icon });
         }
         MarkNav(_current);
-        _ = FillCountsAsync();
     }
 
     /// <summary>Shows a count next to a destination ("" hides it). Pages call this when they learn a better number.</summary>
     public void SetCount(string key, string text) { if (_counts.TryGetValue(key, out var t)) t.Text = text; }
-
-    private async Task FillCountsAsync()
-    {
-        try
-        {
-            var api = AppRuntime.Current.Api;
-            if (api is null) return;
-            var stats = await api.GetStatsAsync();
-            SetCount("library", stats.Total > 0 ? stats.Total.ToString("N0") : "");
-            var folders = await api.GetRootsAsync();
-            SetCount("folders", folders.Count.ToString("N0"));
-        }
-        catch (Exception ex) { FileMind.Core.Diag.Log("MainWindow.counts", ex); }
-    }
 
     private void Quick_Click(object sender, RoutedEventArgs e) => App.Launcher?.Toggle();
 

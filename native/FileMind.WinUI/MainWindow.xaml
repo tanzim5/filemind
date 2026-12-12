@@ -51,9 +51,10 @@
         </Grid.RowDefinitions>
 
         <!-- The four destinations are a stock NavigationView (selection, keyboard and screen-reader behaviour come with it); only its pane is used. -->
-        <NavigationView x:Name="Nav" Height="168" Margin="0,0,0,12" PaneDisplayMode="Left" IsPaneOpen="True" OpenPaneLength="248" IsPaneToggleButtonVisible="False"
+        <NavigationView x:Name="Nav" Height="154" Margin="0,0,0,8" PaneDisplayMode="Left" IsPaneOpen="True" OpenPaneLength="248" IsPaneToggleButtonVisible="False"
                         IsBackButtonVisible="Collapsed" IsSettingsVisible="False" Background="Transparent" ItemInvoked="Nav_ItemInvoked">
           <NavigationView.Resources>
+            <x:Double x:Key="NavigationViewItemOnLeftMinHeight">34</x:Double>
             <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="Transparent"/>
             <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="Transparent"/>
             <SolidColorBrush x:Key="NavigationViewContentBackground" Color="Transparent"/>
