@@ -1,0 +1,375 @@
+using FileMind.Core;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
+using Windows.Media.Core;
+using Windows.Media.Playback;
+
+namespace FileMind.Pages;
+
+public sealed partial class LibraryPage
+{
+    private readonly List<string> _recentQueries = [];
+    private readonly List<FileItem> _recentFiles = [];
+    private readonly Dictionary<string, FileItem> _tray = new(StringComparer.OrdinalIgnoreCase);
+    private TileVm? _hovered;
+    private Image? _scrubImage;
+    private int _scrubSlot = -1, _scrubGeneration;
+
+    internal void RememberFile(FileItem item)
+    {
+        _recentFiles.RemoveAll(x => x.Id == item.Id);
+        _recentFiles.Insert(0, item);
+        if (_recentFiles.Count > 20) _recentFiles.RemoveAt(20);
+    }
+
+    private static void Remember(List<string> items, string text)
+    {
+        items.RemoveAll(x => string.Equals(x, text, StringComparison.OrdinalIgnoreCase));
+        items.Insert(0, text);
+        if (items.Count > 20) items.RemoveAt(20);
+    }
+
+    internal async Task DevWorkspaceAsync(string page)
+    {
+        try
+        {
+            await Task.Delay(2600);
+            if (!IsLoaded) return;
+            if (page == "workspace") Workspace_Click(ToolsBtn, new RoutedEventArgs());
+            if (page == "compare") await CompareAsync(_tiles.Where(t => t.Item.Kind == "image").Take(2).Select(t => t.Item).ToList());
+            if (page == "versions") await GroupsAsync("Versions");
+            if (page == "transcripts") await TranscriptsAsync();
+            if (page == "tray") { Collect(_tiles.Take(3).Select(t => t.Item)); await TrayAsync(); }
+            if (page == "index-options") await IndexOptionsAsync();
+        }
+        catch (Exception ex) { App.Log("dev-workspace", ex, page); }
+    }
+
+    private void Density_Click(object sender, RoutedEventArgs e)
+    {
+        var compact = (string)((MenuFlyoutItem)sender).Tag == "compact";
+        Settings.TileGap = compact ? 5 : 12;
+        Settings.TileSize = compact ? 190 : 280;
+        Settings.Save(AppRuntime.Current.Paths);
+        ApplyLook();
+    }
+
+    private Task QuickLookAsync()
+    {
+        var target = _hovered ?? _focused ?? _tiles.FirstOrDefault(t => t.Checked);
+        if (target is not null && IsLoaded)
+            App.Window?.OpenViewer(new ViewerRequest(target.Item, _tiles.Select(t => t.Item).ToList(), Quick: true));
+        return Task.CompletedTask;
+    }
+
+    private void StopScrub()
+    {
+        _scrubGeneration++;
+        if (_hovered != null) _hovered.Hover = false;
+        _hovered = null;
+        _scrubSlot = -1;
+        if (_scrubImage is null) return;
+        _scrubImage.Source = null;
+        _scrubImage.Visibility = Visibility.Collapsed;
+        _scrubImage = null;
+    }
+
+    private async void Tile_Moved(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not Grid grid || Vm(grid) is not { } tile || tile != _hovered ||
+            tile.Item.Kind != "video" || tile.Item.Duration is not > 0 || tile.Item.Seq != null) return;
+        var point = e.GetCurrentPoint(grid);
+        if (point.IsInContact || grid.ActualWidth < 1) return;
+        int slot = Math.Clamp((int)(point.Position.X * 12 / grid.ActualWidth), 0, 11);
+        if (_scrubSlot == slot) return;
+        int generation = ++_scrubGeneration;
+        _scrubSlot = slot;
+        await Task.Delay(_scrubImage == null ? 350 : 130);
+        if (generation != _scrubGeneration || !grid.IsLoaded || Vm(grid) != tile || AppRuntime.Current.Api is null) return;
+        if (grid.Children.OfType<Image>().FirstOrDefault(x => x.Name == "ScrubPreview") is not { } preview) return;
+        _scrubImage = preview;
+        var bitmap = new BitmapImage { DecodePixelWidth = 360 };
+        bitmap.ImageOpened += (_, _) =>
+        {
+            if (generation == _scrubGeneration && Vm(grid) == tile) preview.Visibility = Visibility.Visible;
+        };
+        preview.Source = bitmap;
+        bitmap.UriSource = Api.MomentFrameUri(tile.Item.Id, tile.Item.Duration.Value * (slot + .5) / 12);
+    }
+
+    private void Workspace_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new MenuFlyout();
+        void Command(string title, Func<Task> action)
+        {
+            var item = new MenuFlyoutItem { Text = title };
+            item.Click += async (_, _) =>
+            {
+                try { await action(); }
+                catch (Exception ex) { ShowToast(ex.Message); }
+            };
+            menu.Items.Add(item);
+        }
+        var selected = SelectedItems();
+        if (selected.Count > 0) Command("Add selection to tray", () => { Collect(selected); return Task.CompletedTask; });
+        Command($"Tray ({_tray.Count})", TrayAsync);
+        if (selected.Count == 2 && selected.All(f => f.Kind is "image" or "video"))
+            Command("Compare selection", () => CompareAsync(selected));
+        Command("Recent and pinned", HistoryAsync);
+        Command("Search transcripts", TranscriptsAsync);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Command("Version stacks", () => GroupsAsync("Versions"));
+        Command("Suggested projects", () => GroupsAsync("Projects"));
+        Command("Indexing and exclusions", IndexOptionsAsync);
+        menu.ShowAt(ToolsBtn);
+    }
+
+    private void Collect(IEnumerable<FileItem> files)
+    {
+        foreach (var item in files) _tray[item.Path] = item;
+        ClearSelection();
+        ToolTipService.SetToolTip(ToolsBtn, $"Workspace · {_tray.Count} in tray (Ctrl+J)");
+        ShowToast($"{_tray.Count:N0} in tray · Ctrl+J");
+    }
+
+    private static Button RowButton(string text, Action run)
+    {
+        var b = new Button { Content = new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis },
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
+            Style = Ui.Style("GlassButton"), Padding = new Thickness(12, 8, 12, 8) };
+        ToolTipService.SetToolTip(b, text);
+        b.Click += (_, _) => run();
+        return b;
+    }
+
+    private async Task TrayAsync()
+    {
+        var list = new StackPanel { Spacing = 6 };
+        var drag = RowButton("Drag originals to another app or folder", () => { });
+        drag.CanDrag = true;
+        drag.DragStarting += async (_, args) =>
+        {
+            var wait = args.GetDeferral();
+            try
+            {
+                var files = new List<IStorageItem>();
+                foreach (var path in _tray.Keys.ToList())
+                {
+                    if (await FileAsync(path) is not { } file) { args.Cancel = true; drag.Content = "Missing file · " + path; return; }
+                    files.Add(file);
+                }
+                args.Data.SetStorageItems(files);
+                args.Data.RequestedOperation = DataPackageOperation.Copy;
+            }
+            catch (Exception ex) { args.Cancel = true; drag.Content = ex.Message; }
+            finally { wait.Complete(); }
+        };
+        void Refresh()
+        {
+            list.Children.Clear();
+            ToolTipService.SetToolTip(ToolsBtn, $"Workspace · {_tray.Count} in tray (Ctrl+J)");
+            if (_tray.Count == 0) { list.Children.Add(Dialogs.Text("Right-click files and choose Add to tray. The tray lasts until you quit.")); return; }
+            list.Children.Add(drag);
+            list.Children.Add(Dialogs.Text($"Click a row to remove it from the tray · {_tray.Count:N0} files"));
+            foreach (var f in _tray.Values)
+                list.Children.Add(RowButton("×   " + f.Path, () => { _tray.Remove(f.Path); Refresh(); }));
+        }
+        Refresh();
+        await Dialogs.ShowAsync(XamlRoot, "Tray", list, null, "Done", width: 600);
+    }
+
+    private async Task CompareAsync(List<FileItem> pair)
+    {
+        var body = new StackPanel { Spacing = 10 };
+        var grid = new Grid { ColumnSpacing = 8, Height = Math.Clamp(XamlRoot.Size.Height * .55, 180, 580) };
+        var zoom = new Slider { Header = "Linked zoom", Minimum = 1, Maximum = 4, StepFrequency = .1, Value = 1 };
+        var players = new List<MediaPlayer>();
+        var transforms = new List<ScaleTransform>();
+        try
+        {
+            foreach (var f in pair)
+            {
+                var pane = new Grid { RowSpacing = 6 };
+                pane.RowDefinitions.Add(new RowDefinition());
+                pane.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                Grid.SetColumn(pane, grid.ColumnDefinitions.Count);
+                grid.ColumnDefinitions.Add(new ColumnDefinition());
+                var box = new Grid { CornerRadius = new CornerRadius(8), Background = Ui.Brush("GlassFillStrongBrush") };
+                FrameworkElement visual;
+                if (f.Kind == "video")
+                {
+                    var player = new MediaPlayer { IsMuted = true, AutoPlay = false };
+                    players.Add(player);
+                    var video = new MediaPlayerElement { AreTransportControlsEnabled = false, PosterSource = new BitmapImage(Api.ThumbUri(f.Id)) };
+                    video.SetMediaPlayer(player);
+                    player.Source = MediaSource.CreateFromUri(Api.FileUri(f.Id));
+                    visual = video;
+                }
+                else visual = new Image { Stretch = Stretch.Uniform, Source = new BitmapImage(Api.FileUri(f.Id)) };
+                var scale = new ScaleTransform();
+                transforms.Add(scale);
+                visual.RenderTransform = scale;
+                visual.RenderTransformOrigin = new Windows.Foundation.Point(.5, .5);
+                box.Children.Add(visual);
+                pane.Children.Add(box);
+                var name = Dialogs.Text(f.Name);
+                Grid.SetRow(name, 1);
+                pane.Children.Add(name);
+                grid.Children.Add(pane);
+            }
+            zoom.ValueChanged += (_, e) => { foreach (var t in transforms) t.ScaleX = t.ScaleY = e.NewValue; };
+            body.Children.Add(grid);
+            body.Children.Add(zoom);
+            if (players.Count > 0)
+            {
+                var play = new ToggleButton { Content = "Play together" };
+                play.Click += (_, _) =>
+                {
+                    foreach (var p in players)
+                        if (play.IsChecked == true) { p.PlaybackSession.Position = TimeSpan.Zero; p.Play(); } else p.Pause();
+                };
+                body.Children.Add(play);
+            }
+            await Dialogs.ShowAsync(XamlRoot, "Compare", body, null, "Close", width: Math.Min(1150, XamlRoot.Size.Width - 80));
+        }
+        finally { foreach (var p in players) p.Dispose(); }
+    }
+
+    private async Task HistoryAsync()
+    {
+        var list = new StackPanel { Spacing = 6 };
+        string? query = null;
+        FileItem? file = null;
+        Action close = () => { };
+        void Refresh()
+        {
+            list.Children.Clear();
+            list.Children.Add(Dialogs.Text("Searches · pin a phrase to keep it after quitting"));
+            foreach (var text in Settings.PinnedQueries.Concat(_recentQueries).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var row = new Grid { ColumnSpacing = 8 };
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.Children.Add(RowButton(text, () => { query = text; close(); }));
+                bool pinned = Settings.PinnedQueries.Contains(text);
+                var pin = RowButton(pinned ? "Unpin" : "Pin", () =>
+                {
+                    if (pinned) Settings.PinnedQueries.Remove(text); else Settings.PinnedQueries.Add(text);
+                    Settings.Save(AppRuntime.Current.Paths);
+                    Refresh();
+                });
+                Grid.SetColumn(pin, 1);
+                row.Children.Add(pin);
+                list.Children.Add(row);
+            }
+            list.Children.Add(Dialogs.Text("Recently opened"));
+            foreach (var f in _recentFiles) list.Children.Add(RowButton(f.Path, () => { file = f; close(); }));
+            list.Children.Add(RowButton("Clear session history", () => { _recentFiles.Clear(); _recentQueries.Clear(); Refresh(); }));
+        }
+        Refresh();
+        await Dialogs.ShowAsync(XamlRoot, "Recent and pinned", list, null, "Done", width: 560, gotClose: c => close = c);
+        if (query != null)
+        {
+            var u = await Api.UnderstandAsync(query);
+            var fresh = new FileQuery { Sort = _q.Sort };
+            var words = fresh.Apply(u);
+            if (words.Length > 0 && u.Without is { Length: > 0 } omit) words += " without " + omit;
+            App.Window?.GoLibrary(new LibraryState(fresh, words.Length == 0 ? [] : [(words, words)], 0, "", null, ""));
+        }
+        if (file != null && (await Api.ResolveAsync([file.Id])).Files.FirstOrDefault() is { } current && current.Path == file.Path)
+            App.Window?.OpenViewer(new ViewerRequest(current, [current]));
+    }
+
+    private async Task TranscriptsAsync()
+    {
+        var input = new TextBox { PlaceholderText = "Words in a completed audio transcript" };
+        var results = new StackPanel { Spacing = 6 };
+        var find = new Button { Content = "Search transcripts", Style = Ui.Style("GlassAccentButton") };
+        var body = new StackPanel { Spacing = 10, Children = { input, find, results } };
+        Action close = () => { };
+        MomentHit? choice = null;
+        async Task Search()
+        {
+            if (!find.IsEnabled || string.IsNullOrWhiteSpace(input.Text)) return;
+            find.IsEnabled = false;
+            results.Children.Clear();
+            try
+            {
+                var hits = (await Api.TranscriptSearchAsync(input.Text)).Moments;
+                if (hits.Count == 0) results.Children.Add(Dialogs.Text("No matches in saved transcripts. Transcribe an audio file in the viewer first."));
+                foreach (var hit in hits)
+                    results.Children.Add(RowButton($"{hit.TimeText}  ·  {hit.File.Name}  ·  {hit.Text}", () => { choice = hit; close(); }));
+            }
+            catch (Exception ex) { results.Children.Add(Dialogs.Text(ex.Message)); }
+            finally { find.IsEnabled = true; }
+        }
+        find.Click += async (_, _) => await Search();
+        input.KeyDown += async (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; await Search(); } };
+        await Dialogs.ShowAsync(XamlRoot, "Search transcripts", body, null, "Close", width: 640, gotClose: c => close = c);
+        if (choice != null) App.Window?.OpenViewer(new ViewerRequest(choice.File, [choice.File], choice.Start, choice.End));
+    }
+
+    private async Task GroupsAsync(string kind)
+    {
+        var groups = (await Api.GroupsAsync()).Where(g => g.Kind == kind).ToList();
+        var list = new StackPanel { Spacing = 6 };
+        var filter = new TextBox { PlaceholderText = "Filter by name or folder" };
+        var body = new StackPanel { Spacing = 10, Children = { filter, list } };
+        Action close = () => { };
+        WorkGroup? selected = null;
+        void Refresh()
+        {
+            list.Children.Clear();
+            var visible = groups.Where(g => (g.Name + " " + g.Folder).Contains(filter.Text, StringComparison.OrdinalIgnoreCase)).ToList();
+            list.Children.Add(Dialogs.Text($"{visible.Count:N0} suggestions · showing up to 80"));
+            foreach (var g in visible.Take(80))
+                list.Children.Add(RowButton($"{g.Name}  ·  {g.Ids.Length:N0} files  ·  {g.Folder}", () => { selected = g; close(); }));
+        }
+        Refresh();
+        filter.TextChanged += (_, _) => Refresh();
+        await Dialogs.ShowAsync(XamlRoot, kind, body, null, "Close", width: 650, gotClose: c => close = c);
+        if (selected == null) return;
+        int offset = 0;
+        while (true)
+        {
+            var files = (await Api.ResolveAsync(selected.Ids.Skip(offset).Take(50))).Files;
+            FileItem? chosen = null;
+            var rows = new StackPanel { Spacing = 6 };
+            foreach (var f in files)
+            {
+                var b = RowButton(f.Name, () => { chosen = f; close(); });
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+                if (f.HasThumb) row.Children.Add(new Image { Width = 64, Height = 40, Source = new BitmapImage(Api.ThumbUri(f.Id)), Stretch = Stretch.UniformToFill });
+                row.Children.Add(Dialogs.Text(f.Name));
+                b.Content = row;
+                rows.Children.Add(b);
+            }
+            bool more = offset + 50 < selected.Ids.Length;
+            var next = await Dialogs.ShowAsync(XamlRoot, selected.Name, rows, more ? "Next 50" : null, "Done", width: 640, gotClose: c => close = c);
+            if (chosen != null) App.Window?.OpenViewer(new ViewerRequest(chosen, files));
+            if (!next || !more || chosen != null) break;
+            offset += 50;
+        }
+    }
+
+    private async Task IndexOptionsAsync()
+    {
+        var options = await Api.IndexOptionsAsync();
+        var exclude = new TextBox { Header = "Skip subfolder names, separated by semicolons", PlaceholderText = "Cache; Preview Files; Renders", Text = options.Exclude };
+        var pause = new CheckBox { Content = "Pause embedding above 90% system CPU", IsChecked = options.Yield };
+        var body = new StackPanel { Spacing = 12, Children = { exclude, pause,
+            Dialogs.Text("Exclusions apply on the next scan. Files already indexed keep their tags and remain searchable.") } };
+        await Dialogs.ShowAsync(XamlRoot, "Indexing", body, "Save", onPrimary: async () =>
+        {
+            if (exclude.Text.IndexOfAny(['/', '\\', ':']) >= 0) return "Enter folder names, without paths.";
+            await Api.IndexOptionsAsync(new IndexOptions(exclude.Text, pause.IsChecked == true));
+            return null;
+        });
+    }
+}

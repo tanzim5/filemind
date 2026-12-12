@@ -8,6 +8,9 @@ public sealed class AppSettings
     public string Engine { get; set; } = "auto";
     /// <summary>"masonry", "rows", "contact" or "story".</summary>
     public string Layout { get; set; } = "masonry";
+    public int ThumbnailMB { get; set; } = 128;
+    public List<string> PinnedFolders { get; set; } = [];
+    public List<string> PinnedQueries { get; set; } = [];
     public double TileSize { get; set; } = 260;
     public bool ShowNames { get; set; }
     /// <summary>Where the window was left (pixels), so it opens in the same place next time.</summary>

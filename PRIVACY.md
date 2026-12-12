@@ -1,8 +1,10 @@
 # File Mind privacy policy
 
-Last updated: 6 December 2026
+Last updated: 12 December 2026
 
-File Mind runs on your PC. Your files, their previews, the search index, your searches and what you say to voice search stay on this computer. They are never uploaded.
+File Mind processes your files, previews, search index and searches on your PC. Whisper processes voice locally. Optional Windows speech has separate privacy implications described below.
+
+Workspace history and the tray live in memory for the session. Pinned phrases and folder paths persist in local settings. Indexing preferences are saved in indexing.json. Excluding a folder skips future scans and retains existing index entries. Video previews are cached on disk and periodically trimmed. Transcript search reads previously generated local transcripts.
 
 There are no accounts, no analytics, no telemetry and no ads. File Mind does not collect or send information about you or about how you use it.
 

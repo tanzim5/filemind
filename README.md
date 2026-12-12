@@ -67,6 +67,18 @@ that runs on your own machine. Type what you remember ("red logo on black", "a m
 - File Mind stays in the notification area after you close the window so the quick-search shortcut keeps working. You can turn that off in Settings.
 
 
+## Local workspace on Windows
+
+Open **…** next to search or press **Ctrl+J** in the Library.
+
+- Collect a selection in the **Tray**, then drag the originals together. Select two photos or videos for **Compare**. Zoom is linked. Videos can start together muted, with no frame-sync guarantee.
+- **Recent and pinned** keeps searches and opened files for this session. Pin a phrase to run it again as a fresh query. Right-click a folder card to pin it, then right-click **Folders** in the sidebar for shortcuts.
+- **Search transcripts** looks through existing audio transcripts and opens matching timestamps. Transcribe an audio file first.
+- **Version stacks** uses filename endings like v2, rev3 and final within a folder. **Suggested projects** looks for mixed media and related production subfolders. Both leave files in place.
+- **Indexing and exclusions** lets you skip folder names on subsequent scans and pause embedding batches during high CPU use. Already indexed items remain searchable.
+
+Press **Space** to preview a selected or hovered file and again to return. Hover across a video to sample up to 12 positions. In Settings, choose Full Dark, AMOLED or Pure White, or adjust transparency for glass themes. The thumbnail budget estimates cached image memory. Visible media, model weights and other process memory are separate.
+
 ## Get started
 
 Nothing to install: Python, ffmpeg and everything else are inside the download. The first launch fetches the AI model once; after that File Mind works fully offline.
@@ -98,7 +110,7 @@ Nothing to install: Python, ffmpeg and everything else are inside the download. 
 ## Privacy
 
 - Everything runs on your computer. Your files, the index and every search stay there.
-- File Mind's own network use is downloading models from Hugging Face (and PyTorch on first run). Voice search is local unless you choose Windows speech recognition in Settings: see *Search by voice* above. The speech model (~485 MB) downloads only if you choose **Transcribe audio**.
+- Workspace tools run locally. Model and runtime setup can require downloads. You can disable GitHub update checks in Settings. Keep Whisper selected for local voice recognition. Optional Windows speech may send audio to Microsoft. See [Privacy](PRIVACY.md).
 - Indexing only reads your folders. Staged renames and moves happen when you press commit and can be undone. Copy, Move and Delete act immediately; deleted files go to the Recycle Bin.
 - The index lives in a `data` folder next to the app. Forgetting a folder removes its files, tags and cached thumbnails from the index (never the files themselves). Delete `data` to forget everything.
 

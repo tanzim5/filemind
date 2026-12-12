@@ -17,7 +17,7 @@ public sealed class TileLayout : VirtualizingLayout
     private int _count = -1;
     private bool _dirty = true;
     private HashSet<int> _realized = [], _wanted = [];
-    private double _maxHeight;
+    private double _maxHeight, _previousY;
 
     public TileMode Mode { get => _mode; set { if (_mode != value) { _mode = value; _dirty = true; InvalidateMeasure(); } } }
     public double Target { get => _target; set { if (Math.Abs(_target - value) > 0.5) { _target = value; _dirty = true; InvalidateMeasure(); } } }
@@ -40,8 +40,11 @@ public sealed class TileLayout : VirtualizingLayout
 
         var view = context.RealizationRect;
         var pad = Math.Max(view.Height, 600) * 0.6;
-        var top = view.Y - pad;
-        var bottom = view.Y + view.Height + pad;
+        // Bias the existing realization budget towards the direction of travel.
+        var bias = Math.Clamp(view.Y - _previousY, -pad * .5, pad * .5);
+        _previousY = view.Y;
+        var top = view.Y - pad + bias;
+        var bottom = view.Y + view.Height + pad + bias;
 
         // Every layout emits nondecreasing top edges, including shortest-column
         // masonry. Start early enough to include tall tiles crossing the viewport.

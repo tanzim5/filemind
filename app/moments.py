@@ -171,6 +171,25 @@ def _work():
 
 
 FRAME_DIR = db.DATA_DIR / "momentframes"
+_frame_lock = threading.Lock()
+_frame_writes = 0
+
+
+def _trim_frames():
+    # Run under the decoder lock, amortizing the directory scan across previews.
+    global _frame_writes
+    _frame_writes += 1
+    if _frame_writes % 64 != 1:
+        return
+    try:
+        frames = sorted(FRAME_DIR.glob("*.jpg"), key=lambda p: p.stat().st_mtime)
+        for old in frames[:-512]:
+            try:
+                old.unlink(missing_ok=True)
+            except OSError:
+                pass  # Another request may still be streaming this preview.
+    except OSError:
+        pass
 
 
 def frame_at(fid: int, t: float) -> Path | None:
@@ -179,11 +198,32 @@ def frame_at(fid: int, t: float) -> Path | None:
     if row["kind"] != "video":
         return None
     FRAME_DIR.mkdir(parents=True, exist_ok=True)
-    out = FRAME_DIR / f"{fid}_{int(max(t, 0))}.jpg"
-    if not out.exists():
-        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{max(t, 0):.2f}", "-i", str(row["path"]),
-                        "-frames:v", "1", "-vf", "scale=-2:300", str(out)], capture_output=True, timeout=60)
-    return out if out.exists() else None
+    at = max(t, 0)
+    out = FRAME_DIR / f"{fid}_{row['size']}_{row['mtime']}_{at:.2f}.jpg"
+    if out.is_file():
+        return out
+    # Never queue an unbounded number of decoders as the pointer crosses the gallery.
+    if not _frame_lock.acquire(timeout=.4):
+        return None
+    temp = out.with_suffix(".part.jpg")
+    try:
+        if not out.is_file():
+            run = subprocess.run(["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-threads", "2",
+                                  "-protocol_whitelist", "file,pipe", "-ss", f"{at:.2f}", "-i", str(row["path"]),
+                                  "-frames:v", "1", "-vf", "scale=-2:300", str(temp)],
+                                 capture_output=True, timeout=12)
+            if run.returncode or not temp.is_file():
+                return None
+            temp.replace(out)
+            _trim_frames()
+        return out
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    finally:
+        try:
+            temp.unlink(missing_ok=True)
+        finally:
+            _frame_lock.release()
 
 
 def search(query, limit=40):

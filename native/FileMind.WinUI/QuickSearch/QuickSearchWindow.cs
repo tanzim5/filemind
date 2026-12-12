@@ -357,7 +357,8 @@ public sealed class QuickSearchWindow : Window
         var said = result.Text.Trim();
         if (said.Length == 0) { _box.Text = _beforeVoice; Resize(true); _status.Text = "Didn't catch that. Try again (Alt+V)."; return; }
         // A spoken filter such as "just the vertical ones" refines the visible search.
-        if (!string.IsNullOrWhiteSpace(_beforeVoice) && result.Understood is { Text.Length: 0, Chips.Count: > 0 })
+        if (!string.IsNullOrWhiteSpace(_beforeVoice) && (result.Understood is { Text.Length: 0, Chips.Count: > 0 }
+            || System.Text.RegularExpressions.Regex.IsMatch(said, @"(?i)^(?:now |and )?(?:only |just |exclude |without )")))
             said = $"{_beforeVoice.Trim()} {said}";
         _box.Text = said;
         _box.SelectionStart = said.Length;

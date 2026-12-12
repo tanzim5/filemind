@@ -21,7 +21,7 @@ namespace FileMind.Pages;
 /// <summary>Something another page wants the library to show (a Discover group, a space, a duplicate set…).</summary>
 public sealed record LibraryRequest(FileQuery Query, string Title, List<(string Label, string Query)>? Tags = null, int Similar = 0, string SimilarName = "");
 
-public sealed record ViewerRequest(FileItem Item, IReadOnlyList<FileItem> Siblings, double? StartAt = null, double? EndAt = null);
+public sealed record ViewerRequest(FileItem Item, IReadOnlyList<FileItem> Siblings, double? StartAt = null, double? EndAt = null, bool Quick = false);
 
 public sealed record LibraryState(FileQuery Q, List<(string Label, string Query)> Tags, int Similar, string SimilarName, string? ImagePath, string Title)
 {
@@ -244,7 +244,7 @@ public sealed partial class LibraryPage : Page
     /// <summary>Frosted or liquid look for the floating pieces: the search pill, the selection bar and the toast.</summary>
     public void ApplySurface()
     {
-        Ui.Surface(SearchPill, 16); Ui.Surface(ActionBar, 22);
+        Ui.Surface(SearchPill, 8); Ui.Surface(ActionBar, 9);
     }
 
     public LibraryPage()
@@ -265,6 +265,14 @@ public sealed partial class LibraryPage : Page
         BuildFiltersFlyout();
         ApplySections();
         ApplySurface();
+        SearchPill.SizeChanged += (_, e) => ChipScroll.MaxWidth = Math.Max(48, e.NewSize.Width * .48);
+        QueryTags.SizeChanged += (_, _) => ChipScroll.ChangeView(ChipScroll.ScrollableWidth, null, null, true);
+        AddAccelerator(VirtualKey.J, VirtualKeyModifiers.Control, () => { Workspace_Click(ToolsBtn, new RoutedEventArgs()); return Task.CompletedTask; }, true);
+        AddAccelerator(VirtualKey.Space, VirtualKeyModifiers.None, QuickLookAsync, false);
+        TileRepeater.ElementClearing += (_, args) =>
+        {
+            if (_hovered != null && Vm(args.Element) == _hovered) StopScrub();
+        };
         TileRepeater.ItemsSource = _tiles;
         Layout.Target = Settings.TileSize; Layout.Gap = Settings.TileGap;
         Layout.Mode = ParseMode(Settings.Layout);
@@ -323,6 +331,7 @@ public sealed partial class LibraryPage : Page
             _cts.Cancel();
             _loading = false;
             Busy.IsActive = false;
+            StopScrub();
             CancelVoice();
         };
     }
@@ -425,6 +434,7 @@ public sealed partial class LibraryPage : Page
 
     private async Task ReloadAsync()
     {
+        StopScrub();
         _cts.Cancel();
         _cts = new CancellationTokenSource();
         _shownKey = Snapshot().Key;
@@ -707,7 +717,7 @@ public sealed partial class LibraryPage : Page
             IndexStrip.Visibility = s.Running ? Visibility.Visible : Visibility.Collapsed;
             if (s.Running)
             {
-                IndexText.Text = s.Total > 0 ? $"Reading {s.Done:N0} of {s.Total:N0}" : "Looking for files…";
+                IndexText.Text = s.Phase == "paused" ? s.Message : s.Total > 0 ? $"Reading {s.Done:N0} of {s.Total:N0}" : "Looking for files…";
                 IndexBar.IsIndeterminate = s.Total <= 0;
                 if (s.Total > 0) IndexBar.Value = Math.Clamp((double)s.Done / s.Total, 0, 1);
                 if (_tiles.Count == 0 && s.Done > 0 && IsPlainBrowse) await ReloadAsync();
@@ -1330,7 +1340,7 @@ public sealed partial class LibraryPage : Page
         if (_q.Kind != "all") Active(_q.Kind switch { "image" => "Photos", "video" => "Videos", "audio" => "Sounds", "doc" => "Docs", "text" => "Text", _ => _q.Kind }, () => _q.Kind = "all");
         if (_q.Color is { } c) Active("Colour: " + (_colors.FirstOrDefault(x => x.Key == c)?.Label ?? c), () => _q.Color = null);
         if (_q.Near is { } n) Active("Near " + n, () => _q.Near = null);
-        if (_q.Source is { } s) Active(_sources.FirstOrDefault(x => x.Key == s)?.Label ?? s, () => _q.Source = null);
+        if (_q.Source is { } s) Active(_sources.FirstOrDefault(x => x.Key == s)?.Label ?? (s == "non_generated" ? "Exclude known generators" : s), () => _q.Source = null);
         if (_q.DirectoryPath is { } dir) Active("Folder: " + (Path.GetFileName(dir) is { Length: > 0 } folderName ? folderName : dir), () => { _q.DirectoryPath = null; _title = ""; });
         if (_q.Root is { } r) Active("Folder: " + (Path.GetFileName(_roots.FirstOrDefault(x => x.Id == r)?.Path.TrimEnd('\\', '/') ?? "") is { Length: > 0 } nm ? nm : "folder"), () => _q.Root = null);
         if (_q.Project is { } p) Active("Space: " + (_projects.FirstOrDefault(x => x.Id == p)?.Name ?? "space"), () => _q.Project = null);
@@ -1655,6 +1665,7 @@ public sealed partial class LibraryPage : Page
 
     private async Task ApplySmartAsync(string input, Understood? known = null)
     {
+        Remember(_recentQueries, input);
         var u = known;
         if (u is null)
         {
@@ -1736,8 +1747,8 @@ public sealed partial class LibraryPage : Page
         return null;
     }
 
-    private void Tile_PointerEntered(object sender, PointerRoutedEventArgs e) { if (Vm(sender) is { } t) { t.Hover = true ; } }
-    private void Tile_PointerExited(object sender, PointerRoutedEventArgs e) { if (Vm(sender) is { } t) { t.Hover = false ; } }
+    private void Tile_PointerEntered(object sender, PointerRoutedEventArgs e) { if (Vm(sender) is { } t) { if (_hovered != t) StopScrub(); t.Hover = true; _hovered = t; } }
+    private void Tile_PointerExited(object sender, PointerRoutedEventArgs e) { if (Vm(sender) is { } t) { t.Hover = false; if (_hovered == t) StopScrub(); } }
 
     /// <summary>Right-click a tile: the usual things to do with it. Over a ticked tile the menu acts on every ticked file.</summary>
     private void Tile_RightTapped(object sender, RightTappedRoutedEventArgs e)
@@ -1766,6 +1777,9 @@ public sealed partial class LibraryPage : Page
             });
             menu.Items.Add(new MenuFlyoutSeparator());
         }
+        Item("Add to tray", "\uE710", () => Collect(items));
+        if (items.Count == 2 && items.All(i => i.Kind is "image" or "video"))
+            Item("Compare", "\uE8A9", () => _ = CompareAsync(items));
         Item(many ? $"Copy {items.Count:N0} files" : "Copy file", "", () => _ = CopyItemsAsync(items, false), "Ctrl+C");
         Item(many ? "Copy paths" : "Copy path", "", () => _ = CopyItemsAsync(items, true), "Ctrl+Shift+C");
         menu.Items.Add(new MenuFlyoutSeparator());

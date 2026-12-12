@@ -34,6 +34,12 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
 
     public Task<ModelStatus> GetModelAsync(CancellationToken ct = default) => GetAsync<ModelStatus>("/api/model", ct);
     public Task<ModelStatus> StartModelDownloadAsync(CancellationToken ct = default) => PostAsync<ModelStatus>("/api/model/download", null, ct);
+    public Task<List<WorkGroup>> GroupsAsync() => PostAsync<List<WorkGroup>>("/api/workspace/groups", new { }, default);
+    public Task<SearchResult> ResolveAsync(IEnumerable<int> ids) => PostAsync<SearchResult>("/api/workspace/files", new { ids }, default);
+    public Task<MomentHits> TranscriptSearchAsync(string q) => PostAsync<MomentHits>("/api/workspace/transcripts", new { q }, default);
+    public Task<IndexOptions> IndexOptionsAsync(IndexOptions? options = null) =>
+        PostAsync<IndexOptions>("/api/workspace/indexing", (object?)options ?? new { }, default);
+
     public Task<List<FolderGroup>> GetDirectoriesAsync(CancellationToken ct = default) => GetAsync<List<FolderGroup>>("/api/directories", ct);
     public Task<List<RootFolder>> GetRootsAsync(CancellationToken ct = default) => GetAsync<List<RootFolder>>("/api/roots", ct);
     public Task<IndexState> GetStatusAsync(CancellationToken ct = default) => GetAsync<IndexState>("/api/status", ct);

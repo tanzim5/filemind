@@ -22,6 +22,7 @@ from . import names as names_mod
 from . import commit as commit_mod
 from . import db, embedder, extract, indexer, media_meta
 from . import understand as understand_mod
+from . import workspace
 from . import voice_stream
 from . import suggest as suggest_mod
 from . import tags as tags_mod
@@ -136,6 +137,35 @@ def known_folders():
                 out.append({"label": label, "path": str(p)})
                 break
     return out
+
+
+@app.post("/api/workspace/files")
+def workspace_files(body: dict = Body(...)):
+    # Only resolve existing indexed items, never open arbitrary paths from a client.
+    ids = list(dict.fromkeys(int(i) for i in body.get("ids", [])[:200]))
+    rows = {r["id"]: _file_dict(r) for r in db.conn().execute(
+        f"SELECT * FROM files WHERE status='done' AND id IN ({','.join('?' for _ in ids) or 'NULL'})", ids)}
+    return {"files": [rows[i] for i in ids if i in rows]}
+
+
+@app.post("/api/workspace/transcripts")
+def transcript_matches(body: dict = Body(...)):
+    hits = []
+    for fid, start, end, text in transcribe_mod.matches(str(body.get("q", ""))):
+        row = db.conn().execute("SELECT * FROM files WHERE id=? AND status='done'", (fid,)).fetchone()
+        if row:
+            hits.append(dict(file_id=fid, start=start, end=end, text=text, file=_file_dict(row)))
+    return {"moments": hits}
+
+
+@app.post("/api/workspace/groups")
+def workspace_groups():
+    return workspace.groups(db.conn())
+
+
+@app.post("/api/workspace/indexing")
+def workspace_indexing(body: dict = Body(...)):
+    return indexer.configure_workspace(body)
 
 
 @app.get("/api/directories")
@@ -318,6 +348,16 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
              "label": "COALESCE((SELECT CASE label WHEN 'red' THEN 1 WHEN 'orange' THEN 2 WHEN 'yellow' THEN 3 WHEN 'green' THEN 4 "
                       "WHEN 'blue' THEN 5 WHEN 'purple' THEN 6 ELSE 7 END FROM file_labels WHERE file_id=f.id), 9), f.mtime DESC"}.get(sort, "f.mtime DESC")
     c = db.conn()
+    # Most pages need no post-processing. Limit before materialising names, palettes or vectors.
+    if limit >= 0 and offset >= 0 and smart_members is None and not (discover or source or pattern or color or near or sort == "color"):
+        scope = " FROM files f WHERE " + " AND ".join(where)
+        ordered = scope + " ORDER BY " + order + ", f.id"
+        if ids_only:
+            return {"ids": [r[0] for r in c.execute("SELECT f.id" + ordered, args)]}
+        total = c.execute("SELECT COUNT(*)" + scope, args).fetchone()[0]
+        page = c.execute("SELECT f.*, (SELECT new_name FROM proposed_names WHERE file_id=f.id) AS proposed"
+                         + ordered + " LIMIT ? OFFSET ?", [*args, max(0, limit), max(0, offset)])
+        return {"total": total, "files": [dict(_file_dict(r), proposed=r["proposed"]) for r in page]}
     base = c.execute(f"SELECT f.id, f.name, f.path, f.width, f.height, f.dom, f.pal FROM files f WHERE {' AND '.join(where)} ORDER BY {order}", args).fetchall()
     meta = {r["id"]: r for r in base}
     ids = [r["id"] for r in base]
@@ -328,7 +368,7 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
         ids = [i for i in ids if i in discovered]
     # filters that are computed (file-name source / pattern, colour) are applied here
     if source:
-        ids = [i for i in ids if (names_mod.source_of_row(meta[i]) or "none") == source]
+        ids = [i for i in ids if _source_matches(meta[i], source)]
     if pattern:
         ids = [i for i in ids if names_mod.source_of_row(meta[i]) is None and names_mod.signature(meta[i]["name"]) == pattern]
     if color:
@@ -809,6 +849,14 @@ def _when(r):
     return taken if taken and taken > 0 else r["mtime"]
 
 
+_GENERATORS = {k for k, *_ in names_mod.RULES} - {"whatsapp", "camera", "screenshot", "creation"}
+
+
+def _source_matches(r, source):
+    detected = names_mod.source_of_row(r) or "none"
+    return detected not in _GENERATORS if source == "non_generated" else detected == source
+
+
 def _search_filter(body):
     """Keep semantic results inside the same exact filters used by the library view."""
     color, source, project = body.get("color"), body.get("source"), body.get("project")
@@ -867,7 +915,7 @@ def _search_filter(body):
                 return False
         if color and colors_mod.shares(r["pal"]).get(color, 0) < colors_mod.MIN_SHARE:
             return False
-        if source and (names_mod.source_of_row(r) or "none") != source:
+        if source and not _source_matches(r, source):
             return False
         return members is None or r["id"] in members
     return keep
