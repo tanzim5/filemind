@@ -21,7 +21,9 @@ public sealed partial class DiscoverPage : Page
     {
         InitializeComponent();
         KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
-        Loaded += async (_, _) => { App.Window?.SetTitle("Discover"); App.Window?.SetActions(null); await LoadAsync(); };
+        var spaces = new Button { Content = "Spaces", Style = Ui.Style("GlassButton"), Padding = new Thickness(14, 4, 14, 4), CornerRadius = new CornerRadius(7) };
+        spaces.Click += (_, _) => App.Window?.ShowPage("spaces");
+        Loaded += async (_, _) => { App.Window?.SetTitle("Discover"); App.Window?.SetActions(spaces); await LoadAsync(); };
         Unloaded += (_, _) => _cts.Cancel();
     }
 

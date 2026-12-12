@@ -83,15 +83,6 @@
               <local:WrapPanel x:Name="MoodChips" Columns="2" Spacing="6"/>
             </StackPanel>
 
-            <StackPanel x:Name="SecSpaces" Spacing="8">
-              <Grid>
-                <TextBlock Text="Spaces" Style="{StaticResource SectionLabel}" VerticalAlignment="Center"/>
-                <Button Style="{StaticResource GlassButton}" HorizontalAlignment="Right" Padding="6,1" CornerRadius="4" Click="NewSpace_Click" ToolTipService.ToolTip="New space">
-                  <local:LineIcon Kind="plus" Size="11"/></Button>
-              </Grid>
-              <StackPanel x:Name="SpaceList" Spacing="2"/>
-            </StackPanel>
-
             <StackPanel x:Name="SecDetails" Spacing="8">
               <TextBlock Text="Refine" Style="{StaticResource SectionLabel}"/>
               <StackPanel x:Name="RefineGroups" Spacing="10"/>

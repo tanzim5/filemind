@@ -39,11 +39,11 @@ that runs on your own machine. Type what you remember ("red logo on black", "a m
 - **Automatic tags and colours** on every file. Filter by colour, type, source tool, date or size.
 - **Quick search from anywhere.** Press **Ctrl+Shift+Space** for a launcher with results, a preview and file details.
 - **Favourites and colour labels.** Star files, or give them a Finder-style colour label (red to grey) from the right-click menu, then filter or sort by label. A small dot on the tile shows it.
-- **A sidebar you can fold.** Click the heading of Labels, Spaces, Sources, Refine or any filter group to fold it away; File Mind remembers. Spaces shows five at first, with the rest one click away. Settings > Sidebar order lets you put the sections in any order you like.
+- **Folders.** Open Folders under Library to browse indexed locations by name, path and file count. Choose one to see its files in the Library. Ctrl+1 through Ctrl+4 open Library, Folders, Discover and Duplicates in order.
 
 ### 🧭 Explore your library
 - **Discover** visual themes (architecture, products, illustrations…) or start from a suggested question.
-- **Spaces.** Group files into collections. *Live* spaces keep matching files added later; *snapshots* stay fixed. **Auto-group** suggests named collections for you to review.
+- **Discover > Spaces.** Group files into collections. *Live* spaces keep matching files added later; *snapshots* stay fixed. **Auto-group** suggests named collections for you to review.
 - **Review duplicates**: byte-identical copies and visually similar matches. The last scan is remembered, so the page opens instantly; Scan again only re-reads files that changed. Nothing is deleted for you.
 - **Image sequences as one clip.** A folder of numbered frames (`render_0001.png`… PNG, JPG, TIFF, EXR, DPX, TGA) shows as one item with its frame count, searchable by a few sample frames and playable as a video with a speed menu. Delete, copy and move act on every frame.
 - **Hide small pictures.** Settings > Library can leave out anything under 256 to 1080 px. Nothing is deleted.

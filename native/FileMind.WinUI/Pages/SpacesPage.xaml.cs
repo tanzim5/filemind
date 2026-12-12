@@ -50,7 +50,6 @@ public sealed partial class SpacesPage : Page
             foreach (var p in spaces) Cards.Children.Add(Card(p.Name, p.Count, p.Cover.Take(3).Select(c => c.Id).ToList(), LibraryPage.SpaceRing(p.Id), () => Open(p)));
             Cards.Children.Add(NewTile());
             App.Window?.SetTitle("Spaces", spaces.Count.ToString("N0"));
-            App.Window?.SetCount("spaces", spaces.Count > 0 ? spaces.Count.ToString("N0") : "");
             Note.Text = spaces.Count == 0 ? "Spaces are collections. Select files in the Library and add them to a space, or let File Mind suggest some." : "";
         }
         catch (OperationCanceledException) { }
