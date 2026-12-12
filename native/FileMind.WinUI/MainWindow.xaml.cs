@@ -255,8 +255,8 @@ public sealed partial class MainWindow : Window
             Root.KeyboardAccelerators.Add(a);
         }
         Add(Windows.System.VirtualKey.Number1, "library");
-        Add(Windows.System.VirtualKey.Number2, "discover");
-        Add(Windows.System.VirtualKey.Number3, "spaces");
+        Add(Windows.System.VirtualKey.Number2, "folders");
+        Add(Windows.System.VirtualKey.Number3, "discover");
         Add(Windows.System.VirtualKey.Number4, "duplicates");
         Add(Windows.System.VirtualKey.K, "quick");
         Add((Windows.System.VirtualKey)188, "settings"); // Ctrl+,
@@ -306,6 +306,7 @@ public sealed partial class MainWindow : Window
                 if (ContentFrame.Content is not Pages.LibraryPage) ContentFrame.Navigate(typeof(Pages.LibraryPage));
                 Pages.LibraryPage.Current?.Present(place.Library, place.Scroll);
                 break;
+            case "folders": ContentFrame.Navigate(typeof(Pages.FoldersPage)); break;
             case "discover": ContentFrame.Navigate(typeof(Pages.DiscoverPage)); break;
             case "spaces": ContentFrame.Navigate(typeof(Pages.SpacesPage)); break;
             case "duplicates": ContentFrame.Navigate(typeof(Pages.DuplicatesPage)); break;
@@ -344,7 +345,7 @@ public sealed partial class MainWindow : Window
 
     private void SyncRail(Type page)
     {
-        var tag = page == typeof(Pages.LibraryPage) ? "library" : page == typeof(Pages.DiscoverPage) ? "discover" : page == typeof(Pages.SpacesPage) ? "spaces" : page == typeof(Pages.DuplicatesPage) ? "duplicates" : null;
+        var tag = page == typeof(Pages.LibraryPage) ? "library" : page == typeof(Pages.FoldersPage) ? "folders" : page == typeof(Pages.DiscoverPage) ? "discover" : page == typeof(Pages.SpacesPage) ? "spaces" : page == typeof(Pages.DuplicatesPage) ? "duplicates" : null;
         if (tag is null || tag == _current) return;
         _current = tag;
         MarkNav(tag);
@@ -380,7 +381,6 @@ public sealed partial class MainWindow : Window
                 QueueTitleRegions();
                 Select("library");
                 SetCount("library", snap.Total > 0 ? snap.Total.ToString("N0") : "");
-                SetCount("spaces", snap.Spaces > 0 ? snap.Spaces.ToString("N0") : "");
                 BootClock.Mark("snapshot");
             }
             else SetupFrame.Visibility = Visibility.Visible;
@@ -558,7 +558,7 @@ public sealed partial class MainWindow : Window
         switch (tag)
         {
             case "library": ShowLibraryPage(); break;
-            case "discover" or "spaces" or "duplicates": Go(new Place(tag)); break;
+            case "folders" or "discover" or "spaces" or "duplicates": Go(new Place(tag)); break;
             case "settings": OpenSettings(); break;
             case "quick": App.Launcher?.Toggle(); break;
         }
@@ -566,6 +566,7 @@ public sealed partial class MainWindow : Window
 
     private void MarkNav(string tag)
     {
+        if (tag == "spaces") tag = "discover";
         foreach (var item in Nav.MenuItems.OfType<NavigationViewItem>())
             if ((string)item.Tag == tag) { if (!ReferenceEquals(Nav.SelectedItem, item)) Nav.SelectedItem = item; return; }
     }
@@ -578,7 +579,7 @@ public sealed partial class MainWindow : Window
     private string _current = "library";
 
     private static readonly (string Key, string Label)[] Destinations =
-        [("library", "Library"), ("discover", "Discover"), ("spaces", "Spaces"), ("duplicates", "Duplicates")];
+        [("library", "Library"), ("folders", "Folders"), ("discover", "Discover"), ("duplicates", "Duplicates")];
 
     private readonly Dictionary<string, TextBlock> _counts = [];
 
@@ -586,7 +587,7 @@ public sealed partial class MainWindow : Window
     public void BuildRail()
     {
         Nav.MenuItems.Clear(); _counts.Clear();
-        var glyphs = new Dictionary<string, string> { ["library"] = "", ["discover"] = "", ["spaces"] = "", ["duplicates"] = "" };
+        var glyphs = new Dictionary<string, string> { ["library"] = "", ["discover"] = "", ["folders"] = "", ["duplicates"] = "" };
         foreach (var (key, label) in Destinations)
         {
             var row = new Grid { ColumnSpacing = 8 };
@@ -614,8 +615,8 @@ public sealed partial class MainWindow : Window
             if (api is null) return;
             var stats = await api.GetStatsAsync();
             SetCount("library", stats.Total > 0 ? stats.Total.ToString("N0") : "");
-            var spaces = await api.GetProjectsAsync();
-            SetCount("spaces", spaces.Count > 0 ? spaces.Count.ToString("N0") : "");
+            var folders = await api.GetRootsAsync();
+            SetCount("folders", folders.Count.ToString("N0"));
         }
         catch (Exception ex) { FileMind.Core.Diag.Log("MainWindow.counts", ex); }
     }
@@ -630,7 +631,7 @@ public sealed partial class MainWindow : Window
         {
             // Screenshot helper: land on another page, with the Library already built behind it.
             var dev = Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE");
-            if (!_devPageDone && dev is "discover" or "spaces" or "duplicates")
+            if (!_devPageDone && dev is "folders" or "discover" or "spaces" or "duplicates")
             {
                 _devPageDone = true;
                 _ = Pages.LibraryPage.Current?.PrimeAsync();

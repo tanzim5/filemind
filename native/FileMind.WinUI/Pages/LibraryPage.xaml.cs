@@ -113,15 +113,13 @@ public sealed partial class LibraryPage : Page
     public static LibraryPage? Current { get; private set; }
 
     /// <summary>Puts the sidebar sections in the order chosen in Settings and hides those switched off.</summary>
-    // One deliberate order, most useful first: what kind of file, your own tags, your spaces, where it came from,
-    // the hard facts (Refine), how it looks, and finally the folders.
     public void ApplySections()
     {
         SectionStack.Children.Clear();
         _filtersStack.Children.Clear();
         var byKey = new Dictionary<string, UIElement>
         {
-            ["types"] = SecTypes, ["spaces"] = SecSpaces, ["sources"] = SecSources,
+            ["types"] = SecTypes, ["sources"] = SecSources,
             ["refine"] = SecDetails, ["colours"] = SecColours, ["moods"] = SecMoods, ["folders"] = SecFolders,
         };
         // The slim sidebar keeps what you reach for all the time; the detailed filters live in the Filters panel.
@@ -168,7 +166,7 @@ public sealed partial class LibraryPage : Page
 
     private static readonly (string Key, string Name)[] BarSections =
     [
-        ("types", "File types"), ("sources", "Sources"), ("spaces", "Spaces"),
+        ("types", "File types"), ("sources", "Sources"),
     ];
 
     /// <summary>The order chosen in Settings; sections it doesn't mention keep their default place after it.</summary>
@@ -248,7 +246,7 @@ public sealed partial class LibraryPage : Page
     public LibraryPage()
     {
         InitializeComponent();
-        foreach (var (sec, key) in new (StackPanel, string)[] { (SecLabels, "labels"), (SecSpaces, "spaces"), (SecSources, "sources"), (SecDetails, "refine"),
+        foreach (var (sec, key) in new (StackPanel, string)[] { (SecLabels, "labels"), (SecSources, "sources"), (SecDetails, "refine"),
                                                                (SecColours, "colours"), (SecMoods, "moods"), (SecFolders, "folders") })
             MakeCollapsible(sec, key);
         Current = this;
@@ -396,6 +394,7 @@ public sealed partial class LibraryPage : Page
             var projects = Api.GetProjectsAsync(); var tags = Api.GetTagsAsync(); var labels = Api.GetLabelsAsync();
             await Task.WhenAll(stats, roots, colors, moods, projects, tags, labels);
             _stats = stats.Result; _roots = roots.Result; _colors = colors.Result; _moods = moods.Result;
+            App.Window?.SetCount("folders", _roots.Count.ToString("N0"));
             _projects = projects.Result; _tagList = tags.Result.Tags; _labelList = labels.Result.Labels;
         }
         catch (Exception ex) { FileMind.Core.Diag.Log("Library.panels", ex); }
@@ -984,7 +983,9 @@ public sealed partial class LibraryPage : Page
         Layout.Target = Settings.TileSize; Layout.Gap = Settings.TileGap;
     }
 
-    private async void AddFolder_Click(object sender, RoutedEventArgs e)
+    private async void AddFolder_Click(object sender, RoutedEventArgs e) => await AddFolderAsync();
+
+    internal async Task AddFolderAsync()
     {
         var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary };
         picker.FileTypeFilter.Add("*");
@@ -996,10 +997,10 @@ public sealed partial class LibraryPage : Page
             await Api.AddRootAsync(folder.Path);
             _wasIndexing = true;
             await RefreshFacetsAsync();
-            await ReloadAsync();
-            ShowToast("Reading that folder now.");
+            if (IsLoaded) { await ReloadAsync(); ShowToast("Reading that folder now."); }
+            else _shownKey = "";
         }
-        catch (Exception ex) { ShowEmpty("Couldn't add that folder", ex.Message, false); }
+        catch (Exception ex) { if (!IsLoaded) throw; ShowEmpty("Couldn't add that folder", ex.Message, false); }
     }
 
     // ------------------------------------------------------------------ filter panel
@@ -1117,39 +1118,16 @@ public sealed partial class LibraryPage : Page
         SourceChips.ItemsSource = srcChips;
     }
 
-    private void BuildSpaceList()
-    {
-        SpaceList.Children.Clear();
-        var shownSpaces = _projects.OrderByDescending(p => p.Id == _q.Project).Take(_sideRows).ToList();
-        var hiddenSpaces = _projects.Count - shownSpaces.Count;
-        foreach (var p in shownSpaces)
-        {
-            var sp = p;
-            SpaceList.Children.Add(SpaceRow(sp.Name, SpaceRing(sp.Id), sp.Count.ToString("N0"), _q.Project == sp.Id, () => GoAsync(() => { _q.Project = _q.Project == sp.Id ? null : sp.Id; _title = ""; })));
-        }
-        if (hiddenSpaces > 0)
-        {
-            var more = new HyperlinkButton { Padding = new Thickness(8, 2, 8, 2), FontSize = 12, Content = $"+{hiddenSpaces:N0} more" };
-            var rest = new StackPanel { Spacing = 2, Width = 240 };
-            foreach (var sp in _projects.Except(shownSpaces)) rest.Children.Add(SpaceRow(sp.Name, SpaceRing(sp.Id), sp.Count.ToString("N0"), _q.Project == sp.Id, () => GoAsync(() => { _q.Project = _q.Project == sp.Id ? null : sp.Id; _title = ""; })));
-            var flyout = new Flyout { Content = new ScrollViewer { Content = rest, MaxHeight = 450 } };
-            more.Click += (_, _) => flyout.ShowAt(more);
-            SpaceList.Children.Add(more);
-        }
-        SpaceList.Children.Add(SpaceRow("Unsorted", null, null, _q.Unassigned, () => GoAsync(() => { _q.Unassigned = !_q.Unassigned; _title = ""; })));
-
-    }
-
     private void FitSidebar(bool reset)
     {
         if (SideScroll.ViewportHeight <= 0 || SectionStack.ActualHeight <= 0) return;
-        if (reset && _sideRows < 3) { _sideRows = 3; BuildSourceChips(); BuildSpaceList(); }
+        if (reset && _sideRows < 3) { _sideRows = 3; BuildSourceChips(); }
         for (var i = 0; i < 3; i++)
         {
             SectionStack.UpdateLayout();
             if (SectionStack.ActualHeight <= SideScroll.ViewportHeight + 1 || _sideRows <= 1) break;
             _sideRows--;
-            BuildSourceChips(); BuildSpaceList();
+            BuildSourceChips();
         }
     }
 
@@ -1160,7 +1138,7 @@ public sealed partial class LibraryPage : Page
         {
             RebuildTags();
             SortText.Text = SortNames.GetValueOrDefault(_q.Sort, "Newest");
-            
+
             // types
             int Kind(string k) => _stats.Kinds.GetValueOrDefault(k);
             var types = new List<FrameworkElement>
@@ -1197,7 +1175,7 @@ public sealed partial class LibraryPage : Page
 
             BuildSourceChips();
 
-            BuildSpaceList();
+
             DispatcherQueue.TryEnqueue(() => FitSidebar(false));
 
             // spaces picker in the action bar
@@ -1271,29 +1249,6 @@ public sealed partial class LibraryPage : Page
 
     private static readonly string[] RingColours = ["#F2552C", "#3B82F6", "#22A559", "#8B5CF6", "#F59E0B", "#EC4899", "#14B8A6", "#64748B"];
     internal static string SpaceRing(int id) => RingColours[Math.Abs(id) % RingColours.Length];
-
-    /// <summary>One space in the sidebar: a small coloured ring, the name, a quiet count. Clicking opens it in the Library.</summary>
-    private ToggleButton SpaceRow(string name, string? ring, string? count, bool on, Func<Task> click)
-    {
-        var row = new Grid { ColumnSpacing = 10 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var dot = new Border { Width = 12, Height = 12, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(2), VerticalAlignment = VerticalAlignment.Center };
-        if (ring is null) { dot.BorderBrush = Ui.Brush("GlassTextTertiaryBrush"); dot.BorderThickness = new Thickness(1.5); }
-        else dot.BorderBrush = Brush(ring);
-        row.Children.Add(dot);
-        var label = new TextBlock { Text = name, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-        Grid.SetColumn(label, 1); row.Children.Add(label);
-        if (count is not null)
-        {
-            var ct = new TextBlock { Text = count, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextTertiaryBrush") };
-            Grid.SetColumn(ct, 2); row.Children.Add(ct);
-        }
-        var b = new ToggleButton { Style = Ui.Style("RailItem"), Content = row, IsChecked = on, MinHeight = 30, Height = 30 };
-        b.Click += async (_, _) => await click();
-        return b;
-    }
 
     private void RebuildActiveChips()
     {
@@ -2086,14 +2041,6 @@ public sealed partial class LibraryPage : Page
         var name = await PromptAsync("New space", "Name this space");
         if (name is null) return;
         try { await Api.CreateProjectAsync(name, _sel); ShowToast($"Made “{name}”."); ClearSelection(); await RefreshFacetsAsync(); }
-        catch (Exception ex) { ShowToast(ex.Message); }
-    }
-
-    private async void NewSpace_Click(object sender, RoutedEventArgs e)
-    {
-        var name = await PromptAsync("New space", "Name this space");
-        if (name is null) return;
-        try { await Api.CreateProjectAsync(name, _sel); await RefreshFacetsAsync(); }
         catch (Exception ex) { ShowToast(ex.Message); }
     }
 
