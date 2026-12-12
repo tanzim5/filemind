@@ -572,7 +572,7 @@ public sealed partial class MainWindow : Window
         {
             var selected = (string)item.Tag == tag;
             if (item.Icon is FontIcon icon)
-                icon.Foreground = (Brush)Application.Current.Resources[selected ? "AccentBrush" : "GlassTextSecondaryBrush"];
+                icon.Opacity = selected ? 1 : 0.85;
             if (selected && !ReferenceEquals(Nav.SelectedItem, item)) Nav.SelectedItem = item;
         }
     }
@@ -622,8 +622,8 @@ public sealed partial class MainWindow : Window
             var count = new TextBlock { Text = previous.GetValueOrDefault(key, ""), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)Application.Current.Resources["GlassTextTertiaryBrush"] };
             Grid.SetColumn(count, 1); row.Children.Add(count);
             _counts[key] = count;
-            var icon = new FontIcon { Glyph = glyphs[key], FontSize = 15, Foreground = (Brush)Application.Current.Resources[key == _current ? "AccentBrush" : "GlassTextSecondaryBrush"] };
-            Nav.MenuItems.Add(new NavigationViewItem { Tag = key, Content = row, Icon = icon });
+            var icon = new FontIcon { Glyph = glyphs[key], FontSize = 16, Foreground = (Brush)Application.Current.Resources["AccentBrush"] };
+            Nav.MenuItems.Add(new NavigationViewItem { Tag = key, Content = row, Icon = icon, MinHeight = 32, Height = 32 });
         }
         MarkNav(_current);
     }

@@ -123,10 +123,10 @@ public sealed partial class LibraryPage : Page
         _filtersStack.Children.Clear();
         var byKey = new Dictionary<string, UIElement>
         {
-            ["types"] = SecTypes, ["sources"] = SecSources,
+            ["types"] = SecTypes, ["sources"] = SecSources, ["palette"] = QuickColours,
             ["refine"] = SecDetails, ["colours"] = SecColours, ["moods"] = SecMoods, ["folders"] = SecFolders,
         };
-        // The slim sidebar keeps what you reach for all the time; the detailed filters live in the Filters panel.
+        // Colour shortcuts share the same query as the full palette in Filters.
         foreach (var key in OrderedSectionKeys())
         {
             byKey[key].Visibility = Visibility.Visible;
@@ -149,9 +149,9 @@ public sealed partial class LibraryPage : Page
         }
         SecLabels.Visibility = Visibility.Visible;
         _filtersStack.Children.Add(SecLabels);
+        DispatcherQueue.TryEnqueue(() => FitSidebar(true));
     }
 
-    /// <summary>The older layout: every section in the left sidebar, no Filters button.</summary>
 
     // The detailed filters (Refine, Colours, Looks & moods, Folders) open from the Filters button in the toolbar.
     private readonly StackPanel _filtersStack = new() { Spacing = 18, Padding = new Thickness(4, 4, 8, 8), Width = 340 };
@@ -170,7 +170,7 @@ public sealed partial class LibraryPage : Page
 
     private static readonly (string Key, string Name)[] BarSections =
     [
-        ("types", "File types"), ("sources", "Sources"),
+        ("types", "File types"), ("sources", "Sources"), ("palette", "Colours"),
     ];
 
     /// <summary>The order chosen in Settings; sections it doesn't mention keep their default place after it.</summary>
@@ -250,11 +250,17 @@ public sealed partial class LibraryPage : Page
     public LibraryPage()
     {
         InitializeComponent();
-        foreach (var (sec, key) in new (StackPanel, string)[] { (SecLabels, "labels"), (SecSources, "sources"), (SecDetails, "refine"),
+        foreach (var (sec, key) in new (StackPanel, string)[] { (SecLabels, "labels"), (SecSources, "sources"), (QuickColours, "palette"), (SecDetails, "refine"),
                                                                (SecColours, "colours"), (SecMoods, "moods"), (SecFolders, "folders") })
             MakeCollapsible(sec, key);
         Current = this;
         KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
+        foreach (var section in new[] { SecSources, QuickColours })
+        {
+            var expander = (Expander)section.Children[0];
+            expander.Expanding += (_, _) => DispatcherQueue.TryEnqueue(() => FitSidebar(true));
+            expander.Collapsed += (_, _) => DispatcherQueue.TryEnqueue(() => FitSidebar(true));
+        }
         SideScroll.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(() => FitSidebar(true));
         BuildFiltersFlyout();
         ApplySections();
@@ -1030,15 +1036,15 @@ public sealed partial class LibraryPage : Page
         // A cell of a two-column grid: dot and name on the left, the count on the right, all inside one equal-width chip.
         tooltip ??= text;
         text = Short(text);
-        var row = new Grid { ColumnSpacing = 5, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Center };
+        var row = new Grid { ColumnSpacing = compact ? 3 : 5, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Center };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = dot is null ? new GridLength(0) : GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         if (dot is not null) row.Children.Add(new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = Brush(dot), VerticalAlignment = VerticalAlignment.Center });
-        var label = new TextBlock { Text = text, FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1, TextWrapping = TextWrapping.NoWrap, VerticalAlignment = VerticalAlignment.Center };
+        var label = new TextBlock { Text = text, FontSize = compact ? 12 : 12.5, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1, TextWrapping = TextWrapping.NoWrap, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(label, 1); row.Children.Add(label);
         if (count is { } n) { var ct = new TextBlock { Text = n.ToString("N0"), FontSize = 11, Foreground = Ui.Brush("GlassTextTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right }; Grid.SetColumn(ct, 2); row.Children.Add(ct); }
-        var b = new ToggleButton { Content = row, IsChecked = on, Style = Ui.Style("GlassChip"), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(8, 0, 8, 0), MinHeight = 28, Height = 28, CornerRadius = new CornerRadius(6) };
+        var b = new ToggleButton { Content = row, IsChecked = on, Style = Ui.Style("GlassChip"), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = compact ? new Thickness(5, 0, 5, 0) : new Thickness(8, 0, 8, 0), MinHeight = 28, Height = 28, CornerRadius = new CornerRadius(6) };
         b.Click += async (_, _) => await click();
         ToolTipService.SetToolTip(b, tooltip);
         return b;
@@ -1099,10 +1105,10 @@ public sealed partial class LibraryPage : Page
     private FrameworkElement TypeTile(string label, string icon, bool on, string kind, int count)
     {
         var col = new StackPanel { Spacing = 3, HorizontalAlignment = HorizontalAlignment.Center };
-        col.Children.Add(new LineIcon { Kind = icon, Size = 18, HorizontalAlignment = HorizontalAlignment.Center });
+        col.Children.Add(new LineIcon { Kind = icon, Size = 16, HorizontalAlignment = HorizontalAlignment.Center });
         col.Children.Add(new TextBlock { Text = label, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center });
         col.Children.Add(new TextBlock { Text = count.ToString("N0"), FontSize = 10.5, Opacity = 0.55, HorizontalAlignment = HorizontalAlignment.Center });
-        var b = new ToggleButton { Content = col, IsChecked = on, Style = Ui.Style("GlassChip"), HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(4, 8, 4, 7), CornerRadius = new CornerRadius(7) };
+        var b = new ToggleButton { Content = col, IsChecked = on, Style = Ui.Style("GlassChip"), HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(4, 6, 4, 5), CornerRadius = new CornerRadius(7) };
         b.Click += async (_, _) => await SetKind(kind);
         return b;
     }
@@ -1123,7 +1129,7 @@ public sealed partial class LibraryPage : Page
         var srcAll = _sources.Where(x => x.Count > 0 || _q.Source == x.Key).OrderByDescending(x => x.Key == _q.Source).ThenByDescending(x => x.Count).ToList();
         var srcShown = srcAll.Take(_sideRows * 2).ToList();
         var srcChips = srcShown.Select(x =>
-            Chip(x.Label, _q.Source == x.Key, () => GoAsync(() => { _q.Source = _q.Source == x.Key ? null : x.Key; _title = ""; }), x.Color, x.Count, x.Label)).ToList();
+            Chip(x.Label, _q.Source == x.Key, () => GoAsync(() => { _q.Source = _q.Source == x.Key ? null : x.Key; _title = ""; }), x.Color, x.Count, x.Label, compact: true)).ToList();
         if (srcAll.Count > srcShown.Count)
         {
             var more = new HyperlinkButton { Content = $"+{srcAll.Count - srcShown.Count} more", FontSize = 12, Padding = new Thickness(6, 4, 6, 4) };
@@ -1150,7 +1156,12 @@ public sealed partial class LibraryPage : Page
     private void FitSidebar(bool reset)
     {
         if (SideScroll.ViewportHeight <= 0 || SectionStack.ActualHeight <= 0) return;
+        // Filters always retains the full palette, even on short displays.
         if (reset && _sideRows < 3) { _sideRows = 3; BuildSourceChips(); }
+        QuickColours.Visibility = Visibility.Visible;
+        SectionStack.UpdateLayout();
+        if (SectionStack.ActualHeight > SideScroll.ViewportHeight + 1)
+            QuickColours.Visibility = Visibility.Collapsed;
         for (var i = 0; i < 3; i++)
         {
             SectionStack.UpdateLayout();
@@ -1183,22 +1194,14 @@ public sealed partial class LibraryPage : Page
 
             // colours: three rows of swatches (the last is a free colour picker). Hover changes nothing in size or layout.
             var shown = _colors.Where(c => c.Count > 0 || _q.Color == c.Key).ToList();
-            var swatches = shown.Select(c =>
-            {
-                var selected = _q.Color == c.Key;
-                var dot = new Border
-                {
-                    Width = 20, Height = 20, CornerRadius = new CornerRadius(5), Background = Brush(c.Swatch), HorizontalAlignment = HorizontalAlignment.Center,
-                    BorderThickness = new Thickness(2), BorderBrush = selected ? Ui.Brush("AccentBrush") : Ui.Brush("GlassStrokeBrush"),
-                };
-                ToolTipService.SetToolTip(dot, $"{c.Label} · {c.Count:N0}");
-                dot.PointerEntered += (_, _) => { if (_q.Color != c.Key) dot.BorderBrush = Ui.Brush("GlassTextSecondaryBrush"); };
-                dot.PointerExited += (_, _) => { if (_q.Color != c.Key) dot.BorderBrush = Ui.Brush("GlassStrokeBrush"); };
-                dot.Tapped += async (_, _) => await GoAsync(() => { _q.Color = _q.Color == c.Key ? null : c.Key; _q.Near = null; });
-                return (FrameworkElement)dot;
-            }).ToList();
+            var swatches = shown.Select(ColourButton).ToList();
             swatches.Add(CustomColourSwatch());
             ColorDots.ItemsSource = swatches;
+
+            // Keep the hue order stable across searches. The full set remains in Filters.
+            var quick = shown.Where(c => QuickHues.Contains(c.Key)).Select(ColourButton).ToList();
+            quick.Add(CustomColourSwatch());
+            QuickDots.ItemsSource = quick;
 
             MoodChips.ItemsSource = _moods.Select(m => MoodChip(m, _tags.Any(t => t.Query == m.Query))).ToList();
 
@@ -1249,30 +1252,63 @@ public sealed partial class LibraryPage : Page
         finally { _syncing = false; }
     }
 
+    private static readonly HashSet<string> QuickHues =
+        ["red", "orange", "yellow", "green", "teal", "cyan", "blue", "navy",
+         "purple", "magenta", "pink", "brown", "white", "grey", "black"];
+
+    private static Button SwatchButton(string name, Microsoft.UI.Xaml.Media.Brush fill, bool selected)
+    {
+        var button = new Button
+        {
+            Width = 24, Height = 24, MinWidth = 0, MinHeight = 0, Style = Ui.Style("GlassButton"),
+            Padding = new Thickness(0), CornerRadius = new CornerRadius(6),
+            Background = fill, HorizontalAlignment = HorizontalAlignment.Center,
+            BorderThickness = new Thickness(selected ? 2 : 1),
+            BorderBrush = Ui.Brush(selected ? "AccentBrush" : "GlassStrokeBrush")
+        };
+        AutomationProperties.SetName(button, selected ? $"{name}, selected" : name);
+        ToolTipService.SetToolTip(button, name);
+        return button;
+    }
+
+    private FrameworkElement ColourButton(ColorSwatch colour)
+    {
+        var selected = _q.Color == colour.Key;
+        var button = SwatchButton($"{colour.Label} · {colour.Count:N0}", Brush(colour.Swatch), selected);
+        if (selected)
+            button.Content = new Border { Width = 10, Height = 10, CornerRadius = new CornerRadius(5),
+                Background = new SolidColorBrush(Microsoft.UI.Colors.White),
+                BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Black), BorderThickness = new Thickness(1) };
+        button.Click += async (_, _) => await GoAsync(() =>
+        {
+            _q.Color = _q.Color == colour.Key ? null : colour.Key;
+            _q.Near = null;
+        });
+        return button;
+    }
+
     /// <summary>The last swatch: a rainbow that opens a colour picker; the pick searches by "near this colour" like clicking the strip in the viewer.</summary>
     private FrameworkElement CustomColourSwatch()
     {
         var rainbow = new LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(1, 1) };
         var cols = new[] { "#FF3B30", "#FFB000", "#34C759", "#00C7BE", "#2D7BFF", "#AF52DE" };
         for (var i = 0; i < cols.Length; i++) rainbow.GradientStops.Add(new GradientStop { Color = Hex(cols[i]), Offset = i / (double)(cols.Length - 1) });
-        var picker = new ColorPicker { IsAlphaEnabled = false, IsMoreButtonVisible = false, IsColorSliderVisible = true, IsHexInputVisible = true, ColorSpectrumShape = ColorSpectrumShape.Ring };
-        var apply = new Button { Content = "Find this colour", Style = Ui.Style("GlassAccentButton"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 8, 0, 0) };
-        var panel = new StackPanel { Children = { picker, apply } };
-        var flyout = new Flyout { Content = panel, Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Right };
-        apply.Click += async (_, _) =>
+        var dot = SwatchButton("Pick any colour", rainbow, _q.Near is not null);
+        dot.Content = new LineIcon { Kind = "plus", Size = 13, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White) };
+        dot.Click += (_, _) =>
         {
-            flyout.Hide();
-            var c = picker.Color;
-            await GoAsync(() => { _q.Near = $"#{c.R:X2}{c.G:X2}{c.B:X2}"; _q.Color = null; });
+            var picker = new ColorPicker { IsAlphaEnabled = false, IsMoreButtonVisible = false, IsColorSliderVisible = true, IsHexInputVisible = true, ColorSpectrumShape = ColorSpectrumShape.Ring };
+            var apply = new Button { Content = "Find this colour", Style = Ui.Style("GlassAccentButton"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 8, 0, 0) };
+            var panel = new StackPanel { Children = { picker, apply } };
+            var flyout = new Flyout { Content = panel, Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Right };
+            apply.Click += async (_, _) =>
+            {
+                flyout.Hide();
+                var c = picker.Color;
+                await GoAsync(() => { _q.Near = $"#{c.R:X2}{c.G:X2}{c.B:X2}"; _q.Color = null; });
+            };
+            flyout.ShowAt(dot);
         };
-        var dot = new Border
-        {
-            Width = 20, Height = 20, CornerRadius = new CornerRadius(5), Background = rainbow, HorizontalAlignment = HorizontalAlignment.Center,
-            BorderThickness = new Thickness(2), BorderBrush = _q.Near is not null ? Ui.Brush("AccentBrush") : Ui.Brush("GlassStrokeBrush"),
-            Child = new LineIcon { Kind = "plus", Size = 10, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-        };
-        ToolTipService.SetToolTip(dot, "Pick any colour");
-        dot.Tapped += (_, _) => flyout.ShowAt(dot);
         return dot;
     }
 

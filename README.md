@@ -36,7 +36,7 @@ that runs on your own machine. Type what you remember ("red logo on black", "a m
 - **Search the way you remember.** "That red picture from about 2 weeks ago", "a pdf about taxes from around March", "something with a dog, last summer, probably on my desktop": vague times, colours beside other words and folder places rank matching files first instead of hiding the rest.
 - **Find moments.** Search inside videos and sounds and open the result at the matching time.
 - **More like this.** Keep following similar files, endlessly.
-- **Automatic tags and colours** on every file. Filter by colour, type, source tool, date or size.
+- **Automatic tags and colours** on every file. Choose a colour in the sidebar or open Filters for the full palette. On short windows the sidebar hides the colour shortcuts to keep navigation fixed. You can also filter by type, source tool, date or size.
 - **Quick search from anywhere.** Press **Ctrl+Shift+Space** for a launcher with results, a preview and file details.
 - **Favourites and colour labels.** Star files, or give them a Finder-style colour label (red to grey) from the right-click menu, then filter or sort by label. A small dot on the tile shows it.
 - **Folders.** Open Folders under Library to browse a thumbnail gallery of every directory with indexed files, including subfolders. Each card counts only files directly inside that directory. Choose one to search within it. Ctrl+1 through Ctrl+4 open Library, Folders, Discover and Duplicates in order.
