@@ -34,6 +34,7 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
 
     public Task<ModelStatus> GetModelAsync(CancellationToken ct = default) => GetAsync<ModelStatus>("/api/model", ct);
     public Task<ModelStatus> StartModelDownloadAsync(CancellationToken ct = default) => PostAsync<ModelStatus>("/api/model/download", null, ct);
+    public Task<List<FolderGroup>> GetDirectoriesAsync(CancellationToken ct = default) => GetAsync<List<FolderGroup>>("/api/directories", ct);
     public Task<List<RootFolder>> GetRootsAsync(CancellationToken ct = default) => GetAsync<List<RootFolder>>("/api/roots", ct);
     public Task<IndexState> GetStatusAsync(CancellationToken ct = default) => GetAsync<IndexState>("/api/status", ct);
     public Task<LibraryStats> GetStatsAsync(CancellationToken ct = default) => GetAsync<LibraryStats>("/api/stats", ct);
@@ -119,7 +120,8 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
         using var form = new MultipartFormDataContent();
         var bytes = new ByteArrayContent(await File.ReadAllBytesAsync(path, ct));
         form.Add(bytes, "file", Path.GetFileName(path));
-        using var response = await _http.PostAsync("/api/search/image?limit=200" + (query.Root is { } r ? $"&root={r}" : "")
+        using var response = await _http.PostAsync("/api/search/image?limit=200" + (query.DirectoryPath is { } pathFilter ? "&directory=" + Uri.EscapeDataString(pathFilter) : "")
+            + (query.Root is { } r ? $"&root={r}" : "")
             + (string.IsNullOrWhiteSpace(words) ? "" : "&text=" + Uri.EscapeDataString(words) + (textWeight is { } w ? "&text_weight=" + w.ToString(System.Globalization.CultureInfo.InvariantCulture) : "")), form, ct);
         return (await ReadAsync<SearchResult>(response, ct)).Files;
     }

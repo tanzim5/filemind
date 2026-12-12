@@ -138,6 +138,29 @@ def known_folders():
     return out
 
 
+@app.get("/api/directories")
+def directories():
+    """One card per actual parent directory. No filesystem walk or vector reads."""
+    where = _min_side_sql() or "1"
+    groups = {}
+    for row in db.conn().execute(
+            f"SELECT path, id, thumb, mtime FROM files f WHERE status='done' AND {where}"):
+        path = os.path.dirname(row["path"])
+        key = os.path.normcase(path)
+        if key not in groups:
+            groups[key] = {"path": path, "files": 0, "covers": []}
+        group = groups[key]
+        group["files"] += 1
+        if row["thumb"]:
+            covers = group["covers"]
+            covers.append((row["mtime"] or 0, row["id"]))
+            covers.sort(reverse=True)
+            del covers[3:]
+    for group in groups.values():
+        group["covers"] = [fid for _, fid in group["covers"]]
+    return sorted(groups.values(), key=lambda g: (-g["files"], g["path"].casefold()))
+
+
 @app.get("/api/roots")
 def roots():
     c = db.conn()
@@ -239,13 +262,17 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
           min_duration: float | None = None, max_duration: float | None = None,
           min_fps: float | None = None, aspect: str | None = None,
           codec: str | None = None, ids_only: bool = False, tag: str | None = None, label: str | None = None,
-          media: bool = False):
+          media: bool = False, directory: str | None = None):
     where, args = ["f.status='done'"], []      # only fully read files; never half-processed cards
     if media:                                   # the All page can show just pictures and videos
         where.append("f.kind IN ('image','video')")
     hide = _min_side_sql()
     if hide:
         where.append(hide)
+    if directory:
+        db.conn().create_function("parent_dir", 1, lambda p: os.path.normcase(os.path.dirname(p)), deterministic=True)
+        where.append("parent_dir(f.path)=?")
+        args.append(os.path.normcase(directory))
     if root:
         where.append("f.root_id=?"); args.append(root)
     if kind and kind != "all":
@@ -510,7 +537,7 @@ def tags_delete(name: str):
     return tags_list()
 
 
-_SCOPE_KEYS = ("root", "kind", "project", "unassigned", "color", "near", "source", "pattern", "discover", "tag", "label", "media")
+_SCOPE_KEYS = ("root", "directory", "kind", "project", "unassigned", "color", "near", "source", "pattern", "discover", "tag", "label", "media")
 
 
 @app.post("/api/facets")
@@ -558,7 +585,7 @@ def _smart_space_ids(pid: int) -> set[int] | None:
     if row is None:
         return None
     spec = json.loads(row["spec"])
-    params = {key: spec[key] for key in ("root", "kind", "color", "source", "after", "before",
+    params = {key: spec[key] for key in ("root", "directory", "kind", "color", "source", "after", "before",
                                         "min_size", "max_size", "min_width", "min_height",
                                         "min_pixels", "min_duration", "max_duration", "min_fps", "aspect", "codec") if spec.get(key) is not None}
     members = files(**params, ids_only=True)["ids"]
@@ -796,7 +823,8 @@ def _search_filter(body):
             labelled = {r[0] for r in db.conn().execute(
                 f"SELECT file_id FROM file_labels WHERE label IN ({','.join('?' * len(wanted))})", wanted)}
     smallest, side = _min_side()
-    if not (color or source or project or tagged is not None or labelled is not None or smallest or any(value is not None for value in filters.values())):
+    directory = os.path.normcase(body.get("directory") or "")
+    if not (directory or color or source or project or tagged is not None or labelled is not None or smallest or any(value is not None for value in filters.values())):
         return None
     members = None
     if project:
@@ -805,6 +833,8 @@ def _search_filter(body):
             members = {r[0] for r in db.conn().execute("SELECT file_id FROM project_files WHERE project_id=?", (project,))}
 
     def keep(r):
+        if directory and os.path.normcase(os.path.dirname(r["path"])) != directory:
+            return False
         if tagged is not None and r["id"] not in tagged:
             return False
         if labelled is not None and r["id"] not in labelled:
@@ -912,7 +942,7 @@ def search(body: dict = Body(...)):
         # "files from 1 month ago", "red photos": nothing to look for by meaning, so these are just the matching files
         params = {k: v for k, v in flt.items() if k in _DETAIL_PARAMS}
         found = files(kind=kinds[0] if kinds and len(kinds) == 1 else None, color=merged.get("color"), source=merged.get("source"),
-                      tag=merged.get("tag"), root=root, limit=limit + offset, **params)["files"][offset:]
+                      tag=merged.get("tag"), root=root, directory=body.get("directory"), limit=limit + offset, **params)["files"][offset:]
         return {"files": found, "understood": chips}
     vecs, negs, texts = [], [], []
     for q, it in zip(qs, its):
@@ -1038,7 +1068,7 @@ def index_speed(body: dict = Body(...)):
 
 @app.post("/api/search/image")
 async def search_by_image(file: UploadFile = File(...), root: int | None = None, limit: int = 100,
-                          text: str = "", text_weight: float = search_mix.DEFAULT_TEXT_WEIGHT):
+                          text: str = "", text_weight: float = search_mix.DEFAULT_TEXT_WEIGHT, directory: str | None = None):
     tmp = extract.TMP_DIR / f"query_{int(time.time()*1000)}{Path(file.filename).suffix}"
     tmp.write_bytes(await file.read())
     try:
@@ -1050,7 +1080,7 @@ async def search_by_image(file: UploadFile = File(...), root: int | None = None,
             q = search_mix.combine(q, embedder.embed_query(text.strip()[:300]), text_weight)
     finally:
         tmp.unlink(missing_ok=True)
-    return {"files": _rank(q, root, None, limit)}
+    return {"files": _rank(q, root, None, limit, keep=_search_filter({"directory": directory}) if directory else None)}
 
 
 @app.get("/api/stats")
@@ -1460,7 +1490,7 @@ def create_project(body: dict = Body(...)):
             vectors = [embedder.embed_query(q.strip()) for q in queries if q.strip()]
             if vectors:
                 vec = embedder._norm(np.mean(vectors, axis=0)).astype(np.float32).tobytes()
-        allowed = {"qs", "root", "kind", "color", "source", "after", "before", "min_size", "max_size",
+        allowed = {"qs", "root", "directory", "kind", "color", "source", "after", "before", "min_size", "max_size",
                    "min_width", "min_height", "min_pixels", "min_duration", "max_duration", "min_fps", "aspect", "codec"}
         spec = {key: value for key, value in spec.items() if key in allowed and value is not None}
     c = db.conn()

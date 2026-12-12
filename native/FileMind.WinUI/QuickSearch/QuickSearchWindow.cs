@@ -356,6 +356,9 @@ public sealed class QuickSearchWindow : Window
         if (_voiceCancelled) { _box.Text = _beforeVoice; _status.Text = ""; return; }
         var said = result.Text.Trim();
         if (said.Length == 0) { _box.Text = _beforeVoice; Resize(true); _status.Text = "Didn't catch that. Try again (Alt+V)."; return; }
+        // A spoken filter such as "just the vertical ones" refines the visible search.
+        if (!string.IsNullOrWhiteSpace(_beforeVoice) && result.Understood is { Text.Length: 0, Chips.Count: > 0 })
+            said = $"{_beforeVoice.Trim()} {said}";
         _box.Text = said;
         _box.SelectionStart = said.Length;
         await SearchAsync(said);

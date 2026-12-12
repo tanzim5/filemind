@@ -88,6 +88,13 @@ public sealed class Understood
     public string Summary => string.Join("  ·  ", Chips);
 }
 
+public sealed class FolderGroup
+{
+    [JsonPropertyName("path")] public string Path { get; set; } = "";
+    [JsonPropertyName("files")] public int Files { get; set; }
+    [JsonPropertyName("covers")] public int[] Covers { get; set; } = [];
+}
+
 public sealed class RootFolder
 {
     [JsonPropertyName("id")] public int Id { get; set; }

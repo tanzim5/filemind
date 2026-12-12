@@ -6,6 +6,15 @@ namespace FileMind.Core.Tests;
 
 public class FileQueryTests
 {
+    [Fact] public void DirectoryScopesBothBrowseAndSearch()
+    {
+        var q = new FileQuery { DirectoryPath = "C:/Work & art/100%_A" };
+        Assert.True(q.IsNarrowed);
+        Assert.False(q.MediaOnlyActive);
+        Assert.Contains("directory=C%3A%2FWork%20%26%20art%2F100%25_A", q.ToQueryString(10, 0));
+        Assert.Equal(q.DirectoryPath, q.Clone().ToSearchBody(["sunset"], 10, 0)["directory"]);
+    }
+
     [Fact] public void AppliesWhatTheEngineUnderstood()
     {
         var u = JsonSerializer.Deserialize<Understood>("""

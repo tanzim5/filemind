@@ -64,6 +64,22 @@ class SoftHintSearchTests(unittest.TestCase):
         patch.object(main.embedder, "embed_query", lambda text: vec).start()
         self.addCleanup(patch.stopall)
 
+    def test_folder_gallery_and_exact_scope(self):
+        c = db.conn()
+        folder = "C:/Users/me/Pictures/100%_A"
+        c.execute("UPDATE files SET path=?,thumb='a.jpg' WHERE id=1", (folder + "/1.jpg",))
+        c.execute("UPDATE files SET path=? WHERE id=2", (folder + "/sub/2.jpg",))
+        c.execute("UPDATE files SET status='pending' WHERE id=4")
+        c.commit()
+        groups = {g["path"]: g for g in main.directories()}
+        self.assertEqual(sum(g["files"] for g in groups.values()), 3)
+        self.assertEqual(groups[folder]["covers"], [1])
+        self.assertEqual(groups[folder + "/sub"]["files"], 1)
+        self.assertEqual(main.files(directory=folder, ids_only=True)["ids"], [1])
+        for query in ("photos", "a blue bicycle"):
+            matches = main.search({"q": query, "directory": folder})
+            self.assertEqual([f["id"] for f in matches["files"]], [1])
+
     def ask(self, q):
         return main.search({"q": q, "now": ts(2026, 11, 28), "utc_offset_min": 0})
 

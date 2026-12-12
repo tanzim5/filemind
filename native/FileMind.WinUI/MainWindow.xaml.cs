@@ -53,7 +53,8 @@ public sealed partial class MainWindow : Window
             ContentFrame.BackStack.Clear();
             ContentFrame.ForwardStack.Clear();
             SyncRail(e.SourcePageType);
-            Pages.Anim.In(e.Content as UIElement, 150, 10);
+            if (e.Content is not (Pages.LibraryPage or Pages.ViewerPage))
+                Pages.Anim.In(e.Content as UIElement, 150, 10);
             SetActions(null);              // the new page puts its own buttons in the bar once it has loaded
             SetCenter(null);
             SyncNav();
@@ -303,14 +304,14 @@ public sealed partial class MainWindow : Window
         switch (place.Page)
         {
             case "library":
-                if (ContentFrame.Content is not Pages.LibraryPage) ContentFrame.Navigate(typeof(Pages.LibraryPage));
+                if (ContentFrame.Content is not Pages.LibraryPage) ContentFrame.Navigate(typeof(Pages.LibraryPage), null, new Microsoft.UI.Xaml.Media.Animation.SuppressNavigationTransitionInfo());
                 Pages.LibraryPage.Current?.Present(place.Library, place.Scroll);
                 break;
             case "folders": ContentFrame.Navigate(typeof(Pages.FoldersPage)); break;
             case "discover": ContentFrame.Navigate(typeof(Pages.DiscoverPage)); break;
             case "spaces": ContentFrame.Navigate(typeof(Pages.SpacesPage)); break;
             case "duplicates": ContentFrame.Navigate(typeof(Pages.DuplicatesPage)); break;
-            case "viewer" when place.Viewer is not null: ContentFrame.Navigate(typeof(Pages.ViewerPage), place.Viewer); break;
+            case "viewer" when place.Viewer is not null: ContentFrame.Navigate(typeof(Pages.ViewerPage), place.Viewer, new Microsoft.UI.Xaml.Media.Animation.SuppressNavigationTransitionInfo()); break;
         }
         if (place.Page != "viewer") _current = place.Page;
         MarkNav(_current);
@@ -576,6 +577,24 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    // The rail has four fixed destinations. Disable the stock pane's inner scroll viewers only.
+    private void Nav_Loaded(object sender, RoutedEventArgs args)
+    {
+        static void DisableScroll(DependencyObject node)
+        {
+            if (node is ScrollViewer scroll)
+            {
+                scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
+                scroll.VerticalScrollMode = ScrollMode.Disabled;
+                scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden;
+                scroll.HorizontalScrollMode = ScrollMode.Disabled;
+            }
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+                DisableScroll(VisualTreeHelper.GetChild(node, i));
+        }
+        DisableScroll(Nav);
+    }
+
     private void Nav_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
     {
         if (args.InvokedItemContainer?.Tag is string tag) Select(tag);
@@ -635,6 +654,11 @@ public sealed partial class MainWindow : Window
                 var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
                 t.Tick += (_, _) => { t.Stop(); Pages.LibraryPage.Current?.ToggleVoice(); };
                 t.Start();
+            }
+            else if (!_devPageDone && dev == "viewer-return")
+            {
+                _devPageDone = true;
+                _ = CheckViewerReturnAsync();
             }
             else if (!_devPageDone && dev == "library-scroll")
             {
@@ -704,6 +728,25 @@ public sealed partial class MainWindow : Window
                 }
             }
         }
+    }
+
+    private async Task CheckViewerReturnAsync()
+    {
+        try
+        {
+            await Task.Delay(3000);
+            if (ContentFrame.Content is not Pages.LibraryPage library) return;
+            library.DevScroll();
+            await Task.Delay(700);
+            var before = library.ScrollOffset;
+            await OpenDevViewerAsync(false);
+            await Task.Delay(1200);
+            if (ContentFrame.Content is not Pages.ViewerPage) throw new InvalidOperationException("Viewer did not open");
+            await GoBackAnyAsync();
+            await Task.Delay(700);
+            App.Log("viewer-return", null, $"same page: {ReferenceEquals(ContentFrame.Content, library)}, offset: {before} -> {library.ScrollOffset}");
+        }
+        catch (Exception ex) { App.Log("viewer-return", ex, ex.Message); }
     }
 
     /// <summary>Screenshot helper: opens the first library item (the first video with <paramref name="video"/>) in the viewer.</summary>
