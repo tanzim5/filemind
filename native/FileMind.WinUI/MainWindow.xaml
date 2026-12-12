@@ -51,10 +51,10 @@
         </Grid.RowDefinitions>
 
         <!-- The four destinations are a stock NavigationView (selection, keyboard and screen-reader behaviour come with it); only its pane is used. -->
-        <NavigationView x:Name="Nav" Loaded="Nav_Loaded" Height="164" Margin="0,0,0,8" PaneDisplayMode="Left" IsPaneOpen="True" OpenPaneLength="248" IsPaneToggleButtonVisible="False"
+        <NavigationView x:Name="Nav" Loaded="Nav_Loaded" Height="148" Margin="0,0,0,6" PaneDisplayMode="Left" IsPaneOpen="True" OpenPaneLength="248" IsPaneToggleButtonVisible="False"
                         IsBackButtonVisible="Collapsed" IsSettingsVisible="False" Background="Transparent" ItemInvoked="Nav_ItemInvoked">
           <NavigationView.Resources>
-            <x:Double x:Key="NavigationViewItemOnLeftMinHeight">34</x:Double>
+            <x:Double x:Key="NavigationViewItemOnLeftMinHeight">28</x:Double>
             <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="Transparent"/>
             <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="Transparent"/>
             <SolidColorBrush x:Key="NavigationViewContentBackground" Color="Transparent"/>
@@ -71,7 +71,7 @@
         <ToggleButton x:Name="SettingsRail" Grid.Row="2" Style="{StaticResource RailItem}" MinHeight="30" Margin="0,6,0,0" Click="OpenSettings_Click"
                       AutomationProperties.Name="Settings" ToolTipService.ToolTip="Settings (Ctrl+,)">
           <StackPanel Orientation="Horizontal" Spacing="10">
-            <p:LineIcon Kind="f-settings" Size="16" Opacity="0.75" VerticalAlignment="Center"/>
+            <p:LineIcon Kind="f-settings" Size="16" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center"/>
             <TextBlock Text="Settings" FontSize="13" VerticalAlignment="Center"/>
           </StackPanel>
         </ToggleButton>

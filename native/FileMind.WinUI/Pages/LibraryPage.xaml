@@ -48,7 +48,7 @@
 
       <Border x:Name="FilterPanel" Grid.Column="0" Background="Transparent" BorderThickness="0" Padding="0" Visibility="Visible">
         <ScrollViewer x:Name="SideScroll" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Hidden">
-          <StackPanel x:Name="SectionStack" Spacing="18" Padding="2,14,2,16">
+          <StackPanel x:Name="SectionStack" Spacing="12" Padding="2,12,2,8">
 
             <StackPanel x:Name="SecTypes" Spacing="6">
               <local:WrapPanel x:Name="TypeChips" Columns="3" Spacing="6"/>
@@ -62,6 +62,11 @@
             <StackPanel x:Name="SecSources" Spacing="8">
               <TextBlock Text="Sources" Style="{StaticResource SectionLabel}"/>
               <local:WrapPanel x:Name="SourceChips" Columns="2" Spacing="6"/>
+            </StackPanel>
+
+            <StackPanel x:Name="QuickColours" Spacing="6">
+              <TextBlock Text="Colours" Style="{StaticResource SectionLabel}"/>
+              <local:WrapPanel x:Name="QuickDots" Columns="8" Spacing="6"/>
             </StackPanel>
 
             <StackPanel x:Name="SecColours" Spacing="8">
