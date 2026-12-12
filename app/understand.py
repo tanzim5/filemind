@@ -168,6 +168,9 @@ def _place(T):
 
 
 def _norm_numbers(t: str) -> str:
+    # Dictation often separates units and spells out media terms.
+    t = re.sub(r"\bframes? (?:per|a) second\b", "fps", t)
+    t = re.sub(r"\bten eighty p\b", "1080p", t)
     t = re.sub(r"\bhalf an? (minute|hour)\b", lambda m: "30 seconds" if m.group(1) == "minute" else "30 minutes", t)
     t = re.sub(r"\b(an?|one) (second|minute|hour|day|week|month|year)s?\b", r"1 \2", t)
     tens = "|".join(k for k, v in _ONES.items() if v >= 20)
@@ -237,6 +240,10 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
     low = re.sub(r"[?!;]+", " ", low)
     low = re.sub(r"\bcolou?rs?\b", "colour", low)
     low = _norm_numbers(low)
+    low = re.sub(r"\b([48])\s+k\b", r"\1k", low)
+    low = re.sub(r"\b(720|1080|2160)\s+p\b", r"\1p", low)
+    low = re.sub(r"\b(?:now |and )?(?:show me |give me )?(?:just |only )?(?:the |those |these )?"
+                 r"(vertical|horizontal|square|4k|8k|1080p|720p) ones[., ]*$", r"\1", low)
     out = {"text": "", "without": None, "filters": {}, "kinds": [], "color": None, "source": None, "favourite": False,
            "soft": {}, "chips": []}
     if not low.strip():

@@ -64,7 +64,11 @@ public sealed partial class LibraryPage : Page
             await ReloadAsync();
         }
         else if (force) { _pendingScroll = wanted.Scroll; await ReloadAsync(); }
-        else ScrollTo(wanted.Scroll);
+        else
+        {
+            _pendingScroll = wanted.Scroll;
+            RestoreScroll();
+        }
     }
 
     private void ScrollTo(double y) => TileScroll.ChangeView(null, y, null, true);
@@ -75,7 +79,7 @@ public sealed partial class LibraryPage : Page
         if (_pendingScroll <= 1) { _pendingScroll = -1; ScrollTo(0); return; }
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            if (_pendingScroll < 0) return;
+            if (!IsLoaded || _pendingScroll < 0) return;
             TileScroll.UpdateLayout();
             if (TileScroll.ScrollableHeight >= _pendingScroll || !_more) { ScrollTo(Math.Min(_pendingScroll, TileScroll.ScrollableHeight)); _pendingScroll = -1; }
             else _ = LoadMoreAsync(_cts.Token);
@@ -159,7 +163,7 @@ public sealed partial class LibraryPage : Page
     }
 
     /// <summary>How many of the Filters-panel filters are on: Refine choices, a colour, a folder.</summary>
-    private int FilterCount() => _q.DetailFilters().Count + (_q.Color is not null ? 1 : 0) + (_q.Near is not null ? 1 : 0) + (_q.Root is not null ? 1 : 0) + (_q.Tag is null ? 0 : 1) + ActiveLabels().Count;
+    private int FilterCount() => _q.DetailFilters().Count + (_q.Color is not null ? 1 : 0) + (_q.Near is not null ? 1 : 0) + (_q.Root is not null || _q.DirectoryPath is not null ? 1 : 0) + (_q.Tag is null ? 0 : 1) + ActiveLabels().Count;
 
     /// <summary>The sidebar sections in the default order, with their names for Settings.</summary>
     public static (string Key, string Name)[] SidebarSections => BarSections;
@@ -305,7 +309,16 @@ public sealed partial class LibraryPage : Page
             await RefreshFacetsAsync();
             await ApplyWantedAsync(true);
         };
-        Unloaded += (_, _) => { _timer.Stop(); if (_loading) _shownKey = ""; _cts.Cancel(); };
+        Unloaded += (_, _) =>
+        {
+            _timer.Stop();
+            // A cancelled next page can resume at the current offset. Keep the already loaded grid.
+            if (_loading && _offset == 0) _shownKey = "";
+            _cts.Cancel();
+            _loading = false;
+            Busy.IsActive = false;
+            CancelVoice();
+        };
     }
 
     private bool _ready, _fromSnapshot;
@@ -395,7 +408,6 @@ public sealed partial class LibraryPage : Page
             await Task.WhenAll(stats, roots, colors, moods, projects, tags, labels);
             _stats = stats.Result; _roots = roots.Result; _colors = colors.Result; _moods = moods.Result;
             App.Window?.SetCount("library", _stats.Total > 0 ? _stats.Total.ToString("N0") : "");
-            App.Window?.SetCount("folders", _roots.Count.ToString("N0"));
             _projects = projects.Result; _tagList = tags.Result.Tags; _labelList = labels.Result.Labels;
         }
         catch (Exception ex) { FileMind.Core.Diag.Log("Library.panels", ex); }
@@ -517,7 +529,7 @@ public sealed partial class LibraryPage : Page
 
     private async Task LoadMoreAsync(CancellationToken ct)
     {
-        if (_loading || !_more) return;
+        if (_loading || !_more || ct.IsCancellationRequested) return;
         _loading = true;
         Busy.IsActive = _tiles.Count == 0;
         try
@@ -526,21 +538,25 @@ public sealed partial class LibraryPage : Page
             if (_imagePath is not null)
             {
                 items = await Api.SearchByImageAsync(_imagePath, _q, RefineWords(), null, ct);
+                ct.ThrowIfCancellationRequested();
                 _more = false;
             }
             else if (_similarTo > 0)
             {
                 items = await Api.SimilarAsync(_similarTo, _q, 200, RefineWords(), null, ct);
+                ct.ThrowIfCancellationRequested();
                 _more = false;
             }
             else if (_tags.Count > 0)
             {
                 items = await Api.SearchAsync(_tags.Select(t => t.Query), _q, PageSize, _offset, ct);
+                ct.ThrowIfCancellationRequested();
                 _more = items.Count == PageSize;
             }
             else
             {
                 var page = await Api.GetFilesAsync(_q, PageSize, _offset, ct);
+                ct.ThrowIfCancellationRequested();
                 items = page.Files;
                 _total = page.Total;
                 _more = _offset + items.Count < page.Total;
@@ -592,6 +608,7 @@ public sealed partial class LibraryPage : Page
         if (title.Length == 0)
         {
             if (_q.Project is { } pid) title = _projects.FirstOrDefault(p => p.Id == pid)?.Name ?? "Space";
+            else if (_q.DirectoryPath is { } dir) title = Path.GetFileName(dir) is { Length: > 0 } leaf ? leaf : dir;
             else if (_q.Root is { } rid) title = Path.GetFileName(_roots.FirstOrDefault(r => r.Id == rid)?.Path.TrimEnd('\\', '/') ?? "") is { Length: > 0 } n ? n : "Folder";
             else if (_q.Unassigned) title = "Unsorted";
             else if (_q.Source is { } s) title = _sources.FirstOrDefault(x => x.Key == s)?.Label ?? "Source";
@@ -844,6 +861,7 @@ public sealed partial class LibraryPage : Page
         if (_listening) { _speech.Stop(); return; }
         _listening = true; _voiceCancelled = false;
         VoiceIcon.Foreground = Ui.Brush("AccentFillBrush");
+        var draft = SearchBox.Text;
         SearchBox.Text = "";
         App.Log("voice", null, "listening");
         ToolTipService.SetToolTip(VoiceBtn, "Listening… tap to finish");
@@ -863,10 +881,12 @@ public sealed partial class LibraryPage : Page
             ToolTipService.SetToolTip(VoiceBtn, "Search by voice (Alt+V)");
             UpdateHint();
         }
-        if (result is null || _voiceCancelled) { SearchBox.Text = ""; return; }
+        if (result is null || _voiceCancelled || !IsLoaded) { SearchBox.Text = draft; return; }
         var said = result.Text.Trim();
-        if (said.Length == 0) { SearchBox.Text = ""; ShowToast("Didn't catch that. Try again (Alt+V)."); return; }
-        await ApplySmartAsync(said, result.Understood);
+        if (said.Length == 0) { SearchBox.Text = draft; ShowToast("Didn't catch that. Try again (Alt+V)."); return; }
+        SearchBox.Text = "";
+        if (string.IsNullOrWhiteSpace(draft)) await ApplySmartAsync(said, result.Understood);
+        else await ApplySmartAsync($"{draft.Trim()} {said}");
     }
 
     private void Voice_Click(object sender, RoutedEventArgs e) => ToggleVoice();
@@ -1204,7 +1224,7 @@ public sealed partial class LibraryPage : Page
                 var root = r;
                 var name = Path.GetFileName(r.Path.TrimEnd('\\', '/'));
                 if (string.IsNullOrEmpty(name)) name = r.Path;
-                var chip = Chip(name, _q.Root == r.Id, () => GoAsync(() => { _q.Root = _q.Root == root.Id ? null : root.Id; _title = ""; }), null, r.Files, r.Path, true);
+                var chip = Chip(name, _q.Root == r.Id, () => GoAsync(() => { _q.DirectoryPath = null; _q.Root = _q.Root == root.Id ? null : root.Id; _title = ""; }), null, r.Files, r.Path, true);
                 var reindex = new Button { Style = Ui.Style("GlassButton"), Padding = new Thickness(7, 3, 7, 3), CornerRadius = new CornerRadius(4), Content = new LineIcon { Kind = "refresh", Size = 12 } };
                 ToolTipService.SetToolTip(reindex, "Read this folder again");
                 reindex.Click += async (_, _) => { try { await Api.ReindexAsync(root.Id); _wasIndexing = true; ShowToast("Reading again…"); } catch (Exception ex) { ShowToast(ex.Message); } };
@@ -1275,6 +1295,7 @@ public sealed partial class LibraryPage : Page
         if (_q.Color is { } c) Active("Colour: " + (_colors.FirstOrDefault(x => x.Key == c)?.Label ?? c), () => _q.Color = null);
         if (_q.Near is { } n) Active("Near " + n, () => _q.Near = null);
         if (_q.Source is { } s) Active(_sources.FirstOrDefault(x => x.Key == s)?.Label ?? s, () => _q.Source = null);
+        if (_q.DirectoryPath is { } dir) Active("Folder: " + (Path.GetFileName(dir) is { Length: > 0 } folderName ? folderName : dir), () => { _q.DirectoryPath = null; _title = ""; });
         if (_q.Root is { } r) Active("Folder: " + (Path.GetFileName(_roots.FirstOrDefault(x => x.Id == r)?.Path.TrimEnd('\\', '/') ?? "") is { Length: > 0 } nm ? nm : "folder"), () => _q.Root = null);
         if (_q.Project is { } p) Active("Space: " + (_projects.FirstOrDefault(x => x.Id == p)?.Name ?? "space"), () => _q.Project = null);
         if (_q.Unassigned) Active("Unsorted", () => _q.Unassigned = false);
@@ -1455,7 +1476,7 @@ public sealed partial class LibraryPage : Page
     {
         var scope = new Dictionary<string, object?>
         {
-            ["kind"] = _q.Kind == "all" ? null : _q.Kind, ["root"] = _q.Root, ["project"] = _q.Project,
+            ["kind"] = _q.Kind == "all" ? null : _q.Kind, ["root"] = _q.Root, ["directory"] = _q.DirectoryPath, ["project"] = _q.Project,
             ["unassigned"] = _q.Unassigned ? true : null, ["color"] = _q.Color, ["near"] = _q.Near,
             ["source"] = _q.Source, ["pattern"] = _q.Pattern, ["discover"] = _q.Discover, ["tag"] = _q.Tag, ["label"] = _q.Label,
             ["media"] = _q.MediaOnlyActive ? true : null,

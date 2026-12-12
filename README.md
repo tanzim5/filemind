@@ -39,7 +39,7 @@ that runs on your own machine. Type what you remember ("red logo on black", "a m
 - **Automatic tags and colours** on every file. Filter by colour, type, source tool, date or size.
 - **Quick search from anywhere.** Press **Ctrl+Shift+Space** for a launcher with results, a preview and file details.
 - **Favourites and colour labels.** Star files, or give them a Finder-style colour label (red to grey) from the right-click menu, then filter or sort by label. A small dot on the tile shows it.
-- **Folders.** Open Folders under Library to browse indexed locations by name, path and file count. Choose one to see its files in the Library. Ctrl+1 through Ctrl+4 open Library, Folders, Discover and Duplicates in order.
+- **Folders.** Open Folders under Library to browse a thumbnail gallery of every directory with indexed files, including subfolders. Each card counts only files directly inside that directory. Choose one to search within it. Ctrl+1 through Ctrl+4 open Library, Folders, Discover and Duplicates in order.
 
 ### 🧭 Explore your library
 - **Discover** visual themes (architecture, products, illustrations…) or start from a suggested question.

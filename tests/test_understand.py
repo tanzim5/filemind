@@ -15,6 +15,19 @@ def U(text, day_first=True):
 
 
 class UnderstandTests(unittest.TestCase):
+    def test_spoken_refinements(self):
+        result = U("show me four k videos of horses at sixty frames per second")
+        self.assertEqual(result["filters"]["min_pixels"], 3840 * 2160)
+        self.assertEqual(result["filters"]["min_fps"], 50)
+        self.assertIn("horses", result["text"])
+        follow = U("Now just the vertical ones.")
+        self.assertEqual(follow["filters"]["aspect"], "portrait")
+        self.assertEqual(follow["text"], "")
+        combined = U("horses now just the vertical ones.")
+        self.assertEqual(combined["text"], "horses")
+        self.assertEqual(combined["filters"]["aspect"], "portrait")
+
+
     def test_a_file_from_a_date_with_a_colour(self):
         r = U("find me a file from 5th August, red colour")
         self.assertEqual(r["filters"]["after"], day(2026, 8, 5))

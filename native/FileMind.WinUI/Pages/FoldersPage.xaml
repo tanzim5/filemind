@@ -1,5 +1,49 @@
 <Page x:Class="FileMind.Pages.FoldersPage"
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <ScrollViewer x:Name="FolderScroll"/>
+  <Grid Padding="20,54,20,12" RowSpacing="12" xmlns:local="using:FileMind.Pages">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+    </Grid.RowDefinitions>
+    <TextBlock x:Name="Note" Margin="6,0" Style="{StaticResource SecondaryText}"/>
+    <GridView x:Name="Cards" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OpenFolder"
+              ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Hidden">
+      <GridView.ItemTemplate>
+        <DataTemplate x:DataType="local:FolderCard">
+          <StackPanel Width="252" Margin="6,4,6,12" Spacing="6" ToolTipService.ToolTip="{x:Bind Location}" AutomationProperties.Name="{x:Bind Location}">
+            <Grid Height="138" CornerRadius="8" Background="{StaticResource GlassFillStrongBrush}">
+              <local:LineIcon Kind="folder" Foreground="{StaticResource AccentBrush}" Size="36" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <Grid ColumnSpacing="2">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="2*"/>
+                  <ColumnDefinition Width="{x:Bind ExtraWidth}"/>
+                </Grid.ColumnDefinitions>
+                <Image Source="{x:Bind Main}" Stretch="UniformToFill"/>
+                <Grid Grid.Column="1" RowSpacing="2">
+                  <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="{x:Bind BottomHeight}"/>
+                  </Grid.RowDefinitions>
+                  <Image Source="{x:Bind Top}" Stretch="UniformToFill"/>
+                  <Image Grid.Row="1" Source="{x:Bind Bottom}" Stretch="UniformToFill"/>
+                </Grid>
+              </Grid>
+            </Grid>
+            <Grid ColumnSpacing="8" Margin="1,2,1,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <local:LineIcon Kind="folder" Foreground="{StaticResource AccentBrush}" Size="15" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="1" Text="{x:Bind Name}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+              <TextBlock Grid.Column="2" Text="{x:Bind Count}" Style="{StaticResource SecondaryText}"/>
+            </Grid>
+            <TextBlock Text="{x:Bind Location}" Style="{StaticResource SecondaryText}" TextTrimming="CharacterEllipsis"/>
+          </StackPanel>
+        </DataTemplate>
+      </GridView.ItemTemplate>
+    </GridView>
+  </Grid>
 </Page>

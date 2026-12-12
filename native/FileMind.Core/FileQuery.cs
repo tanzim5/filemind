@@ -12,8 +12,9 @@ public sealed class FileQuery
     public static bool DefaultMediaOnly { get; set; } = true;
 
     /// <summary>True on the plain All page (no type, folder, tag, space or other scope), where only pictures and videos are shown.</summary>
-    public bool MediaOnlyActive => DefaultMediaOnly && Kind == "all" && Root is null && Project is null && !Unassigned && Color is null
+    public bool MediaOnlyActive => DefaultMediaOnly && Kind == "all" && Root is null && DirectoryPath is null && Project is null && !Unassigned && Color is null
         && Near is null && Source is null && Discover is null && Pattern is null && Tag is null && Label is null;
+    public string? DirectoryPath { get; set; }
     public int? Root { get; set; }
     public int? Project { get; set; }
     public bool Unassigned { get; set; }
@@ -130,7 +131,7 @@ public sealed class FileQuery
     }
 
     /// <summary>True when something other than the plain sort narrows the library.</summary>
-    public bool IsNarrowed => Kind != "all" || Root is not null || Project is not null || Unassigned
+    public bool IsNarrowed => Kind != "all" || Root is not null || DirectoryPath is not null || Project is not null || Unassigned
         || Color is not null || Near is not null || Source is not null || Discover is not null || Pattern is not null || Tag is not null || Label is not null || HasDetailFilters;
 
     public string ToQueryString(int limit, int offset)
@@ -144,7 +145,7 @@ public sealed class FileQuery
         }
         if (Kind != "all") Add("kind", Kind);
         if (MediaOnlyActive) Add("media", "true");
-        Add("root", Root); Add("project", Project);
+        Add("directory", DirectoryPath); Add("root", Root); Add("project", Project);
         if (Unassigned) Add("unassigned", "true");
         Add("color", Color); Add("near", Near); Add("source", Source); Add("discover", Discover); Add("pattern", Pattern); Add("tag", Tag); Add("label", Label);
         foreach (var (k, v) in DetailFilters()) Add(k, v);
@@ -158,6 +159,7 @@ public sealed class FileQuery
         foreach (var (k, v) in Clock()) body[k] = v;
         if (Kind != "all") body["kinds"] = new[] { Kind };
         else if (MediaOnlyActive) body["kinds"] = new[] { "image", "video" };
+        if (DirectoryPath is not null) body["directory"] = DirectoryPath;
         if (Root is not null) body["root"] = Root;
         if (Project is not null) body["project"] = Project;
         if (Color is not null) body["color"] = Color;
