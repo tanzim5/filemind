@@ -15,7 +15,10 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         Shell.AddHandler(UIElement.PointerMovedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(TrackLight), true);
-        Shell.PointerExited += (_, _) => GlassLight.Visibility = Visibility.Collapsed;
+        Shell.PointerExited += (_, _) => HideLight();
+        Shell.PointerCanceled += (_, _) => HideLight();
+        Shell.PointerCaptureLost += (_, _) => HideLight();
+        Activated += (_, args) => { if (args.WindowActivationState == WindowActivationState.Deactivated) HideLight(); };
         SystemBackdrop = Backdrop(ThemeEngine.Find(AppRuntime.Current.Settings.Theme));
 
         ExtendsContentIntoTitleBar = true;
@@ -178,8 +181,10 @@ public sealed partial class MainWindow : Window
             if (p.Key == "amoled" && !st.Glass) return;
             byte a(double v) => (byte)(Math.Clamp(v, 0.05, 1) * 255);
             ThemeEngine.Apply(st, Root);
-            _hoverLight = st.Glass && st.GlassHover;
-            GlassLight.Visibility = Visibility.Collapsed;
+            _hoverLight = st.GlassHover;
+            LightCentre.Color = p.Dark ? Windows.UI.Color.FromArgb(80, 255, 255, 255)
+                : Windows.UI.Color.FromArgb(68, 68, 98, 156);
+            HideLight();
             RailCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.RailOpacity(st)), p.Rail.R, p.Rail.G, p.Rail.B));
             PanelCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.PanelOpacity(st)), p.Panel.R, p.Panel.G, p.Panel.B));
         }
@@ -197,18 +202,41 @@ public sealed partial class MainWindow : Window
     }
 
     private bool _hoverLight;
-    private void TrackLight(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    private FrameworkElement? _litControl;
+
+    private void HideLight()
+    {
+        if (_litControl == null) return;
+        _litControl.PointerExited -= LeaveLight;
+        _litControl.Unloaded -= LightUnloaded;
+        _litControl = null;
+        GlassLight.Visibility = Visibility.Collapsed;
+    }
+
+    private void LeaveLight(object sender, PointerRoutedEventArgs e) => HideLight();
+    private void LightUnloaded(object sender, RoutedEventArgs e) => HideLight();
+
+    private void TrackLight(object sender, PointerRoutedEventArgs e)
     {
         if (!_hoverLight) return;
+        var point = e.GetCurrentPoint(Shell);
+        if (point.IsInContact) { HideLight(); return; }
         var target = e.OriginalSource as DependencyObject;
         while (target != null && target != Shell &&
-               target is not (Microsoft.UI.Xaml.Controls.Primitives.ButtonBase or NavigationViewItem or ToggleSwitch or Slider))
-            target = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(target);
-        if (target == null || target == Shell) { GlassLight.Visibility = Visibility.Collapsed; return; }
-        var point = e.GetCurrentPoint(Shell).Position;
-        LightOffset.X = point.X - 95;
-        LightOffset.Y = point.Y - 95;
-        GlassLight.Visibility = Visibility.Visible;
+               target is not (Microsoft.UI.Xaml.Controls.Primitives.ButtonBase or NavigationViewItem
+                              or ToggleSwitch or Slider or GridViewItem or ComboBox))
+            target = VisualTreeHelper.GetParent(target);
+        if (target is not FrameworkElement control || control == Shell) { HideLight(); return; }
+        if (_litControl != control)
+        {
+            HideLight();
+            _litControl = control;
+            control.PointerExited += LeaveLight;
+            control.Unloaded += LightUnloaded;
+            GlassLight.Visibility = Visibility.Visible;
+        }
+        LightOffset.X = point.Position.X - 78;
+        LightOffset.Y = point.Position.Y - 78;
     }
 
     public void ApplyGlass()
@@ -219,8 +247,10 @@ public sealed partial class MainWindow : Window
             byte a(double v) => (byte)(Math.Clamp(v, 0.05, 1) * 255);
             var p = ThemeEngine.Find(st.Theme);
             ThemeEngine.Apply(st, Root);
-            _hoverLight = st.Glass && st.GlassHover;
-            GlassLight.Visibility = Visibility.Collapsed;
+            _hoverLight = st.GlassHover;
+            LightCentre.Color = p.Dark ? Windows.UI.Color.FromArgb(80, 255, 255, 255)
+                : Windows.UI.Color.FromArgb(68, 68, 98, 156);
+            HideLight();
             Pages.LibraryPage.Current?.ApplySurface();
             (ContentFrame.Content as Pages.ViewerPage)?.ApplySurface();
             App.Launcher?.ApplyTheme();
@@ -329,6 +359,7 @@ public sealed partial class MainWindow : Window
 
     private void Show(Place place)
     {
+        HideLight();
         switch (place.Page)
         {
             case "library":

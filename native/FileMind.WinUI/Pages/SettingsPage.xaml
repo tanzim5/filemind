@@ -40,12 +40,12 @@
               </Grid>
               <Slider x:Name="GlassSlider" AutomationProperties.Name="Transparency" Minimum="0" Maximum="100"
                       StepFrequency="5" Foreground="{StaticResource AccentBrush}" ValueChanged="Glass_Changed"/>
+            </StackPanel>
               <Grid>
-                <TextBlock Text="Follow pointer with a soft highlight" VerticalAlignment="Center"/>
+                <TextBlock Text="Pointer light" VerticalAlignment="Center"/>
                 <ToggleSwitch x:Name="HoverSwitch" HorizontalAlignment="Right" AutomationProperties.Name="Hover highlight"
                               OnContent="" OffContent="" Toggled="HoverSwitch_Toggled"/>
               </Grid>
-            </StackPanel>
           </StackPanel>
         </Border>
 

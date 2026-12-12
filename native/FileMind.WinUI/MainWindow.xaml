@@ -102,11 +102,12 @@
         </Border>
       </Grid>
       <Canvas Grid.ColumnSpan="2" IsHitTestVisible="False">
-        <Ellipse x:Name="GlassLight" Width="190" Height="190" Visibility="Collapsed">
+        <Ellipse x:Name="GlassLight" Width="156" Height="156" Visibility="Collapsed">
           <Ellipse.RenderTransform><TranslateTransform x:Name="LightOffset"/></Ellipse.RenderTransform>
           <Ellipse.Fill>
             <RadialGradientBrush>
-              <GradientStop Offset="0" Color="#22FFFFFF"/>
+              <GradientStop x:Name="LightCentre" Offset="0" Color="#50FFFFFF"/>
+              <GradientStop Offset="0.58" Color="#13FFFFFF"/>
               <GradientStop Offset="1" Color="#00FFFFFF"/>
             </RadialGradientBrush>
           </Ellipse.Fill>

@@ -74,7 +74,7 @@ Open **…** next to search or press **Ctrl+J** in the Library.
 
 - Collect a selection in the **Tray**, then drag the originals together. Select two photos or videos for **Compare**. Zoom is linked. Videos can start together muted, with no frame-sync guarantee.
 - **History** (the clock inside the Library search bar) lists your last 20 searches and 20 opened files on this device. Pin a phrase to keep it when clearing history. Clearing also resets folder open counts.
-- **Folders** filters by name or path and sorts by file count, name, most recently modified file or opens in File Mind. Pinned folders stay first. Right-click a card to pin it. **Discover** previews your spaces above visual themes.
+- **Folders** puts pinned locations first. Prominent prioritizes frequently used collections of at least five files and moves caches and support directories down. The gallery filters by name or path and sorts by file count, name, most recently modified file or opens in File Mind. Pinned folders stay first. Right-click a card to pin it. **Discover** previews your spaces above visual themes.
 - **Search transcripts** looks through existing audio transcripts and opens matching timestamps. Transcribe an audio file first.
 - **Version stacks** uses filename endings like v2, rev3 and final within a folder. **Suggested projects** looks for mixed media and related production subfolders. Both leave files in place.
 - **Indexing and exclusions** lets you skip folder names on subsequent scans and pause embedding batches during high CPU use. Already indexed items remain searchable.

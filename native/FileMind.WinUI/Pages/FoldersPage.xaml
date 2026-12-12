@@ -11,6 +11,7 @@
       <TextBlock x:Name="Note" Style="{StaticResource SecondaryText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
       <TextBox x:Name="Filter" Grid.Column="1" Width="220" PlaceholderText="Find a folder or path" AutomationProperties.Name="Filter folders"/>
       <ComboBox x:Name="Order" Grid.Column="2" Width="176" AutomationProperties.Name="Sort folders" SelectedValuePath="Tag">
+        <ComboBoxItem Tag="priority" Content="Prominent"/>
         <ComboBoxItem Tag="files" Content="Most files"/>
         <ComboBoxItem Tag="date" Content="Recently modified"/>
         <ComboBoxItem Tag="name" Content="Name · A to Z"/>

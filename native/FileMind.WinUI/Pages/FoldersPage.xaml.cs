@@ -11,6 +11,7 @@ public sealed class FolderCard(FolderGroup group, ApiClient api)
     public bool Pinned => AppRuntime.Current.Settings.PinnedFolders.Contains(Location);
     public string Caption => (Pinned ? "Pinned · " : "") + Name;
     public string Name => Path.GetFileName(Location) is { Length: > 0 } name ? name : Location;
+    public int FileCount => group.Files;
     public string Count => group.Files.ToString("N0");
     public GridLength ExtraWidth => new(group.Covers.Length > 1 ? 1 : 0, GridUnitType.Star);
     public GridLength BottomHeight => new(group.Covers.Length > 2 ? 1 : 0, GridUnitType.Star);
@@ -34,22 +35,23 @@ public sealed partial class FoldersPage : Page
         panel.ItemWidth = Math.Max(1, Math.Floor(available / columns));
     }
 
+    private List<FolderCard> _ordered = [];
+
     private void Refresh()
     {
         if (AppRuntime.Current.Api is not { } api) return;
-        var matches = _groups.Where(g => g.Path.Contains(Filter.Text.Trim(), StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(g => Preferences.PinnedFolders.Contains(g.Path));
-        var sorted = Preferences.FolderSort switch
-        {
-            "name" => matches.ThenBy(g => Path.GetFileName(g.Path), StringComparer.CurrentCultureIgnoreCase),
-            "date" => matches.ThenByDescending(g => g.Latest),
-            "used" => matches.ThenByDescending(g => Preferences.FolderVisits.GetValueOrDefault(g.Path)),
-            _ => matches.ThenByDescending(g => g.Files)
-        };
-        var result = sorted.ThenBy(g => g.Path, StringComparer.OrdinalIgnoreCase).ToList();
-        Note.Text = result.Count > 0 ? $"{result.Count:N0} folders  ·  {result.Sum(g => g.Files):N0} files"
+        _ordered = FolderOrder.Sort(_groups, Preferences).Select(g => new FolderCard(g, api)).ToList();
+        FilterCards();
+    }
+
+    private void FilterCards()
+    {
+        var term = Filter.Text.Trim();
+        var result = term.Length == 0 ? _ordered :
+            _ordered.FindAll(card => card.Location.Contains(term, StringComparison.OrdinalIgnoreCase));
+        Note.Text = result.Count > 0 ? $"{result.Count:N0} folders  ·  {result.Sum(card => card.FileCount):N0} files"
             : _groups.Count == 0 ? "Add a folder to see its files here." : "No matching folders";
-        Cards.ItemsSource = result.Select(g => new FolderCard(g, api)).ToList();
+        Cards.ItemsSource = result;
         FitCards();
     }
 
@@ -66,7 +68,7 @@ public sealed partial class FoldersPage : Page
             Preferences.Save(AppRuntime.Current.Paths);
             Refresh();
         };
-        Filter.TextChanged += (_, _) => Refresh();
+        Filter.TextChanged += (_, _) => FilterCards();
         var add = new Button { Content = "Add folder", Style = Ui.Style("GlassAccentButton"), CornerRadius = new CornerRadius(7) };
         add.Click += async (_, _) =>
         {
