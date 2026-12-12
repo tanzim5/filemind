@@ -4,19 +4,27 @@
       xmlns:local="using:FileMind.Pages">
   <Grid>
     <ScrollViewer VerticalScrollBarVisibility="Hidden">
-      <StackPanel Padding="40,72,40,60" Spacing="40">
+      <StackPanel Padding="24,68,24,40" Spacing="26">
+        <StackPanel Spacing="8">
+          <Grid>
+            <TextBlock Text="Spaces" FontWeight="SemiBold" FontSize="19" VerticalAlignment="Center"/>
+            <Button x:Name="AllSpaces" Content="View all spaces" HorizontalAlignment="Right" Style="{StaticResource GlassButton}"/>
+          </Grid>
+          <local:WrapPanel x:Name="SpaceStrip" Spacing="12"/>
+          <TextBlock x:Name="SpaceHint" Style="{StaticResource SecondaryText}" Text="Loading spaces…"/>
+        </StackPanel>
 
-        <StackPanel x:Name="ThemesBox" Spacing="16" Visibility="Collapsed">
-          <TextBlock Text="Themes" Style="{StaticResource TitleText}" FontSize="26"/>
+        <StackPanel x:Name="ThemesBox" Spacing="8" Visibility="Collapsed">
+          <TextBlock Text="Themes" FontWeight="SemiBold" FontSize="19"/>
           <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" MaxWidth="640" HorizontalAlignment="Left"
-                     Text="Groups File Mind found by looking at your pictures and videos. Click a theme to see its files in the Library."/>
+                     Text="Browse photos and videos by subject."/>
           <local:WrapPanel x:Name="Themes" Spacing="20" SizeChanged="Themes_SizeChanged"/>
         </StackPanel>
 
-        <StackPanel x:Name="ThoughtsBox" Spacing="16" Visibility="Collapsed">
-          <TextBlock Text="Try a search" Style="{StaticResource TitleText}" FontSize="26"/>
+        <StackPanel x:Name="ThoughtsBox" Spacing="8" Visibility="Collapsed">
+          <TextBlock Text="Try a search" FontWeight="SemiBold" FontSize="19"/>
           <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" MaxWidth="640" HorizontalAlignment="Left"
-                     Text="Searches your library can answer right now. Click one to run it in the Library; More shows other ideas."/>
+                     Text="Suggestions from your library."/>
           <local:WrapPanel x:Name="Thoughts" Spacing="10"/>
         </StackPanel>
 

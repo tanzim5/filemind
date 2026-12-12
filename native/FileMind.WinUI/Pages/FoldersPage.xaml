@@ -6,12 +6,28 @@
       <RowDefinition Height="Auto"/>
       <RowDefinition Height="*"/>
     </Grid.RowDefinitions>
-    <TextBlock x:Name="Note" Margin="6,0" Style="{StaticResource SecondaryText}"/>
+    <Grid ColumnSpacing="10" Margin="6,0">
+      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <TextBlock x:Name="Note" Style="{StaticResource SecondaryText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+      <TextBox x:Name="Filter" Grid.Column="1" Width="220" PlaceholderText="Find a folder or path" AutomationProperties.Name="Filter folders"/>
+      <ComboBox x:Name="Order" Grid.Column="2" Width="176" AutomationProperties.Name="Sort folders" SelectedValuePath="Tag">
+        <ComboBoxItem Tag="files" Content="Most files"/>
+        <ComboBoxItem Tag="date" Content="Recently modified"/>
+        <ComboBoxItem Tag="name" Content="Name · A to Z"/>
+        <ComboBoxItem Tag="used" Content="Most opened"/>
+      </ComboBox>
+    </Grid>
     <GridView x:Name="Cards" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OpenFolder"
               ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Hidden">
+      <GridView.ItemsPanel>
+        <ItemsPanelTemplate><ItemsWrapGrid Orientation="Horizontal"/></ItemsPanelTemplate>
+      </GridView.ItemsPanel>
+      <GridView.ItemContainerStyle>
+        <Style TargetType="GridViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Margin" Value="0"/></Style>
+      </GridView.ItemContainerStyle>
       <GridView.ItemTemplate>
         <DataTemplate x:DataType="local:FolderCard">
-          <StackPanel Width="252" RightTapped="FolderMenu" Margin="6,4,6,12" Spacing="6" ToolTipService.ToolTip="{x:Bind Location}" AutomationProperties.Name="{x:Bind Location}">
+          <StackPanel HorizontalAlignment="Stretch" RightTapped="FolderMenu" Margin="6,4,6,12" Spacing="6" ToolTipService.ToolTip="{x:Bind Location}" AutomationProperties.Name="{x:Bind Location}">
             <Grid Height="138" CornerRadius="8" Background="{StaticResource GlassFillStrongBrush}">
               <local:LineIcon Kind="folder" Foreground="{StaticResource AccentBrush}" Size="36" HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <Grid ColumnSpacing="2">

@@ -14,8 +14,8 @@ namespace FileMind.Pages;
 
 public sealed partial class LibraryPage
 {
-    private readonly List<string> _recentQueries = [];
-    private readonly List<FileItem> _recentFiles = [];
+    private List<string> _recentQueries => Settings.RecentQueries;
+    private List<string> _recentFiles => Settings.RecentPaths;
     private readonly Dictionary<string, FileItem> _tray = new(StringComparer.OrdinalIgnoreCase);
     private TileVm? _hovered;
     private Image? _scrubImage;
@@ -23,16 +23,32 @@ public sealed partial class LibraryPage
 
     internal void RememberFile(FileItem item)
     {
-        _recentFiles.RemoveAll(x => x.Id == item.Id);
-        _recentFiles.Insert(0, item);
-        if (_recentFiles.Count > 20) _recentFiles.RemoveAt(20);
+        if (_recentFiles.FirstOrDefault() != item.Path) Remember(_recentFiles, item.Path);
     }
 
-    private static void Remember(List<string> items, string text)
+    private readonly DispatcherTimer _historyTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private void SaveHistory()
     {
+        _historyTimer.Stop();
+        _historyTimer.Tick -= FlushHistory;
+        _historyTimer.Tick += FlushHistory;
+        _historyTimer.Start();
+    }
+
+    private void FlushHistory(object? sender, object args)
+    {
+        _historyTimer.Stop();
+        try { Settings.Save(AppRuntime.Current.Paths); }
+        catch (Exception ex) { App.Log("history", ex, "Could not save recent items"); }
+    }
+
+    private void Remember(List<string> items, string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
         items.RemoveAll(x => string.Equals(x, text, StringComparison.OrdinalIgnoreCase));
         items.Insert(0, text);
         if (items.Count > 20) items.RemoveAt(20);
+        SaveHistory();
     }
 
     internal async Task DevWorkspaceAsync(string page)
@@ -41,6 +57,7 @@ public sealed partial class LibraryPage
         {
             await Task.Delay(2600);
             if (!IsLoaded) return;
+            if (page == "history") await HistoryAsync();
             if (page == "workspace") Workspace_Click(ToolsBtn, new RoutedEventArgs());
             if (page == "compare") await CompareAsync(_tiles.Where(t => t.Item.Kind == "image").Take(2).Select(t => t.Item).ToList());
             if (page == "versions") await GroupsAsync("Versions");
@@ -241,8 +258,16 @@ public sealed partial class LibraryPage
         finally { foreach (var p in players) p.Dispose(); }
     }
 
-    private async Task HistoryAsync()
+    internal async Task HistoryAsync()
     {
+        try { await ShowHistoryAsync(); }
+        catch (Exception ex) { App.Log("history", ex, ex.Message); ShowToast(ex.Message); }
+    }
+
+    private async Task ShowHistoryAsync()
+    {
+        var root = App.Window!.Content.XamlRoot;
+        var recent = _recentFiles.Count == 0 ? new List<FileItem>() : (await Api.ResolvePathsAsync(_recentFiles)).Files.ToList();
         var list = new StackPanel { Spacing = 6 };
         string? query = null;
         FileItem? file = null;
@@ -250,7 +275,17 @@ public sealed partial class LibraryPage
         void Refresh()
         {
             list.Children.Clear();
-            list.Children.Add(Dialogs.Text("Searches · pin a phrase to keep it after quitting"));
+            if (recent.Count + _recentQueries.Count + Settings.FolderVisits.Count > 0)
+                list.Children.Add(RowButton("Clear history and folder counts", () =>
+                {
+                    recent.Clear();
+                    _recentFiles.Clear();
+                    _recentQueries.Clear();
+                    Settings.FolderVisits.Clear();
+                    FlushHistory(null, EventArgs.Empty);
+                    Refresh();
+                }));
+            list.Children.Add(Dialogs.Text("Recent searches · pinned first"));
             foreach (var text in Settings.PinnedQueries.Concat(_recentQueries).Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 var row = new Grid { ColumnSpacing = 8 };
@@ -269,11 +304,18 @@ public sealed partial class LibraryPage
                 list.Children.Add(row);
             }
             list.Children.Add(Dialogs.Text("Recently opened"));
-            foreach (var f in _recentFiles) list.Children.Add(RowButton(f.Path, () => { file = f; close(); }));
-            list.Children.Add(RowButton("Clear session history", () => { _recentFiles.Clear(); _recentQueries.Clear(); Refresh(); }));
+            if (_recentQueries.Count + Settings.PinnedQueries.Count == 0) list.Children.Insert(list.Children.Count - 1, Dialogs.Text("Search the Library to see queries here."));
+            if (recent.Count == 0) list.Children.Add(Dialogs.Text("Open a file to see it here."));
+            foreach (var f in recent)
+            {
+                var row = RowButton(f.Name, () => { file = f; close(); });
+                ToolTipService.SetToolTip(row, f.Path);
+                list.Children.Add(row);
+            }
+
         }
         Refresh();
-        await Dialogs.ShowAsync(XamlRoot, "Recent and pinned", list, null, "Done", width: 560, gotClose: c => close = c);
+        await Dialogs.ShowAsync(root, "History", list, null, "Done", width: 560, gotClose: c => close = c);
         if (query != null)
         {
             var u = await Api.UnderstandAsync(query);

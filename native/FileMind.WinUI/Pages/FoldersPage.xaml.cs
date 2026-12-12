@@ -23,9 +23,50 @@ public sealed class FolderCard(FolderGroup group, ApiClient api)
 
 public sealed partial class FoldersPage : Page
 {
+    private List<FolderGroup> _groups = [];
+    private AppSettings Preferences => AppRuntime.Current.Settings;
+
+    private void FitCards()
+    {
+        if (Cards.ItemsPanelRoot is not ItemsWrapGrid panel || Cards.ActualWidth < 1) return;
+        double available = Cards.ActualWidth - Cards.Padding.Left - Cards.Padding.Right;
+        int columns = Math.Max(1, (int)Math.Round(available / 260));
+        panel.ItemWidth = Math.Max(1, Math.Floor(available / columns));
+    }
+
+    private void Refresh()
+    {
+        if (AppRuntime.Current.Api is not { } api) return;
+        var matches = _groups.Where(g => g.Path.Contains(Filter.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(g => Preferences.PinnedFolders.Contains(g.Path));
+        var sorted = Preferences.FolderSort switch
+        {
+            "name" => matches.ThenBy(g => Path.GetFileName(g.Path), StringComparer.CurrentCultureIgnoreCase),
+            "date" => matches.ThenByDescending(g => g.Latest),
+            "used" => matches.ThenByDescending(g => Preferences.FolderVisits.GetValueOrDefault(g.Path)),
+            _ => matches.ThenByDescending(g => g.Files)
+        };
+        var result = sorted.ThenBy(g => g.Path, StringComparer.OrdinalIgnoreCase).ToList();
+        Note.Text = result.Count > 0 ? $"{result.Count:N0} folders  ·  {result.Sum(g => g.Files):N0} files"
+            : _groups.Count == 0 ? "Add a folder to see its files here." : "No matching folders";
+        Cards.ItemsSource = result.Select(g => new FolderCard(g, api)).ToList();
+        FitCards();
+    }
+
     public FoldersPage()
     {
         InitializeComponent();
+        Cards.SizeChanged += (_, _) => FitCards();
+        Cards.Loaded += (_, _) => FitCards();
+        Order.SelectedValue = Preferences.FolderSort;
+        Order.SelectionChanged += (_, _) =>
+        {
+            if (Order.SelectedValue is not string key) return;
+            Preferences.FolderSort = key;
+            Preferences.Save(AppRuntime.Current.Paths);
+            Refresh();
+        };
+        Filter.TextChanged += (_, _) => Refresh();
         var add = new Button { Content = "Add folder", Style = Ui.Style("GlassAccentButton"), CornerRadius = new CornerRadius(7) };
         add.Click += async (_, _) =>
         {
@@ -55,9 +96,8 @@ public sealed partial class FoldersPage : Page
             var groups = await api.GetDirectoriesAsync();
             if (!IsLoaded) return;
             App.Window?.SetCount("folders", groups.Count.ToString("N0"));
-            Note.Text = groups.Count == 0 ? "Add a folder to see its files here."
-                : $"{groups.Count:N0} folders  ·  {groups.Sum(g => g.Files):N0} files";
-            Cards.ItemsSource = groups.OrderByDescending(g => AppRuntime.Current.Settings.PinnedFolders.Contains(g.Path)).Select(g => new FolderCard(g, api)).ToList();
+            _groups = groups;
+            Refresh();
         }
         catch (Exception ex) { Note.Text = "Couldn't load folders. " + ex.Message; }
     }
@@ -68,13 +108,13 @@ public sealed partial class FoldersPage : Page
         e.Handled = true;
         var menu = new MenuFlyout();
         var toggle = new MenuFlyoutItem { Text = card.Pinned ? "Unpin folder" : "Pin folder" };
-        toggle.Click += async (_, _) =>
+        toggle.Click += (_, _) =>
         {
             var settings = AppRuntime.Current.Settings;
             if (card.Pinned) settings.PinnedFolders.Remove(card.Location);
             else settings.PinnedFolders.Add(card.Location);
             settings.Save(AppRuntime.Current.Paths);
-            await LoadFoldersAsync();
+            Refresh();
         };
         menu.Items.Add(toggle);
         menu.ShowAt(row, e.GetPosition(row));

@@ -16,6 +16,18 @@ public class WorkspaceTests
     }
 
     [Fact]
+    public void HistoryAndFolderSortRoundTrip()
+    {
+        var settings = new AppSettings { FolderSort = "used", RecentQueries = ["night"], RecentPaths = [@"C:\studio\shot.mov"] };
+        settings.FolderVisits[@"C:\studio"] = 2;
+        var restored = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(settings))!;
+        Assert.Equal(settings.RecentQueries, restored.RecentQueries);
+        Assert.Equal(settings.RecentPaths, restored.RecentPaths);
+        Assert.Equal("used", restored.FolderSort);
+        Assert.Equal(2, restored.FolderVisits[@"C:\studio"]);
+    }
+
+    [Fact]
     public void PinsAndBudgetSurviveRestart()
     {
         var profile = new AppSettings { ThumbnailMB = 64, PinnedFolders = [@"C:\Project A"], PinnedQueries = ["rain at night"] };

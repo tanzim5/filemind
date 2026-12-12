@@ -90,6 +90,7 @@ public sealed class Understood
 
 public sealed class FolderGroup
 {
+    [JsonPropertyName("latest")] public double Latest { get; set; }
     [JsonPropertyName("path")] public string Path { get; set; } = "";
     [JsonPropertyName("files")] public int Files { get; set; }
     [JsonPropertyName("covers")] public int[] Covers { get; set; } = [];

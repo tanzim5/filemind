@@ -6,6 +6,31 @@ namespace FileMind.Core.Tests;
 
 public class UpdateServiceTests
 {
+    [Fact]
+    public void ZipOnlyReleaseCannotReplaceMsiOrStoreInstall()
+    {
+        var zip = new UpdateInfo("1.0.0", "page", "archive", "hash", "");
+        Assert.True(UpdateService.HasInstaller(InstallMode.Zip, zip));
+        Assert.False(UpdateService.HasInstaller(InstallMode.Msi, zip));
+        Assert.False(UpdateService.HasInstaller(InstallMode.Store, zip));
+        Assert.False(UpdateService.HasInstaller(InstallMode.Msi, zip with { MsiUrl = "installer" }));
+        Assert.True(UpdateService.HasInstaller(InstallMode.Msi, zip with { MsiUrl = "installer", MsiSha256 = "hash" }));
+    }
+
+    private sealed class OfflineHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable));
+    }
+
+    [Fact]
+    public async Task FailedCheckIsDistinctFromCurrentVersion()
+    {
+        using var http = new HttpClient(new OfflineHandler());
+        Assert.Null(await UpdateService.CheckAsync(http, "0.18.0"));
+        await Assert.ThrowsAsync<HttpRequestException>(() => UpdateService.CheckAsync(http, "0.18.0", reportFailure: true));
+    }
+
     [Theory]
     [InlineData("0.9.0", "v0.10.0", true)]
     [InlineData("0.10.0", "v0.9.9", false)]

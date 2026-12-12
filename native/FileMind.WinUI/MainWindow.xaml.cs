@@ -173,7 +173,7 @@ public sealed partial class MainWindow : Window
         {
             var st = AppRuntime.Current.Settings;
             var p = ThemeEngine.Find(st.Theme);
-            if (p.Key == "amoled") return;
+            if (p.Key == "amoled" && !st.Glass) return;
             byte a(double v) => (byte)(Math.Clamp(v, 0.05, 1) * 255);
             ThemeEngine.Apply(st, Root);
             RailCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.RailOpacity(st)), p.Rail.R, p.Rail.G, p.Rail.B));
@@ -209,7 +209,7 @@ public sealed partial class MainWindow : Window
             bar.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(0x80, fg.R, fg.G, fg.B);
             var hov = Windows.UI.Color.FromArgb(p.Dark ? (byte)0x24 : (byte)0x1A, fg.R, fg.G, fg.B);
             bar.ButtonHoverBackgroundColor = hov; bar.ButtonPressedBackgroundColor = hov;
-            var amoled = p.Key == "amoled";
+            var amoled = p.Key == "amoled" && !st.Glass;
             SystemBackdrop = !ThemeEngine.Liquid ? null : Backdrop(p);
             Root.Background = new SolidColorBrush(amoled ? Colors.Black : ThemeEngine.Liquid ? Colors.Transparent : p.Panel);
             if (amoled) { RailCard.Background = new SolidColorBrush(Colors.Black); PanelCard.Background = new SolidColorBrush(Colors.Black); BuildRail(); return; }
@@ -324,14 +324,24 @@ public sealed partial class MainWindow : Window
         MarkNav(_current);
     }
 
-    public void GoLibrary(Pages.LibraryState state) => Go(new Place("library", state));
+    public void GoLibrary(Pages.LibraryState state)
+    {
+        if (state.Q.DirectoryPath is { Length: > 0 } path)
+        {
+            var rt = AppRuntime.Current;
+            var visits = rt.Settings.FolderVisits;
+            visits[path] = visits.GetValueOrDefault(path) + 1;
+            try { rt.Settings.Save(rt.Paths); } catch (Exception ex) { App.Log("folder-history", ex, path); }
+        }
+        Go(new Place("library", state));
+    }
     public void OpenViewer(Pages.ViewerRequest request)
     {
-        Pages.LibraryPage.Current?.RememberFile(request.Item);
         Go(new Place("viewer", Viewer: request));
     }
     public void ViewerMoved(Pages.ViewerRequest request)
     {
+        Pages.LibraryPage.Current?.RememberFile(request.Item);
         if (_history.Current is { Page: "viewer" } cur) _history.ReplaceCurrent(cur with { Viewer = request });
     }
     public void GoHome() => Go(new Place("library", Pages.LibraryState.Home(Pages.LibraryPage.Current?.CurrentSort ?? "mtime")));
@@ -583,7 +593,7 @@ public sealed partial class MainWindow : Window
         {
             var selected = (string)item.Tag == tag;
             if (item.Icon is FontIcon icon)
-                icon.Opacity = selected ? 1 : 0.85;
+                icon.Foreground = (Brush)Application.Current.Resources[selected ? "AccentBrush" : "GlassTextPrimaryBrush"];
             if (selected && !ReferenceEquals(Nav.SelectedItem, item)) Nav.SelectedItem = item;
         }
     }
@@ -608,33 +618,40 @@ public sealed partial class MainWindow : Window
 
     private void Nav_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
     {
-        if (args.InvokedItemContainer?.Tag is string tag) Select(tag);
+        if (args.InvokedItemContainer?.Tag is not string tag) return;
+        if (tag == "history")
+        {
+            MarkNav(_current);
+            _ = Pages.LibraryPage.Current?.HistoryAsync();
+            return;
+        }
+        Select(tag);
     }
 
     private string _current = "library";
 
     private static readonly (string Key, string Label)[] Destinations =
-        [("library", "Library"), ("folders", "Folders"), ("discover", "Discover"), ("duplicates", "Duplicates")];
+        [("library", "Library"), ("folders", "Folders"), ("discover", "Discover"), ("duplicates", "Duplicates"), ("history", "History")];
 
     private readonly Dictionary<string, TextBlock> _counts = [];
 
-    /// <summary>Builds the four destinations: an accent-coloured icon, the name, and a quiet count on the right.</summary>
+    /// <summary>Builds the sidebar destinations: an accent-coloured icon, the name, and a quiet count on the right.</summary>
     public void BuildRail()
     {
         var previous = _counts.ToDictionary(x => x.Key, x => x.Value.Text);
         Nav.MenuItems.Clear(); _counts.Clear();
-        var glyphs = new Dictionary<string, string> { ["library"] = "", ["discover"] = "", ["folders"] = "", ["duplicates"] = "" };
+        var glyphs = new Dictionary<string, string> { ["history"] = "\uE81C", ["library"] = "", ["discover"] = "", ["folders"] = "", ["duplicates"] = "" };
         foreach (var (key, label) in Destinations)
         {
             var row = new Grid { ColumnSpacing = 8 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.Children.Add(new TextBlock { Text = label, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new TextBlock { Text = label, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center });
             var count = new TextBlock { Text = previous.GetValueOrDefault(key, ""), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)Application.Current.Resources["GlassTextTertiaryBrush"] };
             Grid.SetColumn(count, 1); row.Children.Add(count);
             _counts[key] = count;
-            var icon = new FontIcon { Glyph = glyphs[key], FontSize = 16, Foreground = (Brush)Application.Current.Resources["AccentBrush"] };
-            var item = new NavigationViewItem { Tag = key, Content = row, Icon = icon, MinHeight = 32, Height = 32 };
+            var icon = new FontIcon { Glyph = glyphs[key], FontSize = 17, Foreground = (Brush)Application.Current.Resources["AccentBrush"] };
+            var item = new NavigationViewItem { Tag = key, Content = row, Icon = icon, MinHeight = 35, Height = 35, SelectsOnInvoked = key != "history" };
             if (key == "folders")
             {
                 ToolTipService.SetToolTip(item, "Right-click for pinned folders");
@@ -689,7 +706,7 @@ public sealed partial class MainWindow : Window
                 t.Tick += (_, _) => { t.Stop(); Pages.LibraryPage.Current?.ToggleVoice(); };
                 t.Start();
             }
-            else if (!_devPageDone && dev is "workspace" or "compare" or "versions" or "transcripts" or "tray" or "index-options")
+            else if (!_devPageDone && dev is "history" or "workspace" or "compare" or "versions" or "transcripts" or "tray" or "index-options")
             {
                 _devPageDone = true;
                 _ = Pages.LibraryPage.Current?.DevWorkspaceAsync(dev);

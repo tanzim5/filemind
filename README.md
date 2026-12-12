@@ -48,7 +48,7 @@ that runs on your own machine. Type what you remember ("red logo on black", "a m
 - **Image sequences as one clip.** A folder of numbered frames (`render_0001.png`… PNG, JPG, TIFF, EXR, DPX, TGA) shows as one item with its frame count, searchable by a few sample frames and playable as a video with a speed menu. Delete, copy and move act on every frame.
 - **Hide small pictures.** Settings > Library can leave out anything under 256 to 1080 px. Nothing is deleted.
 - **See where your data is.** Settings > Storage lists everything File Mind keeps (index, previews, models, engine, logs), what it is for, how big it is, and lets you clear the safe parts.
-- **Updates.** File Mind checks for a new version once a day (you can turn that off) and, for an MSI or unzipped copy, downloads, verifies and installs it for you. winget and Microsoft Store copies update through their own tools.
+- **Updates.** Installed builds can check GitHub every 12 hours. Turn checks off in Settings. MSI and portable installations use their respective verified downloads. Store-managed WindowsApps copies leave updates to Microsoft Store.
 
 ### 🖱️ Work with your files
 - **Right-click a tile** in the Library for a menu: open, show in folder, copy the file or its path, favourite, find similar, add to a space, delete. Over several ticked files it acts on all of them. Right-click in the viewer for copy, show in Explorer, export and previous or next file.
@@ -72,12 +72,13 @@ that runs on your own machine. Type what you remember ("red logo on black", "a m
 Open **…** next to search or press **Ctrl+J** in the Library.
 
 - Collect a selection in the **Tray**, then drag the originals together. Select two photos or videos for **Compare**. Zoom is linked. Videos can start together muted, with no frame-sync guarantee.
-- **Recent and pinned** keeps searches and opened files for this session. Pin a phrase to run it again as a fresh query. Right-click a folder card to pin it, then right-click **Folders** in the sidebar for shortcuts.
+- **History** in the sidebar lists your last 20 searches and 20 opened files on this device. Pin a phrase to keep it when clearing history. Clearing also resets folder open counts.
+- **Folders** filters by name or path and sorts by file count, name, most recently modified file or opens in File Mind. Pinned folders stay first. Right-click a card to pin it. **Discover** previews your spaces above visual themes.
 - **Search transcripts** looks through existing audio transcripts and opens matching timestamps. Transcribe an audio file first.
 - **Version stacks** uses filename endings like v2, rev3 and final within a folder. **Suggested projects** looks for mixed media and related production subfolders. Both leave files in place.
 - **Indexing and exclusions** lets you skip folder names on subsequent scans and pause embedding batches during high CPU use. Already indexed items remain searchable.
 
-Press **Space** to preview a selected or hovered file and again to return. Hover across a video to sample up to 12 positions. In Settings, choose Full Dark, AMOLED or Pure White, or adjust transparency for glass themes. The thumbnail budget estimates cached image memory. Visible media, model weights and other process memory are separate.
+Press **Space** to preview a selected or hovered file and again to return. Hover across a video to sample up to 12 positions. In Settings, choose Full Dark, AMOLED or Pure White, or enable Glass in any theme. Selecting AMOLED switches to solid black. Enabling Glass lets the desktop show through. The thumbnail budget estimates cached image memory. Visible media, model weights and other process memory are separate.
 
 ## Get started
 
