@@ -58,15 +58,26 @@ def invalidate():
 def matrix():
     with _cache_lock:
         if _cache["dirty"] or _cache["mat"] is None:
-            rows = conn().execute(
-                "SELECT id, vec FROM files WHERE status='done' AND vec IS NOT NULL").fetchall()
-            if rows:
-                _cache["ids"] = np.array([r["id"] for r in rows])
-                _cache["mat"] = np.vstack([np.frombuffer(r["vec"], dtype=np.float32) for r in rows])
-            else:
-                _cache["ids"] = np.array([], dtype=int)
-                _cache["mat"] = np.zeros((0, 768), dtype=np.float32)
+            # Mark clean before reading so an invalidation during the scan survives.
             _cache["dirty"] = False
+            try:
+                ids, data = [], bytearray()
+                width = None
+                for row in conn().execute(
+                        "SELECT id, vec FROM files WHERE status='done' AND vec IS NOT NULL"):
+                    blob = row["vec"]
+                    if width is None:
+                        width = len(blob)
+                    if not width or width % 4 or len(blob) != width:
+                        raise ValueError("Inconsistent embedding dimensions")
+                    ids.append(row["id"])
+                    data.extend(blob)
+                # NumPy holds the buffer alive. No list of BLOBs or second matrix copy.
+                mat = np.frombuffer(data, dtype=np.float32).reshape(len(ids), (width or 3072) // 4)
+                _cache.update(ids=np.asarray(ids, dtype=int), mat=mat)
+            except Exception:
+                _cache["dirty"] = True
+                raise
         return _cache["ids"], _cache["mat"]
 
 

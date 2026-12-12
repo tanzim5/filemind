@@ -394,6 +394,7 @@ public sealed partial class LibraryPage : Page
             var projects = Api.GetProjectsAsync(); var tags = Api.GetTagsAsync(); var labels = Api.GetLabelsAsync();
             await Task.WhenAll(stats, roots, colors, moods, projects, tags, labels);
             _stats = stats.Result; _roots = roots.Result; _colors = colors.Result; _moods = moods.Result;
+            App.Window?.SetCount("library", _stats.Total > 0 ? _stats.Total.ToString("N0") : "");
             App.Window?.SetCount("folders", _roots.Count.ToString("N0"));
             _projects = projects.Result; _tagList = tags.Result.Tags; _labelList = labels.Result.Labels;
         }
@@ -1106,10 +1107,18 @@ public sealed partial class LibraryPage : Page
         if (srcAll.Count > srcShown.Count)
         {
             var more = new HyperlinkButton { Content = $"+{srcAll.Count - srcShown.Count} more", FontSize = 12, Padding = new Thickness(6, 4, 6, 4) };
-            var rest = new StackPanel { Spacing = 5, Width = 240 };
-            foreach (var source in srcAll.Skip(srcShown.Count)) rest.Children.Add(Chip(source.Label, _q.Source == source.Key, () => GoAsync(() => { _q.Source = _q.Source == source.Key ? null : source.Key; _title = ""; }), source.Color, source.Count, source.Label));
-            var flyout = new Flyout { Content = new ScrollViewer { Content = rest, MaxHeight = 450 } };
-            more.Click += (_, _) => flyout.ShowAt(more);
+            more.Click += (_, _) =>
+            {
+                var rest = new StackPanel { Spacing = 5, Width = 240 };
+                var flyout = new Flyout { Content = new ScrollViewer { Content = rest, MaxHeight = 450 } };
+                foreach (var source in srcAll.Skip(srcShown.Count))
+                    rest.Children.Add(Chip(source.Label, _q.Source == source.Key, () =>
+                    {
+                        flyout.Hide();
+                        return GoAsync(() => { _q.Source = _q.Source == source.Key ? null : source.Key; _title = ""; });
+                    }, source.Color, source.Count, source.Label));
+                flyout.ShowAt(more);
+            };
             srcChips.Add(more);
         }
         var byName = new HyperlinkButton { FontSize = 12, Padding = new Thickness(6, 4, 6, 4), Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { new LineIcon { Kind = "text", Size = 12 }, new TextBlock { Text = "By file name" } } } };
