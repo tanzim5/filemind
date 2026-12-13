@@ -155,6 +155,10 @@ def init():
             BEGIN UPDATE meta SET value = value + 1 WHERE key = 'index_gen'; END;
         CREATE TRIGGER IF NOT EXISTS files_gen_del AFTER DELETE ON files
             BEGIN UPDATE meta SET value = value + 1 WHERE key = 'index_gen'; END;
+        CREATE TRIGGER IF NOT EXISTS files_gen_display AFTER UPDATE OF name, kind, width, height ON files
+            WHEN OLD.name IS NOT NEW.name OR OLD.kind IS NOT NEW.kind
+                OR OLD.width IS NOT NEW.width OR OLD.height IS NOT NEW.height
+            BEGIN UPDATE meta SET value = value + 1 WHERE key = 'index_gen'; END;
         CREATE TRIGGER IF NOT EXISTS files_gen_upd AFTER UPDATE OF path, size, mtime, thumb, status ON files
             BEGIN UPDATE meta SET value = value + 1 WHERE key = 'index_gen'; END;
     """)
@@ -162,4 +166,7 @@ def init():
     for name, sql_type in (("sha256", "BLOB"), ("hash_key", "TEXT"), ("dh", "TEXT"), ("seq_json", "TEXT"), ("camera", "TEXT"), ("camera_key", "TEXT"), ("sharp", "REAL"), ("sharp_key", "TEXT"), ("ocr", "TEXT"), ("ocr_key", "TEXT")):
         if name not in cols:
             conn().execute(f"ALTER TABLE files ADD COLUMN {name} {sql_type}")
+    conn().execute("CREATE INDEX IF NOT EXISTS idx_files_gallery_name ON files(status,name COLLATE NOCASE,id)")
+    # Avoid scanning every embedding-bearing row when few files have OCR text.
+    conn().execute("CREATE INDEX IF NOT EXISTS idx_files_ocr_present ON files(id) WHERE status='done' AND ocr IS NOT NULL AND ocr != ''")
     conn().commit()

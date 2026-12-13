@@ -189,6 +189,30 @@ def workspace_indexing(body: dict = Body(...)):
 def directories():
     """One card per actual parent directory. No filesystem walk or vector reads."""
     where = _min_side_sql() or "1"
+    gen = _library_generation()
+    return _cached_directories(gen, where) if gen else _scan_directories(where)
+
+
+def _library_generation():
+    # Uncommitted results must never enter a cross-request cache.
+    c = db.conn()
+    if c.in_transaction:
+        return None
+    try:
+        row = c.execute("SELECT value FROM meta WHERE key='index_gen'").fetchone()
+    except sqlite3.OperationalError as exc:
+        if "no such table: meta" not in str(exc):
+            raise
+        return None
+    return (db.DB_PATH, row[0]) if row else None
+
+
+@lru_cache(maxsize=1)
+def _cached_directories(generation, where):
+    return _scan_directories(where)
+
+
+def _scan_directories(where):
     groups = {}
     for row in db.conn().execute(
             f"SELECT path, id, thumb, mtime FROM files f WHERE status='done' AND {where}"):
@@ -401,6 +425,8 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
     pn = {r["file_id"]: r["new_name"] for r in c.execute("SELECT * FROM proposed_names")}
     out = []
     for i in page:
+        if i not in rows:  # deleted between page selection and metadata lookup
+            continue
         d = _file_dict(rows[i])
         d["proposed"] = pn.get(i)
         out.append(d)
@@ -664,7 +690,6 @@ def discover():
 @app.get("/api/sources")
 def sources():
     """Which AI tool / app each file name looks like it came from, with counts."""
-    from collections import Counter
     return _source_counts(None)
 
 
@@ -678,7 +703,17 @@ def sources_in_view(body: dict = Body(...)):
 
 
 def _source_counts(ids, media=False):
-    from collections import Counter
+    if ids is None and (gen := _library_generation()):
+        return _cached_sources(gen, media)
+    return _scan_sources(ids, media)
+
+
+@lru_cache(maxsize=2)
+def _cached_sources(generation, media):
+    return _scan_sources(None, media)
+
+
+def _scan_sources(ids, media):
     c = db.conn()
     cnt = Counter()
     if ids is None:
@@ -799,7 +834,18 @@ def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None,
     c = db.conn()
     tokens = [t for t in re.split(r"\W+", (query_text or "").lower()) if len(t) > 1]
     out = []
-    # take a generous slice (everything when a filter may drop most of it), then filter + filename boost
+    # A rare kind or small root may have no hits in the first 600 global matches.
+    if root or kinds:
+        clauses, args = ["status='done'"], []
+        if root:
+            clauses.append("root_id=?")
+            args.append(root)
+        if kinds:
+            clauses.append("kind IN (" + ",".join("?" for _ in kinds) + ")")
+            args.extend(kinds)
+        scoped = c.execute("SELECT id FROM files WHERE " + " AND ".join(clauses), args)
+        eligible = np.fromiter((r[0] for r in scoped), dtype=ids.dtype)
+        order = order[np.isin(ids[order], eligible)]
     candidates = order if keep else order[: max(limit * 6, 600)]
     for start in range(0, len(candidates), 512):
         batch = candidates[start:start + 512]
@@ -849,7 +895,7 @@ def _ocr_matches(tokens) -> list[int]:
     if not words:
         return []
     try:
-        rows = db.conn().execute("SELECT id FROM files WHERE ocr IS NOT NULL AND ocr != '' AND " + " AND ".join("ocr LIKE ?" for _ in words) + " LIMIT 300",
+        rows = db.conn().execute("SELECT id FROM files INDEXED BY idx_files_ocr_present WHERE status='done' AND ocr IS NOT NULL AND ocr != '' AND " + " AND ".join("ocr LIKE ?" for _ in words) + " LIMIT 300",
                                  [f"%{w}%" for w in words]).fetchall()
     except sqlite3.OperationalError:
         return []
