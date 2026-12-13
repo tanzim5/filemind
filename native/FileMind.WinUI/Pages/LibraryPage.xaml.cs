@@ -270,7 +270,7 @@ public sealed partial class LibraryPage : Page
     /// <summary>Frosted or liquid look for the floating pieces: the search pill, the selection bar and the toast.</summary>
     public void ApplySurface()
     {
-        Ui.Surface(SearchPill, 8); Ui.Surface(ActionBar, 9);
+        Ui.Surface(SearchPill, 8); Ui.Surface(ActionGlass, 9);
     }
 
     public LibraryPage()
@@ -1935,7 +1935,7 @@ public sealed partial class LibraryPage : Page
         foreach (var t in _tiles) t.AnyChecked = any;
         var barWasHidden = ActionBar.Visibility != Visibility.Visible;
         ActionBar.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
-        if (any && barWasHidden) Anim.In(ActionBar, 180, 18);
+        if (any && barWasHidden) Anim.In(ActionGlass, 120);
         if (any) SyncFavButton();
         SelCount.Text = $"{_sel.Count:N0} selected";
         RemoveFromSpaceBtn.Visibility = _q.Project is not null ? Visibility.Visible : Visibility.Collapsed;

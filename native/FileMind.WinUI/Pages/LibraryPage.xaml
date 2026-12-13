@@ -175,11 +175,11 @@
         <ProgressRing x:Name="Busy" IsActive="False" Width="36" Height="36" HorizontalAlignment="Center" VerticalAlignment="Center"/>
 
         <!-- Floating bar for whatever is ticked: icons with short labels on frosted glass -->
-        <Border x:Name="ActionBar" Visibility="Collapsed" CornerRadius="8" Padding="10,7" Translation="0,0,24"
-                HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,22"
-                Background="{StaticResource ToolbarGlassBrush}" BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1">
-          <Border.Shadow><ThemeShadow/></Border.Shadow>
-          <StackPanel Orientation="Horizontal" Spacing="4">
+        <Grid x:Name="ActionBar" Visibility="Collapsed" Canvas.ZIndex="1" Background="Transparent"
+              HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,22">
+          <Border x:Name="ActionGlass" CornerRadius="8" IsHitTestVisible="False"
+                  Background="{StaticResource ToolbarGlassBrush}" BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1"/>
+          <StackPanel x:Name="SelectionActions" Orientation="Horizontal" Spacing="4" Margin="11,8">
             <TextBlock x:Name="SelCount" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" Margin="6,0,8,0"/>
             <Button x:Name="FavBtn" Style="{StaticResource GlassButton}" Click="Favourite_Click" Padding="9,5" ToolTipService.ToolTip="Favourite">
               <StackPanel Orientation="Horizontal" Spacing="6"><local:LineIcon x:Name="FavIcon" Kind="star" Size="13"/><TextBlock x:Name="FavText" Text="Favourite" FontSize="12.5"/></StackPanel></Button>
@@ -202,7 +202,7 @@
             <Button Style="{StaticResource GlassButton}" Content="Select all" FontSize="12.5" Click="SelectAll_Click" Padding="9,5"/>
             <Button Style="{StaticResource BarButton}" Click="SelectNone_Click" ToolTipService.ToolTip="Clear selection"><local:LineIcon Kind="close" Size="12"/></Button>
           </StackPanel>
-        </Border>
+        </Grid>
 
         <!-- A short message that fades by itself -->
         <InfoBar x:Name="Toast" IsOpen="False" IsClosable="True" Severity="Informational" HorizontalAlignment="Center" VerticalAlignment="Top"

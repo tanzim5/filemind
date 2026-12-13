@@ -57,6 +57,25 @@ public sealed partial class LibraryPage
         {
             await Task.Delay(2600);
             if (!IsLoaded) return;
+            if (page == "selection-bar")
+            {
+                foreach (var tile in _tiles.Take(4)) SetChecked(tile, true);
+                AfterSelectionChange();
+                await Task.Delay(600);
+                if (!IsLoaded) return;
+                var root = (UIElement)XamlRoot.Content;
+                var hits = new List<string>();
+                foreach (var action in SelectionActions.Children.OfType<Control>().Where(x => x.Visibility == Visibility.Visible))
+                {
+                    var point = action.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point(action.ActualWidth / 2, action.ActualHeight / 2));
+                    var found = VisualTreeHelper.FindElementsInHostCoordinates(point, root).ToList();
+                    var top = found.FirstOrDefault();
+                    DependencyObject? d = top;
+                    while (d != null && d != action) d = VisualTreeHelper.GetParent(d);
+                    hits.Add(d == action && action.IsEnabled ? "hit" : $"miss {point} {top?.GetType().Name} {found.Contains(action)}");
+                }
+                App.Log("selection-bar", null, $"{_sel.Count} selected, targets {string.Join(", ", hits)}");
+            }
             if (page == "sources-open") { _expandedSources = true; BuildSourceChips(); FitSidebar(true); }
             if (page == "name-groups") NameGroups_Click(this, new RoutedEventArgs());
             if (page == "documents") await GoAsync(() => _q.Kind = "doc");
