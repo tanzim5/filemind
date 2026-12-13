@@ -18,6 +18,61 @@ MIN_FRAMES = 24                                   # fewer than this is a handful
 MIN_DENSITY = 0.8                                 # at least this share of the numbers between first and last must exist
 DEFAULT_FPS = 24.0
 PROXY_DIR = DATA_DIR / "proxies"
+_mov_lock = threading.Lock()
+
+
+def mov_preview_path(path: Path, fid: int = 0) -> Path:
+    stat = path.stat()
+    key = f"{path}:{stat.st_size}:{stat.st_mtime_ns}"
+    return PROXY_DIR / (f"mov-{fid}_" + hashlib.sha256(key.encode()).hexdigest()[:24] + ".mp4")
+
+
+def _trim_mov_previews(current: Path, budget: int = 512 * 1024 * 1024):
+    """Limit disk use to the newest previews, always retaining the one being opened."""
+    try:
+        used = current.stat().st_size
+        older = sorted((p.stat().st_mtime_ns, p) for p in PROXY_DIR.glob("mov-*.mp4")
+                       if p != current and re.fullmatch(r"mov-(?:[0-9]+_)?[0-9a-f]{24}", p.stem))
+        for _, path in reversed(older):
+            used += path.stat().st_size
+            if used > budget:
+                path.unlink(missing_ok=True)
+    except OSError:
+        pass  # Another player may still have a preview open.
+
+
+def build_mov_preview(path: Path, fid: int = 0) -> Path:
+    """Keep QuickTime codecs out of the desktop player. Publish only complete previews."""
+    out = mov_preview_path(path, fid)
+    if out.is_file():
+        return out
+    if not _mov_lock.acquire(timeout=10):
+        raise RuntimeError("Another preview is still being prepared")
+    tmp = out.with_suffix(f".{os.getpid()}.part.mp4")
+    try:
+        if out.is_file():
+            return out
+        PROXY_DIR.mkdir(parents=True, exist_ok=True)
+        subprocess.run([
+            "ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-protocol_whitelist", "file",
+            "-i", str(path), "-map", "0:v:0", "-map", "0:a:0?",
+            "-vf", "scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p",
+            "-c:v", "libx264", "-preset", "veryfast", "-threads", "3", "-crf", "20",
+            "-c:a", "aac", "-ac", "2", "-movflags", "+faststart", str(tmp)
+        ], timeout=100, check=True, stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if not tmp.stat().st_size or mov_preview_path(path, fid) != out:
+            raise RuntimeError("Incomplete preview")
+        tmp.replace(out)
+        _trim_mov_previews(out)
+        return out
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        finally:
+            _mov_lock.release()
+
+
 _NUM = re.compile(r"^(?P<prefix>.*?)(?P<sep>[._\- ]?)(?P<num>\d{3,8})$")
 _NOT_SEQUENCES = ("camera", "screenshot", "whatsapp")      # IMG_0001.jpg, Screenshot 0001.png...: photos, not frames
 

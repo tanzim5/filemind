@@ -1,0 +1,66 @@
+<Page x:Class="FileMind.Pages.FoldersPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Grid Padding="20,54,20,12" RowSpacing="12" xmlns:local="using:FileMind.Pages">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+    </Grid.RowDefinitions>
+    <Grid ColumnSpacing="10" Margin="6,0">
+      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <TextBlock x:Name="Note" Style="{StaticResource SecondaryText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+      <TextBox x:Name="Filter" Grid.Column="1" Width="220" PlaceholderText="Find a folder or path" AutomationProperties.Name="Filter folders"/>
+      <ComboBox x:Name="Order" Grid.Column="2" Width="176" AutomationProperties.Name="Sort folders" SelectedValuePath="Tag">
+        <ComboBoxItem Tag="priority" Content="Prominent"/>
+        <ComboBoxItem Tag="files" Content="Most files"/>
+        <ComboBoxItem Tag="date" Content="Recently modified"/>
+        <ComboBoxItem Tag="name" Content="Name · A to Z"/>
+        <ComboBoxItem Tag="used" Content="Most opened"/>
+      </ComboBox>
+    </Grid>
+    <GridView x:Name="Cards" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OpenFolder"
+              ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Hidden">
+      <GridView.ItemsPanel>
+        <ItemsPanelTemplate><ItemsWrapGrid Orientation="Horizontal"/></ItemsPanelTemplate>
+      </GridView.ItemsPanel>
+      <GridView.ItemContainerStyle>
+        <Style TargetType="GridViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Margin" Value="0"/></Style>
+      </GridView.ItemContainerStyle>
+      <GridView.ItemTemplate>
+        <DataTemplate x:DataType="local:FolderCard">
+          <StackPanel HorizontalAlignment="Stretch" RightTapped="FolderMenu" Margin="6,4,6,12" Spacing="6" ToolTipService.ToolTip="{x:Bind Location}" AutomationProperties.Name="{x:Bind Location}">
+            <Grid Height="138" CornerRadius="8" Background="{StaticResource GlassFillStrongBrush}">
+              <local:LineIcon Kind="folder" Foreground="{StaticResource AccentBrush}" Size="36" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <Grid ColumnSpacing="2">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="2*"/>
+                  <ColumnDefinition Width="{x:Bind ExtraWidth}"/>
+                </Grid.ColumnDefinitions>
+                <Image Source="{x:Bind Main}" Stretch="UniformToFill"/>
+                <Grid Grid.Column="1" RowSpacing="2">
+                  <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="{x:Bind BottomHeight}"/>
+                  </Grid.RowDefinitions>
+                  <Image Source="{x:Bind Top}" Stretch="UniformToFill"/>
+                  <Image Grid.Row="1" Source="{x:Bind Bottom}" Stretch="UniformToFill"/>
+                </Grid>
+              </Grid>
+            </Grid>
+            <Grid ColumnSpacing="8" Margin="1,2,1,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <local:LineIcon Kind="folder" Foreground="{StaticResource AccentBrush}" Size="15" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="1" Text="{x:Bind Caption}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+              <TextBlock Grid.Column="2" Text="{x:Bind Count}" Style="{StaticResource SecondaryText}"/>
+            </Grid>
+            <TextBlock Text="{x:Bind Location}" Style="{StaticResource SecondaryText}" TextTrimming="CharacterEllipsis"/>
+          </StackPanel>
+        </DataTemplate>
+      </GridView.ItemTemplate>
+    </GridView>
+  </Grid>
+</Page>

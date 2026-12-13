@@ -1,3 +1,5 @@
+> Historical plan. See [0.95.0 release and update instructions](RELEASE-0.95.md) for the current Windows build.
+
 # File Mind: road to 1.0 (implementation plan)
 
 Written 2026-11-28 against `feature/all-glass-0.17` (HEAD 9ca7b8f). Audience: the model that executes it.

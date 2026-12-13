@@ -13,14 +13,18 @@ public static class ThemeEngine
 {
     private static Color C(string hex) => Windows.UI.Color.FromArgb(255, Convert.ToByte(hex[1..3], 16), Convert.ToByte(hex[3..5], 16), Convert.ToByte(hex[5..7], 16));
 
-    // Two calm, warm, solid looks (dark and light) in the spirit of Claude. Older theme keys fall back to dark.
+    // Keep Dark and Light first for the Windows theme mapping.
     public static readonly Palette[] All =
     [
         new("ink", "Dark", true, C("#1F1E1D"), C("#262624")),
         new("paper", "Light", false, C("#F5F4EE"), C("#FAF9F5")),
+        new("dark", "Full Dark", true, C("#111214"), C("#191A1D")),
+        new("amoled", "AMOLED", true, C("#000000"), C("#000000")),
+        new("white", "Pure White", false, C("#F5F6F8"), C("#FFFFFF")),
     ];
 
-    public static readonly string[] Accents = ["#D97757", "#FF5A1F", "#F43F5E", "#F59E0B", "#22A559", "#3B82F6", "#8B5CF6"];
+    public static readonly string[] Accents = ["#D97757", "#FF5A1F", "#F43F5E", "#F59E0B", "#22A559", "#3B82F6", "#8B5CF6",
+        "#DB2777", "#B64B31", "#B18B51", "#778942", "#008C85", "#0891B2", "#4F46E5", "#AE65D1", "#64748B"];
 
     public static ElementTheme Element() => Find(AppRuntime.Current.Settings.Theme).Dark ? ElementTheme.Dark : ElementTheme.Light;
 
@@ -42,7 +46,7 @@ public static class ThemeEngine
         catch (Exception) { return C("#D97757"); }
     }
 
-    /// <summary>The accent in use: one of the six, or Windows' own when the setting is "system".</summary>
+    /// <summary>The accent in use: a preset, or Windows' own when the setting is "system".</summary>
     public static Color AccentColor(AppSettings st) => st.Accent == "system" ? SystemAccent() : C(st.Accent.Length == 7 ? st.Accent : "#D97757");
 
     private static void Set(string key, Color c)
@@ -53,11 +57,11 @@ public static class ThemeEngine
     private static Color Lift(Color c, int d) => Windows.UI.Color.FromArgb(255, (byte)Math.Clamp(c.R + d, 0, 255), (byte)Math.Clamp(c.G + d, 0, 255), (byte)Math.Clamp(c.B + d, 0, 255));
 
     // One transparency setting (0 = solid, 1 = most glass). The floors keep text readable over any wallpaper:
-    // the page never drops below ~30 % opacity, the sidebar below ~16 % (the blurred acrylic behind keeps text legible).
+    // the page never drops below 63 % opacity, the sidebar below 47 % (the blurred acrylic behind keeps text legible).
     // Glass is for the control layer: the sidebar lets the wallpaper through, while the page the files sit on stays nearly solid so
     // pictures keep their colour (stacked see-through layers are what made it look muddy).
-    public static double RailOpacity(AppSettings st) => !st.Glass ? 1 : 1 - 0.85 * Math.Clamp(st.Transparency, 0, 1);
-    public static double PanelOpacity(AppSettings st) => !st.Glass ? 1 : 1 - 0.20 * Math.Clamp(st.Transparency, 0, 1);
+    public static double RailOpacity(AppSettings st) => !IsLiquid(st) ? 1 : 1 - 0.53 * Math.Clamp(st.Transparency, 0, 1);
+    public static double PanelOpacity(AppSettings st) => !IsLiquid(st) ? 1 : 1 - 0.37 * Math.Clamp(st.Transparency, 0, 1);
 
     /// <summary>One look now: clear glass with a bright top edge. (The older frosted style is gone.)</summary>
     public static bool IsLiquid(AppSettings st) => st.Glass;
@@ -157,15 +161,30 @@ public static class ThemeEngine
         Set("ScrimBrush", Windows.UI.Color.FromArgb(p.Dark ? (byte)0x8C : (byte)0x4D, 0, 0, 0));
         var surf = Windows.UI.Color.FromArgb(255, p.Panel.R, p.Panel.G, p.Panel.B);
         Set("SurfaceBrush", p.Dark ? C("#30302E") : C("#FFFFFF"));
-        Set("OverlayBrush", p.Dark ? C("#30302E") : C("#FFFFFF"));
+        Set("OverlayBrush", p.Panel);
 
         if (Liquid)
         {
             // Floating panels (viewer details, settings, toasts) stay readable but let the backdrop glow through a little.
-            Set("SurfaceBrush", p.Dark ? Windows.UI.Color.FromArgb(0xB8, Lift(surf, 14).R, Lift(surf, 14).G, Lift(surf, 14).B) : Windows.UI.Color.FromArgb(0xD8, 255, 255, 255));
-            Set("OverlayBrush", p.Dark ? Windows.UI.Color.FromArgb(0xD8, Lift(surf, 8).R, Lift(surf, 8).G, Lift(surf, 8).B) : Windows.UI.Color.FromArgb(0xE6, 255, 255, 255));
+            Set("SurfaceBrush", p.Dark ? Windows.UI.Color.FromArgb(0xDC, Lift(surf, 14).R, Lift(surf, 14).G, Lift(surf, 14).B) : Windows.UI.Color.FromArgb(0xD8, 255, 255, 255));
+            Set("OverlayBrush", p.Dark ? Windows.UI.Color.FromArgb(0xED, Lift(surf, 8).R, Lift(surf, 8).G, Lift(surf, 8).B) : Windows.UI.Color.FromArgb(0xE6, 255, 255, 255));
         }
 
+        if (p.Key is "dark" or "amoled" or "white")
+        {
+            Set("DividerBrush", p.Dark ? C("#28282B") : C("#E4E4E7"));
+            Set("GlassTextSecondaryBrush", p.Dark ? C("#CECED2") : C("#404044"));
+            Set("GlassTextTertiaryBrush", p.Dark ? C("#A1A1AA") : C("#626269"));
+            Set("GlassTextPrimaryBrush", p.Dark ? C("#FAFAFA") : C("#161618"));
+            if (!Liquid)
+            {
+                Set("SurfaceBrush", p.Key == "dark" ? Lift(surf, 10) : p.Panel);
+                Set("OverlayBrush", p.Panel);
+                Set("GlassFillBrush", p.Dark ? C("#151517") : C("#F6F6F8"));
+                Set("GlassFillStrongBrush", p.Dark ? C("#212124") : C("#EBEBEF"));
+                Set("GlassFillHoverBrush", p.Dark ? C("#29292D") : C("#E2E2E6"));
+            }
+        }
         var ac = AccentColor(st);
         Set("AccentFillBrush", Windows.UI.Color.FromArgb(Liquid ? (byte)0xCC : (byte)0xFF, ac.R, ac.G, ac.B));
         Set("AccentTintBrush", Windows.UI.Color.FromArgb(Liquid ? (byte)0x4D : (byte)0x33, ac.R, ac.G, ac.B));
@@ -178,19 +197,30 @@ public static class ThemeEngine
             aura.GradientStops[1].Color = Windows.UI.Color.FromArgb(0, ac.R, ac.G, ac.B);
         }
 
+        // In-app acrylic for the settings sheet, with a solid fallback for transparency off.
+        var transparency = Liquid ? Math.Clamp(st.Transparency, 0, 1) : 0;
+        if (Application.Current.Resources.TryGetValue("InspectorAcrylic", out var sheet) && sheet is AcrylicBrush acrylic)
+        {
+            acrylic.AlwaysUseFallback = transparency == 0;
+            acrylic.TintColor = acrylic.FallbackColor = p.Panel;
+            acrylic.TintOpacity = 1 - transparency * (p.Dark ? 0.32 : 0.24);
+            acrylic.TintLuminosityOpacity = 1 - transparency * (p.Dark ? 0.16 : 0.10);
+        }
+
         // Toolbars are frosted: whatever scrolls beneath them shows through blurred, tinted with the page colour.
         // True black stays solid, since blur over black only adds grey.
         if (Application.Current.Resources.TryGetValue("ToolbarGlassBrush", out var tv) && tv is AcrylicBrush glass)
         {
-            glass.TintColor = p.Panel; glass.FallbackColor = Windows.UI.Color.FromArgb(0xF8, p.Panel.R, p.Panel.G, p.Panel.B);
+            glass.AlwaysUseFallback = !Liquid;
+            glass.TintColor = p.Panel; glass.FallbackColor = Windows.UI.Color.FromArgb(0xFF, p.Panel.R, p.Panel.G, p.Panel.B);
             glass.TintOpacity = p.Dark ? 0.90 : 0.92;
             glass.TintLuminosityOpacity = p.Dark ? 0.9 : 0.95;
             if (Liquid)
             {
                 // Much more of the blurred scene shows through (low tint) while the luminosity layer keeps text legible.
-                glass.TintColor = p.Dark ? C("#262624") : C("#FAF9F5");
-                glass.TintOpacity = p.Dark ? 0.55 : 0.60;
-                glass.TintLuminosityOpacity = p.Dark ? 0.85 : 0.90;
+                glass.TintColor = p.Panel;
+                glass.TintOpacity = 1 - transparency * (p.Dark ? 0.48 : 0.40);
+                glass.TintLuminosityOpacity = 1 - transparency * (p.Dark ? 0.22 : 0.14);
             }
         }
     }

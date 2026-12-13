@@ -22,6 +22,7 @@ from . import names as names_mod
 from . import commit as commit_mod
 from . import db, embedder, extract, indexer, media_meta
 from . import understand as understand_mod
+from . import workspace
 from . import voice_stream
 from . import suggest as suggest_mod
 from . import tags as tags_mod
@@ -36,9 +37,6 @@ from . import space_suggest, space_match
 from . import sequences as sequences_mod
 
 app = FastAPI(title="Local File Brain")
-
-
-embedder._busy = lambda: bool(indexer.state.get("running"))
 
 
 class _ClientGone(logging.Filter):
@@ -76,7 +74,8 @@ def _settle():
         _drop_files(c, "root_id NOT IN (SELECT id FROM roots)")     # left behind by a folder that was forgotten long ago
         indexer.invalidate()
         import threading
-        threading.Thread(target=_warm_ideas, daemon=True).start()   # search ideas + model, once the first screen is up
+        threading.Thread(target=_load_search_model, daemon=True).start()   # loaded once, kept for good; never in front of a request
+        threading.Thread(target=_warm_ideas, daemon=True).start()   # search ideas, once the first screen is up
         time.sleep(3)
         indexer.backfill_colors()
         media_meta.backfill()
@@ -94,7 +93,19 @@ def _settle():
 _dims: dict[str, tuple[int, int] | None] = {}
 
 
+_metadata_epoch = 0
+
+
+def _refresh_metadata():
+    global _metadata_epoch, _label_cache, _tag_cache
+    if _metadata_epoch != indexer.removal_epoch:
+        _metadata_epoch = indexer.removal_epoch
+        _label_cache = _tag_cache = None
+        _dims.clear()
+
+
 def _thumb_dims(name):
+    _refresh_metadata()
     if not name:
         return None
     if name not in _dims:
@@ -140,6 +151,64 @@ def known_folders():
     return out
 
 
+@app.post("/api/workspace/files")
+def workspace_files(body: dict = Body(...)):
+    # Only resolve existing indexed items, never open arbitrary paths from a client.
+    if "paths" in body:
+        paths = list(dict.fromkeys(str(path) for path in body["paths"][:20]))
+        rows = {r["path"]: _file_dict(r) for r in db.conn().execute(
+            f"SELECT * FROM files WHERE status='done' AND path IN ({','.join('?' for _ in paths) or 'NULL'})", paths)}
+        return {"files": [rows[path] for path in paths if path in rows]}
+    ids = list(dict.fromkeys(int(i) for i in body.get("ids", [])[:200]))
+    rows = {r["id"]: _file_dict(r) for r in db.conn().execute(
+        f"SELECT * FROM files WHERE status='done' AND id IN ({','.join('?' for _ in ids) or 'NULL'})", ids)}
+    return {"files": [rows[i] for i in ids if i in rows]}
+
+
+@app.post("/api/workspace/transcripts")
+def transcript_matches(body: dict = Body(...)):
+    hits = []
+    for fid, start, end, text in transcribe_mod.matches(str(body.get("q", ""))):
+        row = db.conn().execute("SELECT * FROM files WHERE id=? AND status='done'", (fid,)).fetchone()
+        if row:
+            hits.append(dict(file_id=fid, start=start, end=end, text=text, file=_file_dict(row)))
+    return {"moments": hits}
+
+
+@app.post("/api/workspace/groups")
+def workspace_groups():
+    return workspace.groups(db.conn())
+
+
+@app.post("/api/workspace/indexing")
+def workspace_indexing(body: dict = Body(...)):
+    return indexer.configure_workspace(body)
+
+
+@app.get("/api/directories")
+def directories():
+    """One card per actual parent directory. No filesystem walk or vector reads."""
+    where = _min_side_sql() or "1"
+    groups = {}
+    for row in db.conn().execute(
+            f"SELECT path, id, thumb, mtime FROM files f WHERE status='done' AND {where}"):
+        path = os.path.dirname(row["path"])
+        key = os.path.normcase(path)
+        if key not in groups:
+            groups[key] = {"path": path, "files": 0, "covers": []}
+        group = groups[key]
+        group["files"] += 1
+        group["latest"] = max(group.get("latest", 0), row["mtime"] or 0)
+        if row["thumb"]:
+            covers = group["covers"]
+            covers.append((row["mtime"] or 0, row["id"]))
+            covers.sort(reverse=True)
+            del covers[3:]
+    for group in groups.values():
+        group["covers"] = [fid for _, fid in group["covers"]]
+    return sorted(groups.values(), key=lambda g: (-g["files"], g["path"].casefold()))
+
+
 @app.get("/api/roots")
 def roots():
     c = db.conn()
@@ -168,22 +237,14 @@ def add_root(body: dict = Body(...)):
     return {"id": rid, "path": path}
 
 
-_FILE_LINKS = ("project_files", "proposed_names", "file_tags", "file_labels", "moments", "moment_runs", "space_dismissals")
+_drop_files = indexer.drop_files
 
 
-def _drop_files(c, where: str, args: tuple = ()) -> int:
-    """Takes files out of the index with everything attached to them and their cached thumbnails. Never touches the originals."""
-    thumbs = [r["thumb"] for r in c.execute(f"SELECT thumb FROM files WHERE {where}", args) if r["thumb"]]
-    n = c.execute(f"SELECT COUNT(*) AS n FROM files WHERE {where}", args).fetchone()["n"]
-    if n == 0:
-        return 0
-    for table in _FILE_LINKS:
-        c.execute(f"DELETE FROM {table} WHERE file_id IN (SELECT id FROM files WHERE {where})", args)
-    c.execute(f"DELETE FROM files WHERE {where}", args)
-    c.commit()
-    for name in thumbs:
-        (extract.THUMB_DIR / name).unlink(missing_ok=True)
-    return n
+@app.post("/api/reconcile")
+def reconcile():
+    if indexer.state["running"]:
+        return -1
+    return indexer.prune_missing(db.conn())
 
 
 def _sweep_thumbs(c) -> None:
@@ -222,6 +283,7 @@ def stop_index():
 @app.get("/api/status")
 def status():
     s = dict(indexer.state)
+    s["removed"] = indexer.removal_epoch
     s["elapsed"] = round(time.time() - s["started"], 1) if s["running"] else 0
     return s
 
@@ -241,13 +303,17 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
           min_duration: float | None = None, max_duration: float | None = None,
           min_fps: float | None = None, aspect: str | None = None,
           codec: str | None = None, ids_only: bool = False, tag: str | None = None, label: str | None = None,
-          media: bool = False):
+          media: bool = False, directory: str | None = None):
     where, args = ["f.status='done'"], []      # only fully read files; never half-processed cards
     if media:                                   # the All page can show just pictures and videos
         where.append("f.kind IN ('image','video')")
     hide = _min_side_sql()
     if hide:
         where.append(hide)
+    if directory:
+        db.conn().create_function("parent_dir", 1, lambda p: os.path.normcase(os.path.dirname(p)), deterministic=True)
+        where.append("parent_dir(f.path)=?")
+        args.append(os.path.normcase(directory))
     if root:
         where.append("f.root_id=?"); args.append(root)
     if kind and kind != "all":
@@ -293,6 +359,16 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
              "label": "COALESCE((SELECT CASE label WHEN 'red' THEN 1 WHEN 'orange' THEN 2 WHEN 'yellow' THEN 3 WHEN 'green' THEN 4 "
                       "WHEN 'blue' THEN 5 WHEN 'purple' THEN 6 ELSE 7 END FROM file_labels WHERE file_id=f.id), 9), f.mtime DESC"}.get(sort, "f.mtime DESC")
     c = db.conn()
+    # Most pages need no post-processing. Limit before materialising names, palettes or vectors.
+    if limit >= 0 and offset >= 0 and smart_members is None and not (discover or source or pattern or color or near or sort == "color"):
+        scope = " FROM files f WHERE " + " AND ".join(where)
+        ordered = scope + " ORDER BY " + order + ", f.id"
+        if ids_only:
+            return {"ids": [r[0] for r in c.execute("SELECT f.id" + ordered, args)]}
+        total = c.execute("SELECT COUNT(*)" + scope, args).fetchone()[0]
+        page = c.execute("SELECT f.*, (SELECT new_name FROM proposed_names WHERE file_id=f.id) AS proposed"
+                         + ordered + " LIMIT ? OFFSET ?", [*args, max(0, limit), max(0, offset)])
+        return {"total": total, "files": [dict(_file_dict(r), proposed=r["proposed"]) for r in page]}
     base = c.execute(f"SELECT f.id, f.name, f.path, f.width, f.height, f.dom, f.pal FROM files f WHERE {' AND '.join(where)} ORDER BY {order}", args).fetchall()
     meta = {r["id"]: r for r in base}
     ids = [r["id"] for r in base]
@@ -303,7 +379,7 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
         ids = [i for i in ids if i in discovered]
     # filters that are computed (file-name source / pattern, colour) are applied here
     if source:
-        ids = [i for i in ids if (names_mod.source_of_row(meta[i]) or "none") == source]
+        ids = [i for i in ids if _source_matches(meta[i], source)]
     if pattern:
         ids = [i for i in ids if names_mod.source_of_row(meta[i]) is None and names_mod.signature(meta[i]["name"]) == pattern]
     if color:
@@ -339,6 +415,7 @@ _label_cache: dict | None = None
 
 
 def _file_labels() -> dict:
+    _refresh_metadata()
     global _label_cache
     if _label_cache is None:
         try:
@@ -439,6 +516,7 @@ _tag_cache: dict | None = None
 
 
 def _file_tags() -> dict:
+    _refresh_metadata()
     global _tag_cache
     if _tag_cache is None:
         out: dict = {}
@@ -512,7 +590,7 @@ def tags_delete(name: str):
     return tags_list()
 
 
-_SCOPE_KEYS = ("root", "kind", "project", "unassigned", "color", "near", "source", "pattern", "discover", "tag", "label", "media")
+_SCOPE_KEYS = ("root", "directory", "kind", "project", "unassigned", "color", "near", "source", "pattern", "discover", "tag", "label", "media")
 
 
 @app.post("/api/facets")
@@ -560,7 +638,7 @@ def _smart_space_ids(pid: int) -> set[int] | None:
     if row is None:
         return None
     spec = json.loads(row["spec"])
-    params = {key: spec[key] for key in ("root", "kind", "color", "source", "after", "before",
+    params = {key: spec[key] for key in ("root", "directory", "kind", "color", "source", "after", "before",
                                         "min_size", "max_size", "min_width", "min_height",
                                         "min_pixels", "min_duration", "max_duration", "min_fps", "aspect", "codec") if spec.get(key) is not None}
     members = files(**params, ids_only=True)["ids"]
@@ -640,6 +718,15 @@ MOODS = [("neon", "Neon glow", "neon glowing lights at night, cyberpunk colours"
          ("dreamy", "Dreamy haze", "dreamy hazy soft focus, misty atmosphere")]
 
 
+def _load_search_model():
+    if not embedder.ready():
+        return
+    try:
+        embedder.get_model()          # a search that arrives meanwhile waits on the same load instead of failing
+    except Exception:
+        import traceback; traceback.print_exc()
+
+
 def _warm_ideas():
     if not embedder.ready():          # first run: the model is fetched from the app, then this runs
         return
@@ -692,9 +779,10 @@ def name_groups(min_count: int = 4):
     return {"groups": out}
 
 
-def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None, neg=None):
+def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None, neg=None, boost=None):
     """qvec is one query vector, or several stacked (k x 768): then a file must fit every one of
-    them, so the weakest match counts most (several search tags narrow the results)."""
+    them, so the weakest match counts most (several search tags narrow the results).
+    boost(row) adds to a file's rank for soft hints ("around March", "probably on my desktop")."""
     ids, mat = indexer.matrix()
     if len(ids) == 0:
         return []
@@ -717,7 +805,7 @@ def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None,
         batch = candidates[start:start + 512]
         batch_ids = [int(ids[idx]) for idx in batch]
         rows = {r["id"]: r for r in c.execute(
-            f"SELECT id,name,root_id,kind,size,width,height,duration,fps,mtime,taken,codec,pal FROM files "
+            f"SELECT id,name,path,root_id,kind,size,width,height,duration,fps,mtime,taken,codec,pal FROM files "
             f"WHERE id IN ({','.join('?' for _ in batch_ids)})", batch_ids)}
         for idx, fid in zip(batch, batch_ids):
             if exclude_id and fid == exclude_id:
@@ -730,6 +818,8 @@ def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None,
             score, key = float(sims[idx]), float(rank_by[idx])
             if tokens and all(t in r["name"].lower() for t in tokens):
                 key += 1.0   # exact filename hits float to the top
+            if boost:
+                key += boost(r)
             out.append((key, score, fid))
             if keep and len(out) >= limit * 3:
                 break
@@ -740,7 +830,7 @@ def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None,
     for fid in _ocr_matches(tokens):
         if fid in seen_ids or (exclude_id and fid == exclude_id):
             continue
-        r = c.execute("SELECT id,name,root_id,kind,size,width,height,duration,fps,mtime,taken,codec,pal FROM files WHERE id=? AND status='done'", (fid,)).fetchone()
+        r = c.execute("SELECT id,name,path,root_id,kind,size,width,height,duration,fps,mtime,taken,codec,pal FROM files WHERE id=? AND status='done'", (fid,)).fetchone()
         if not r or (root and r["root_id"] != root) or (kinds and r["kind"] not in kinds) or (keep and not keep(r)):
             continue
         out.append((1.5, 0.3, fid))
@@ -772,6 +862,14 @@ def _when(r):
     return taken if taken and taken > 0 else r["mtime"]
 
 
+_GENERATORS = {k for k, *_ in names_mod.RULES} - {"whatsapp", "camera", "screenshot", "creation"}
+
+
+def _source_matches(r, source):
+    detected = names_mod.source_of_row(r) or "none"
+    return detected not in _GENERATORS if source == "non_generated" else detected == source
+
+
 def _search_filter(body):
     """Keep semantic results inside the same exact filters used by the library view."""
     color, source, project = body.get("color"), body.get("source"), body.get("project")
@@ -786,7 +884,9 @@ def _search_filter(body):
             labelled = {r[0] for r in db.conn().execute(
                 f"SELECT file_id FROM file_labels WHERE label IN ({','.join('?' * len(wanted))})", wanted)}
     smallest, side = _min_side()
-    if not (color or source or project or tagged is not None or labelled is not None or smallest or any(value is not None for value in filters.values())):
+    directory = os.path.normcase(body.get("directory") or "")
+    pattern = body.get("pattern")
+    if not (pattern or directory or color or source or project or tagged is not None or labelled is not None or smallest or any(value is not None for value in filters.values())):
         return None
     members = None
     if project:
@@ -795,6 +895,10 @@ def _search_filter(body):
             members = {r[0] for r in db.conn().execute("SELECT file_id FROM project_files WHERE project_id=?", (project,))}
 
     def keep(r):
+        if pattern and (names_mod.source_of_row(r) or names_mod.signature(r["name"]) != pattern):
+            return False
+        if directory and os.path.normcase(os.path.dirname(r["path"])) != directory:
+            return False
         if tagged is not None and r["id"] not in tagged:
             return False
         if labelled is not None and r["id"] not in labelled:
@@ -827,7 +931,7 @@ def _search_filter(body):
                 return False
         if color and colors_mod.shares(r["pal"]).get(color, 0) < colors_mod.MIN_SHARE:
             return False
-        if source and (names_mod.source_of_row(r) or "none") != source:
+        if source and not _source_matches(r, source):
             return False
         return members is None or r["id"] in members
     return keep
@@ -867,10 +971,35 @@ def search(body: dict = Body(...)):
     if not qs:
         return {"files": []}
     its = [understand_mod.understand(q, **_ask_context(body)) for q in qs]
+    contextual = body.get("contextual") is True
+    if contextual:
+        for q, it in zip(qs, its):
+            strict = re.match(r"^(only|strictly|exactly)\b", q, re.I)
+            if strict:
+                if "color" in it["soft"]:
+                    it["color"] = it["soft"].pop("color")
+                for key in ("after", "before"):
+                    if key in it["soft"]:
+                        it["filters"][key] = it["soft"].pop(key)
+                it["text"] = re.sub(r"^(only|strictly|exactly)\b\s*", "", it["text"], flags=re.I)
+            else:
+                if it["color"]:
+                    it["soft"]["color"], it["color"] = it["color"], None
+                if {"after", "before"} <= it["filters"].keys():
+                    for key in ("after", "before"):
+                        it["soft"][key] = it["filters"].pop(key)
+                if it["text"] and it["soft"].get("color"):
+                    it["text"] = it["soft"]["color"] + " " + it["text"]
     merged, flt = dict(body), dict(body.get("filters") or {})
+    soft = dict(body.get("soft") or {})              # soft hints: rank higher, never exclude
     for it in its:                                   # what was said joins what was already chosen; chosen filters win
         for k, v in it["filters"].items():
             flt.setdefault(k, v)
+        for k, v in it.get("soft", {}).items():
+            if contextual:
+                soft[k] = v  # The latest correction supersedes a previous guess.
+            else:
+                soft.setdefault(k, v)
         if it["color"] and not merged.get("color"):
             merged["color"] = it["color"]
         if it["source"] and not merged.get("source"):
@@ -879,27 +1008,97 @@ def search(body: dict = Body(...)):
             merged["tag"] = FAVOURITE
         if it["kinds"] and not kinds:
             kinds = it["kinds"]
+    if "after" in flt or "before" in flt:            # an exact date wins over a vague one
+        soft.pop("after", None); soft.pop("before", None)
+    if merged.get("color"):
+        soft.pop("color", None)
+    place_roots = _place_roots(soft.get("place"))
+    has_text = any(it["text"] for it in its)
+    if not has_text and not contextual:              # nothing to rank by meaning: the soft hints become the filters
+        if "after" in soft:
+            flt.setdefault("after", soft["after"]); flt.setdefault("before", soft["before"])
+        if soft.get("color") and not merged.get("color"):
+            merged["color"] = soft["color"]
+        if len(place_roots) == 1 and not root:
+            root = merged["place_root"] = next(iter(place_roots))
     merged["filters"] = flt
     keep = _search_filter(merged)
     chips = [c for it in its for c in it["chips"]]
-    if not any(it["text"] for it in its) and (kinds or flt or merged.get("color") or merged.get("source") or merged.get("tag")):
+    if contextual and not has_text and not any(it["without"] for it in its):
+        # A memory made entirely of metadata has no semantic vector. Rank lightweight
+        # rows and fetch full records only for the requested page.
+        boost = _soft_boost(soft, place_roots)
+        conn = db.conn()
+        rows = conn.execute("SELECT id,name,path,root_id,kind,size,width,height,duration,fps,mtime,taken,codec,pal "
+                            "FROM files WHERE status='done'")
+        ranked = sorted(((boost(r) if boost else 0, _when(r) or 0, r["id"]) for r in rows
+                         if (not root or root == r["root_id"]) and (not kinds or r["kind"] in kinds)
+                         and (not keep or keep(r))), reverse=True)
+        ids = [fid for _, _, fid in ranked[offset:offset + limit]]
+        page = {r["id"]: _file_dict(r) for r in conn.execute(
+            f"SELECT * FROM files WHERE id IN ({','.join('?' for _ in ids) or 'NULL'})", ids)}
+        return {"files": [page[i] for i in ids if i in page], "understood": []}
+    if not has_text and (kinds or flt or merged.get("color") or merged.get("source") or merged.get("tag") or merged.get("place_root")):
         # "files from 1 month ago", "red photos": nothing to look for by meaning, so these are just the matching files
         params = {k: v for k, v in flt.items() if k in _DETAIL_PARAMS}
         found = files(kind=kinds[0] if kinds and len(kinds) == 1 else None, color=merged.get("color"), source=merged.get("source"),
-                      tag=merged.get("tag"), root=root, limit=limit + offset, **params)["files"][offset:]
+                      tag=merged.get("tag"), root=root, directory=body.get("directory"), limit=limit + offset, **params)["files"][offset:]
         return {"files": found, "understood": chips}
     vecs, negs, texts = [], [], []
     for q, it in zip(qs, its):
         if it["without"]:
             negs.append(embedder.embed_query(it["without"]))
+        if contextual and has_text and not it["text"]:
+            continue
         text = it["text"] or {"video": "a video", "image": "a photo", "audio": "a sound"}.get(kinds[0] if kinds else "", q)
         vecs.append(embedder.embed_query(text)); texts.append(text)
     qvec = vecs[0] if len(vecs) == 1 else np.vstack(vecs)
     neg = None
     if negs:
         neg = np.mean(negs, axis=0); neg /= np.linalg.norm(neg) or 1
-    found = _rank(qvec, root, kinds, limit + offset, query_text=texts[0] if len(vecs) == 1 and texts else None, keep=keep, neg=neg)[offset:]
+    found = _rank(qvec, root, kinds, limit + offset, query_text=texts[0] if len(vecs) == 1 and texts else None, keep=keep, neg=neg,
+                  boost=_soft_boost(soft, place_roots))[offset:]
     return {"files": found, "understood": chips}
+
+
+def _place_roots(place: str | None) -> set[int]:
+    """Indexed folders whose path names the place ("desktop" -> C:/Users/me/Desktop)."""
+    if not place:
+        return set()
+    out = set()
+    for r in db.conn().execute("SELECT id, path FROM roots"):
+        parts = [p for p in re.split(r"[\\/]+", (r["path"] or "").lower()) if p]
+        if any(p == place or p.startswith(place) for p in parts):
+            out.add(r["id"])
+    return out
+
+
+def _soft_boost(soft: dict, place_roots: set[int]):
+    """Extra rank for files that fit the soft hints: inside a vague date window (most near its middle),
+    showing the colour, or sitting in the named place. Nothing is excluded."""
+    after, before, color, place = soft.get("after"), soft.get("before"), soft.get("color"), soft.get("place")
+    if after is None and not color and not place:
+        return None
+    mid = half = None
+    if after is not None and before is not None and before > after:
+        mid, half = (after + before) / 2, (before - after) / 2
+    segment = re.compile(rf"/{re.escape(place)}[^/]*/") if place else None
+
+    def boost(r):
+        add = 0.0
+        if mid is not None:
+            gap = abs(_when(r) - mid)
+            if gap <= half:
+                add += 0.4 + 0.3 * (1 - gap / half)
+        if color:
+            share = colors_mod.shares(r["pal"]).get(color, 0)
+            if share >= 0.05:
+                add += 0.7 * min(share / 0.3, 1.0)
+        if place and (r["root_id"] in place_roots or
+                      segment.search("/" + (r["path"] or "").lower().replace("\\", "/"))):
+            add += 0.4
+        return add
+    return boost
 
 
 _DETAIL_PARAMS = {"after", "before", "min_size", "max_size", "min_width", "min_height", "min_pixels", "min_duration", "max_duration", "min_fps", "aspect", "codec"}
@@ -971,7 +1170,7 @@ def index_speed(body: dict = Body(...)):
 
 @app.post("/api/search/image")
 async def search_by_image(file: UploadFile = File(...), root: int | None = None, limit: int = 100,
-                          text: str = "", text_weight: float = search_mix.DEFAULT_TEXT_WEIGHT):
+                          text: str = "", text_weight: float = search_mix.DEFAULT_TEXT_WEIGHT, directory: str | None = None):
     tmp = extract.TMP_DIR / f"query_{int(time.time()*1000)}{Path(file.filename).suffix}"
     tmp.write_bytes(await file.read())
     try:
@@ -983,7 +1182,7 @@ async def search_by_image(file: UploadFile = File(...), root: int | None = None,
             q = search_mix.combine(q, embedder.embed_query(text.strip()[:300]), text_weight)
     finally:
         tmp.unlink(missing_ok=True)
-    return {"files": _rank(q, root, None, limit)}
+    return {"files": _rank(q, root, None, limit, keep=_search_filter({"directory": directory}) if directory else None)}
 
 
 @app.get("/api/stats")
@@ -1252,6 +1451,31 @@ def open_file(fid: int):
     return FileResponse(r["path"])
 
 
+def _mov_path(fid: int) -> Path:
+    row = db.conn().execute("SELECT path FROM files WHERE id=? AND kind='video'", (fid,)).fetchone()
+    if not row or Path(row["path"]).suffix.lower() != ".mov" or not os.path.isfile(row["path"]):
+        raise HTTPException(404, "Movie unavailable")
+    return Path(row["path"])
+
+
+@app.post("/api/mov/{fid}/preview")
+def prepare_mov(fid: int):
+    path = _mov_path(fid)
+    try:
+        sequences_mod.build_mov_preview(path, fid)
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        raise HTTPException(422, "Could not prepare movie preview") from None
+    return {"ready": True}
+
+
+@app.get("/api/mov/{fid}/preview.mp4")
+def play_mov(fid: int):
+    preview = sequences_mod.mov_preview_path(_mov_path(fid), fid)
+    if not preview.is_file():
+        raise HTTPException(404, "Movie preview unavailable")
+    return FileResponse(preview, media_type="video/mp4")
+
+
 @app.post("/api/sequence/{fid}/proxy")
 def sequence_proxy(fid: int):
     """Makes the preview video of a sequence (a minute at most for a long one) so it can be played."""
@@ -1393,7 +1617,7 @@ def create_project(body: dict = Body(...)):
             vectors = [embedder.embed_query(q.strip()) for q in queries if q.strip()]
             if vectors:
                 vec = embedder._norm(np.mean(vectors, axis=0)).astype(np.float32).tobytes()
-        allowed = {"qs", "root", "kind", "color", "source", "after", "before", "min_size", "max_size",
+        allowed = {"qs", "root", "directory", "kind", "color", "source", "after", "before", "min_size", "max_size",
                    "min_width", "min_height", "min_pixels", "min_duration", "max_duration", "min_fps", "aspect", "codec"}
         spec = {key: value for key, value in spec.items() if key in allowed and value is not None}
     c = db.conn()

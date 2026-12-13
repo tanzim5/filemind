@@ -16,7 +16,8 @@ public sealed class TileLayout : VirtualizingLayout
     private double _width, _height;
     private int _count = -1;
     private bool _dirty = true;
-    private readonly HashSet<int> _realized = [];
+    private HashSet<int> _realized = [], _wanted = [];
+    private double _maxHeight, _previousY;
 
     public TileMode Mode { get => _mode; set { if (_mode != value) { _mode = value; _dirty = true; InvalidateMeasure(); } } }
     public double Target { get => _target; set { if (Math.Abs(_target - value) > 0.5) { _target = value; _dirty = true; InvalidateMeasure(); } } }
@@ -39,29 +40,32 @@ public sealed class TileLayout : VirtualizingLayout
 
         var view = context.RealizationRect;
         var pad = Math.Max(view.Height, 600) * 0.6;
-        var top = view.Y - pad;
-        var bottom = view.Y + view.Height + pad;
+        // Bias the existing realization budget towards the direction of travel.
+        var bias = Math.Clamp(view.Y - _previousY, -pad * .5, pad * .5);
+        _previousY = view.Y;
+        var top = view.Y - pad + bias;
+        var bottom = view.Y + view.Height + pad + bias;
 
-        var wanted = new HashSet<int>();
-        for (var i = 0; i < _rects.Length; i++)
+        // Every layout emits nondecreasing top edges, including shortest-column
+        // masonry. Start early enough to include tall tiles crossing the viewport.
+        var first = 0;
+        var end = _rects.Length;
+        while (first < end)
         {
-            var r = _rects[i];
-            if (r.Bottom < top) continue;
-            if (r.Y > bottom && _mode != TileMode.Masonry) break;   // rows and grids are ordered top to bottom
-            if (r.Y > bottom) continue;
-            wanted.Add(i);
+            var mid = first + (end - first) / 2;
+            if (_rects[mid].Y + _maxHeight < top) first = mid + 1;
+            else end = mid;
         }
-        foreach (var i in _realized.Where(i => !wanted.Contains(i)).ToList())
-        {
-            if (i < context.ItemCount) context.RecycleElement(context.GetOrCreateElementAt(i));
-            _realized.Remove(i);
-        }
-        foreach (var i in wanted)
-        {
-            var element = context.GetOrCreateElementAt(i);
-            element.Measure(new Size(_rects[i].Width, _rects[i].Height));
-            _realized.Add(i);
-        }
+        _wanted.Clear();
+        for (var i = first; i < _rects.Length && _rects[i].Y <= bottom; i++)
+            if (_rects[i].Bottom >= top) _wanted.Add(i);
+
+        foreach (var i in _realized)
+            if (!_wanted.Contains(i) && i < context.ItemCount)
+                context.RecycleElement(context.GetOrCreateElementAt(i));
+        foreach (var i in _wanted)
+            context.GetOrCreateElementAt(i).Measure(new Size(_rects[i].Width, _rects[i].Height));
+        (_realized, _wanted) = (_wanted, _realized);
         return new Size(width, _height);
     }
 
@@ -77,6 +81,7 @@ public sealed class TileLayout : VirtualizingLayout
 
     private void Compute(VirtualizingLayoutContext context, double width)
     {
+        _maxHeight = 0;
         _width = width;
         _count = context.ItemCount;
         _rects = new Rect[_count];
@@ -97,6 +102,7 @@ public sealed class TileLayout : VirtualizingLayout
                     var c = 0;
                     for (var k = 1; k < cn; k++) if (heights[k] < heights[c]) c = k;
                     _rects[i] = new Rect(c * (w + gap), heights[c], w, h);
+                    _maxHeight = Math.Max(_maxHeight, h);
                     heights[c] += h + gap;
                 }
                 _height = heights.Max();
@@ -135,6 +141,7 @@ public sealed class TileLayout : VirtualizingLayout
                 var cn = Math.Max(2, (int)Math.Round((width + gap) / (target + gap)));
                 var w = (width - gap * (cn - 1)) / cn;
                 var h = Math.Round(contact ? w : w * 9 / 16);
+                _maxHeight = h;
                 for (var i = 0; i < _count; i++)
                     _rects[i] = new Rect(i % cn * (w + gap), i / cn * (h + gap), w, h);
                 _height = _count == 0 ? 0 : Math.Ceiling(_count / (double)cn) * (h + gap) - gap;
@@ -146,6 +153,7 @@ public sealed class TileLayout : VirtualizingLayout
     private double PlaceRow(VirtualizingLayoutContext context, int first, int last, double y, double h, double gap, bool justify)
     {
         h = Math.Floor(h);
+        _maxHeight = Math.Max(_maxHeight, h);
         double x = 0;
         for (var i = first; i <= last; i++)
         {

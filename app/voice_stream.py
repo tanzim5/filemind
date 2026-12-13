@@ -27,8 +27,7 @@ BUFFER_CAP = 20 * SR
 PROMPT = "Searching my files: photos, videos, screenshots, songs, 4K, sunset, interview, Midjourney, ChatGPT, Veo, Kling, Runway, Sora."
 HOTWORDS = "Midjourney ChatGPT Veo Kling Runway Sora ComfyUI 4K 1080p"
 
-PARTIAL_REPO, PARTIAL_DIR = transcribe.REPO, transcribe.MODEL_DIR                          # "base": quick, for the live words
-FINAL_REPO, FINAL_DIR = transcribe.DICTATION_REPO, transcribe.DICTATION_DIR                # "small": careful, for the final text
+REPO, MODEL_DIR = transcribe.REPO, transcribe.MODEL_DIR                                      # one model ("small") for live words and final text
 FILES = transcribe.FILES
 
 
@@ -128,15 +127,15 @@ _use_lock = threading.Lock()
 _idle_timer: threading.Timer | None = None
 _active = False
 
-state = {"running": False, "done": 0, "total": 145_000_000, "error": ""}   # the "base" model is all it needs
+state = {"running": False, "done": 0, "total": 485_000_000, "error": ""}   # the one "small" model
 
 
 def ready_partial() -> bool:
-    return all((PARTIAL_DIR / n).exists() for n in FILES)
+    return all((MODEL_DIR / n).exists() for n in FILES)
 
 
 def ready_final() -> bool:
-    return all((FINAL_DIR / n).exists() for n in FILES)
+    return ready_partial()
 
 
 def status() -> dict:
@@ -144,8 +143,7 @@ def status() -> dict:
 
 
 def prepare():
-    """Downloads the voice model (the small "base" one, about 145 MB) in the background; safe to call repeatedly.
-    A bigger "small" model is used for the final text only if it happens to be on the PC already."""
+    """Downloads the voice model (the one "small" model, about 485 MB) in the background; safe to call repeatedly."""
     if state["running"] or ready_partial():
         return status()
     state.update(running=True, done=0, error="")
@@ -154,7 +152,7 @@ def prepare():
         try:
             with requests.Session() as session:
                 session.headers["User-Agent"] = "FileMind"
-                for repo, folder in ((PARTIAL_REPO, PARTIAL_DIR),):
+                for repo, folder in ((REPO, MODEL_DIR),):
                     folder.mkdir(parents=True, exist_ok=True)
                     for name in FILES:
                         out = folder / name
@@ -176,15 +174,14 @@ def prepare():
     return status()
 
 
-def _load(which: str):
+def _load(which: str = "model"):
     with _models_lock:
-        if which not in _models:
+        if "model" not in _models:
             from faster_whisper import WhisperModel
-            folder = PARTIAL_DIR if which == "partial" else FINAL_DIR
             cuda = transcribe._gpu()
-            _models[which] = WhisperModel(str(folder), device="cuda" if cuda else "cpu",
-                                          compute_type="float16" if cuda else "int8", local_files_only=True)
-        return _models[which]
+            _models["model"] = WhisperModel(str(MODEL_DIR), device="cuda" if cuda else "cpu",
+                                            compute_type="float16" if cuda else "int8", local_files_only=True)
+        return _models["model"]
 
 
 def unload():
@@ -204,14 +201,14 @@ def _touch():
 
 
 class Recogniser:
-    """Wraps the two Whisper models as the plain functions Utterance needs."""
+    """Wraps the Whisper model as the plain functions Utterance needs."""
 
     def __init__(self):
         self.language = None
 
     def partial(self, audio: np.ndarray) -> str:
         with _use_lock:
-            model = _load("partial")
+            model = _load()
             segments, info = model.transcribe(audio, beam_size=1, without_timestamps=True, condition_on_previous_text=False,
                                               temperature=0.0, vad_filter=False, language=self.language, initial_prompt=PROMPT,
                                               hotwords=HOTWORDS)
@@ -222,10 +219,8 @@ class Recogniser:
             return text
 
     def final(self, audio: np.ndarray) -> str:
-        if not ready_final():
-            return self.partial(audio)
         with _use_lock:
-            model = _load("final")
+            model = _load()
             segments, _ = model.transcribe(audio, beam_size=5, without_timestamps=True, condition_on_previous_text=False,
                                            temperature=0.0, vad_filter=False, language=self.language, initial_prompt=PROMPT,
                                            hotwords=HOTWORDS)

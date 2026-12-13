@@ -7,7 +7,7 @@ using Windows.System;
 namespace FileMind.Pages;
 
 /// <summary>The one look for every dialog in the app: the theme's card surface (frosted or liquid), a hairline, radius 10,
-/// a serif title, an accent-filled primary button at the right and a quiet secondary one, 20 px of padding all round.
+/// a semibold title, an accent-filled primary button at the right and a quiet secondary one, 20 px of padding all round.
 /// The dialog draws its own title and buttons, so the stock grey footer band never appears.</summary>
 internal static class Dialogs
 {
@@ -52,7 +52,7 @@ internal static class Dialogs
         }
 
         var stack = new StackPanel { Spacing = 16, Padding = new Thickness(20) };
-        stack.Children.Add(new TextBlock { Text = title, Style = Ui.Style("TitleText"), FontSize = 22, TextWrapping = TextWrapping.Wrap });
+        stack.Children.Add(new TextBlock { Text = title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 19, TextWrapping = TextWrapping.Wrap });
         if (body is not null) stack.Children.Add(body);
         stack.Children.Add(problem);
 

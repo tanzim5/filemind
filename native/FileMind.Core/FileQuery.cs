@@ -12,8 +12,9 @@ public sealed class FileQuery
     public static bool DefaultMediaOnly { get; set; } = true;
 
     /// <summary>True on the plain All page (no type, folder, tag, space or other scope), where only pictures and videos are shown.</summary>
-    public bool MediaOnlyActive => DefaultMediaOnly && Kind == "all" && Root is null && Project is null && !Unassigned && Color is null
+    public bool MediaOnlyActive => DefaultMediaOnly && Kind == "all" && Root is null && DirectoryPath is null && Project is null && !Unassigned && Color is null
         && Near is null && Source is null && Discover is null && Pattern is null && Tag is null && Label is null;
+    public string? DirectoryPath { get; set; }
     public int? Root { get; set; }
     public int? Project { get; set; }
     public bool Unassigned { get; set; }
@@ -39,6 +40,12 @@ public sealed class FileQuery
     public double? MinFps { get; set; }
     public string? Aspect { get; set; }
     public string? Codec { get; set; }
+
+    /// <summary>Soft hints from the question (after, before, color, place) sent along with a text search: they rank files higher, never exclude.
+    /// Always replaced, never edited in place, because <see cref="Clone"/> shares it.</summary>
+    public Dictionary<string, object>? Soft { get; set; }
+    /// <summary>What the soft hints are called on screen ("Around March").</summary>
+    public List<string> SoftChips { get; set; } = [];
 
     public FileQuery Clone() => (FileQuery)MemberwiseClone();
 
@@ -73,8 +80,35 @@ public sealed class FileQuery
         if (u.Color is not null) Color = u.Color;
         if (u.Source is not null) Source = u.Source;
         if (u.Favourite) Tag = "Favourites";
+        ApplySoft(u);
         return u.Text;
     }
+
+    /// <summary>With words to search, the soft hints ride along and show as quiet chips. With no words nothing ranks, so a vague date or colour becomes a plain filter, as the engine does.</summary>
+    private void ApplySoft(Understood u)
+    {
+        if (u.Soft is not { Count: > 0 } soft) return;
+        double? D(string k) => soft.TryGetValue(k, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.Number ? v.GetDouble() : null;
+        string? S(string k) => soft.TryGetValue(k, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString() : null;
+        if (u.Text.Length == 0)
+        {
+            if (After is null && Before is null && D("after") is { } a && D("before") is { } b) { After = a; Before = b; }
+            if (Color is null && S("color") is { Length: > 0 } c) Color = c;
+            return;
+        }
+        var hint = new Dictionary<string, object>(Soft ?? []);
+        if (After is null && Before is null && D("after") is { } a2 && D("before") is { } b2) { hint["after"] = a2; hint["before"] = b2; }
+        if (Color is null && S("color") is { Length: > 0 } c2) hint["color"] = c2;
+        if (S("place") is { Length: > 0 } pl) hint["place"] = pl;
+        if (hint.Count == 0) return;
+        Soft = hint;
+        var chips = new List<string>(SoftChips);
+        foreach (var ch in u.Chips.Where(x => x.Soft && hint.ContainsKey(x.Key == "date" ? "after" : x.Key)))
+            chips.Add(ch.Key == "date" ? ch.Value : $"{ch.Value} preferred");
+        SoftChips = chips;
+    }
+
+    public void ClearSoft() { Soft = null; SoftChips = []; }
 
     public bool HasDetailFilters => DetailFilters().Count > 0;
 
@@ -97,7 +131,7 @@ public sealed class FileQuery
     }
 
     /// <summary>True when something other than the plain sort narrows the library.</summary>
-    public bool IsNarrowed => Kind != "all" || Root is not null || Project is not null || Unassigned
+    public bool IsNarrowed => Kind != "all" || Root is not null || DirectoryPath is not null || Project is not null || Unassigned
         || Color is not null || Near is not null || Source is not null || Discover is not null || Pattern is not null || Tag is not null || Label is not null || HasDetailFilters;
 
     public string ToQueryString(int limit, int offset)
@@ -111,7 +145,7 @@ public sealed class FileQuery
         }
         if (Kind != "all") Add("kind", Kind);
         if (MediaOnlyActive) Add("media", "true");
-        Add("root", Root); Add("project", Project);
+        Add("directory", DirectoryPath); Add("root", Root); Add("project", Project);
         if (Unassigned) Add("unassigned", "true");
         Add("color", Color); Add("near", Near); Add("source", Source); Add("discover", Discover); Add("pattern", Pattern); Add("tag", Tag); Add("label", Label);
         foreach (var (k, v) in DetailFilters()) Add(k, v);
@@ -124,7 +158,9 @@ public sealed class FileQuery
         var body = new Dictionary<string, object?> { ["qs"] = queries.ToArray(), ["limit"] = limit, ["offset"] = offset };
         foreach (var (k, v) in Clock()) body[k] = v;
         if (Kind != "all") body["kinds"] = new[] { Kind };
-        else if (MediaOnlyActive) body["kinds"] = new[] { "image", "video" };
+        body["contextual"] = true;
+        if (Pattern is not null) body["pattern"] = Pattern;
+        if (DirectoryPath is not null) body["directory"] = DirectoryPath;
         if (Root is not null) body["root"] = Root;
         if (Project is not null) body["project"] = Project;
         if (Color is not null) body["color"] = Color;
@@ -133,6 +169,7 @@ public sealed class FileQuery
         if (Label is not null) body["label"] = Label;
         var f = DetailFilters();
         if (f.Count > 0) body["filters"] = f;
+        if (Soft is { Count: > 0 }) body["soft"] = Soft;
         return body;
     }
 }

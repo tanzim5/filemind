@@ -8,7 +8,18 @@ namespace FileMind.Pages;
 /// <summary>One tile in the grid. The thumbnail is only requested when the tile is actually shown on screen.</summary>
 public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChanged
 {
-    private BitmapImage? _thumb;
+    // UI thread only. Recycling a tile no longer retains its bitmap for the lifetime of the query.
+    private static readonly Dictionary<string, (BitmapImage Image, long Cost, LinkedListNode<string> Node)> Cache = [];
+    private static readonly LinkedList<string> Recency = new();
+    private static long _bytes;
+
+    public static void DropCache()
+    {
+        Cache.Clear();
+        Recency.Clear();
+        Brushes.Clear();
+        _bytes = 0;
+    }
     private bool _checked, _hover, _focused, _anyChecked, _always;
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -17,8 +28,29 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
     public FileItem Item { get; } = item;
     public string Name => Item.Name;
     public bool HasThumb => Item.HasThumb;
-    public Visibility ThumbVisible => Item.HasThumb ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility GlyphVisible => Item.HasThumb || Item.Kind == "audio" ? Visibility.Collapsed : Visibility.Visible;
+    private bool IsWord => Item.Ext.Equals(".docx", StringComparison.OrdinalIgnoreCase);
+    public Visibility DocumentVisible => IsWord ? Visibility.Visible : Visibility.Collapsed;
+    private string? _excerpt;
+    public string DocumentText
+    {
+        get
+        {
+            if (!IsWord) return "";
+            if (_excerpt == null) { _excerpt = Name; _ = LoadExcerptAsync(); }
+            return _excerpt;
+        }
+    }
+    private async Task LoadExcerptAsync()
+    {
+        try
+        {
+            var text = await WordPreview.ReadAsync(Item.Path, 900);
+            if (text.Length > 0) { _excerpt = text; Raise(nameof(DocumentText)); }
+        }
+        catch (Exception) { /* Keep the filename for unavailable or protected documents. */ }
+    }
+    public Visibility ThumbVisible => Item.HasThumb && !IsWord ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility GlyphVisible => IsWord || Item.HasThumb || Item.Kind == "audio" ? Visibility.Collapsed : Visibility.Visible;
     public Visibility AudioVisible => Item.Kind == "audio" ? Visibility.Visible : Visibility.Collapsed;
     public string IconKind => Item.Kind switch { "audio" => "music", "video" => "video", _ => "file" };
     public Visibility LabelVisible => Item.Label is null ? Visibility.Collapsed : Visibility.Visible;
@@ -28,6 +60,7 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
         if (Brushes.TryGetValue(hex, out var b)) return b;
         try { b = new(Windows.UI.Color.FromArgb(255, Convert.ToByte(hex[1..3], 16), Convert.ToByte(hex[3..5], 16), Convert.ToByte(hex[5..7], 16))); }
         catch (Exception) { b = new(Windows.UI.Color.FromArgb(255, 48, 48, 46)); }
+        if (Brushes.Count >= 1024) Brushes.Clear();
         return Brushes[hex] = b;
     }
     public Microsoft.UI.Xaml.Media.Brush LabelBrush => HexBrush(LabelInfo.Hex(Item.Label));
@@ -71,13 +104,31 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
     {
         get
         {
-            if (!Item.HasThumb) return null;
-            if (_thumb is not null) return _thumb;
+            if (IsWord || !Item.HasThumb) return null;
+            var width = Math.Clamp(DecodeWidth, 100, 480);
+            var key = $"{Item.Path}|{Item.Mtime}|{Item.Size}|{width}";
+            if (Cache.TryGetValue(key, out var hit))
+            {
+                Recency.Remove(hit.Node);
+                Recency.AddFirst(hit.Node);
+                return hit.Image;
+            }
             // The previews sit on this PC already: read the file directly instead of going through the engine.
             Uri? uri = Item.ThumbFile is { Length: > 0 } f && DiskThumbs is { } dir && System.IO.File.Exists(System.IO.Path.Combine(dir, f))
                 ? new Uri(System.IO.Path.Combine(dir, f)) : api?.ThumbUri(Item.Id);
             if (uri is null) return null;   // launch snapshot and no preview file on disk: the dominant colour stands in
-            return _thumb = new BitmapImage(uri) { DecodePixelWidth = DecodeWidth };
+            var image = new BitmapImage { DecodePixelWidth = width, UriSource = uri };
+            var cost = (long)(4 * width * width / Math.Max(0.1, Aspect));
+            var budget = Math.Clamp(AppRuntime.Current.Settings.ThumbnailMB, 32, 512) * 1024L * 1024;
+            Cache[key] = (image, cost, Recency.AddFirst(key));
+            _bytes += cost;
+            while (_bytes > budget && Recency.Last is { } last)
+            {
+                _bytes -= Cache[last.Value].Cost;
+                Cache.Remove(last.Value);
+                Recency.RemoveLast();
+            }
+            return image;
         }
     }
 }

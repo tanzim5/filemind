@@ -8,8 +8,13 @@
     <DataTemplate x:Key="TileTemplate" x:DataType="local:TileVm">
       <Grid CornerRadius="6" Background="{x:Bind Placeholder}" CanDrag="True" Tag="{x:Bind}"
             DragStarting="Tile_DragStarting" Tapped="Tile_Tapped" RightTapped="Tile_RightTapped"
-            PointerEntered="Tile_PointerEntered" PointerExited="Tile_PointerExited">
+            PointerMoved="Tile_Moved" PointerEntered="Tile_PointerEntered" PointerExited="Tile_PointerExited">
         <Image Source="{x:Bind Thumb}" Stretch="UniformToFill" Visibility="{x:Bind ThumbVisible}"/>
+        <Border Visibility="{x:Bind DocumentVisible}" Background="#FAFAF8" Padding="16">
+          <TextBlock Text="{x:Bind DocumentText, Mode=OneWay}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                     FontFamily="Segoe UI, Nirmala UI" FontSize="12" Foreground="#212121"/>
+        </Border>
+        <Image x:Name="ScrubPreview" Stretch="UniformToFill" IsHitTestVisible="False" Visibility="Collapsed"/>
         <local:LineIcon Kind="{x:Bind IconKind}" Size="38" Opacity="0.5" Visibility="{x:Bind GlyphVisible}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         <local:AudioCard Vm="{x:Bind}" Visibility="{x:Bind AudioVisible}"/>
         <Rectangle Fill="{StaticResource TileScrimBrush}" Height="70" VerticalAlignment="Bottom"
@@ -30,7 +35,6 @@
             <local:LineIcon Kind="check" Size="13" Foreground="White" Visibility="{x:Bind RingVisibleCheck, Mode=OneWay}"/>
           </Grid>
         </Border>
-        <Border BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1" CornerRadius="8" IsHitTestVisible="False"/>
         <Border BorderBrush="{StaticResource AccentBrush}" BorderThickness="2.5" CornerRadius="8" IsHitTestVisible="False"
                 Visibility="{x:Bind RingVisible, Mode=OneWay}"/>
       </Grid>
@@ -47,8 +51,8 @@
       </Grid.ColumnDefinitions>
 
       <Border x:Name="FilterPanel" Grid.Column="0" Background="Transparent" BorderThickness="0" Padding="0" Visibility="Visible">
-        <ScrollViewer VerticalScrollBarVisibility="Hidden">
-          <StackPanel x:Name="SectionStack" Spacing="18" Padding="2,14,2,16">
+        <ScrollViewer x:Name="SideScroll" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Hidden">
+          <StackPanel x:Name="SectionStack" Spacing="12" Padding="2,12,2,8">
 
             <StackPanel x:Name="SecTypes" Spacing="6">
               <local:WrapPanel x:Name="TypeChips" Columns="3" Spacing="6"/>
@@ -62,6 +66,17 @@
             <StackPanel x:Name="SecSources" Spacing="8">
               <TextBlock Text="Sources" Style="{StaticResource SectionLabel}"/>
               <local:WrapPanel x:Name="SourceChips" Columns="2" Spacing="6"/>
+              <ScrollViewer x:Name="ExtraViewport" VerticalScrollBarVisibility="Hidden" HorizontalScrollMode="Disabled">
+                <StackPanel>
+                  <StackPanel x:Name="SourceExtra" Visibility="Collapsed" Spacing="4"/>
+                  <StackPanel x:Name="NameRows" Visibility="Collapsed" Spacing="4"/>
+                </StackPanel>
+              </ScrollViewer>
+            </StackPanel>
+
+            <StackPanel x:Name="QuickColours" Spacing="6">
+              <TextBlock Text="Colours" Style="{StaticResource SectionLabel}"/>
+              <local:WrapPanel x:Name="QuickDots" Columns="8" Spacing="6"/>
             </StackPanel>
 
             <StackPanel x:Name="SecColours" Spacing="8">
@@ -81,15 +96,6 @@
             <StackPanel x:Name="SecMoods" Spacing="8">
               <TextBlock Text="Looks &amp; moods" Style="{StaticResource SectionLabel}"/>
               <local:WrapPanel x:Name="MoodChips" Columns="2" Spacing="6"/>
-            </StackPanel>
-
-            <StackPanel x:Name="SecSpaces" Spacing="8">
-              <Grid>
-                <TextBlock Text="Spaces" Style="{StaticResource SectionLabel}" VerticalAlignment="Center"/>
-                <Button Style="{StaticResource GlassButton}" HorizontalAlignment="Right" Padding="6,1" CornerRadius="4" Click="NewSpace_Click" ToolTipService.ToolTip="New space">
-                  <local:LineIcon Kind="plus" Size="11"/></Button>
-              </Grid>
-              <StackPanel x:Name="SpaceList" Spacing="2"/>
             </StackPanel>
 
             <StackPanel x:Name="SecDetails" Spacing="8">
@@ -136,20 +142,6 @@
 
 
         <!-- A space that is open offers files that probably belong in it. Nothing is added until you press the tick. -->
-        <!-- Moments inside videos and sounds that match a search: tap one to open the clip at that moment -->
-        <Border x:Name="MomentStrip" Visibility="Collapsed" VerticalAlignment="Top" Margin="0,88,0,0" Padding="12,8,12,10"
-                Style="{StaticResource GlassCard}" SizeChanged="SuggestStrip_SizeChanged">
-          <StackPanel Spacing="8">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-              <TextBlock Text="Moments in your videos" Style="{StaticResource SectionLabel}"/>
-              <TextBlock x:Name="MomentNote" FontSize="11.5" Foreground="{StaticResource GlassTextTertiaryBrush}"/>
-            </StackPanel>
-            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" HorizontalScrollMode="Auto" VerticalScrollMode="Disabled">
-              <StackPanel x:Name="MomentRow" Orientation="Horizontal" Spacing="10" Padding="0,0,0,6"/>
-            </ScrollViewer>
-          </StackPanel>
-        </Border>
-
         <Border x:Name="SuggestStrip" Visibility="Collapsed" VerticalAlignment="Top" Margin="0,88,0,0" Padding="12,8,12,10"
                 Style="{StaticResource GlassCard}" SizeChanged="SuggestStrip_SizeChanged">
           <StackPanel Spacing="8">
@@ -183,11 +175,11 @@
         <ProgressRing x:Name="Busy" IsActive="False" Width="36" Height="36" HorizontalAlignment="Center" VerticalAlignment="Center"/>
 
         <!-- Floating bar for whatever is ticked: icons with short labels on frosted glass -->
-        <Border x:Name="ActionBar" Visibility="Collapsed" CornerRadius="8" Padding="10,7" Translation="0,0,24"
-                HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,22"
-                Background="{StaticResource ToolbarGlassBrush}" BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1">
-          <Border.Shadow><ThemeShadow/></Border.Shadow>
-          <StackPanel Orientation="Horizontal" Spacing="4">
+        <Grid x:Name="ActionBar" Visibility="Collapsed" Canvas.ZIndex="1" Background="Transparent"
+              HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,22">
+          <Border x:Name="ActionGlass" CornerRadius="8" IsHitTestVisible="False"
+                  Background="{StaticResource ToolbarGlassBrush}" BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1"/>
+          <StackPanel x:Name="SelectionActions" Orientation="Horizontal" Spacing="4" Margin="11,8">
             <TextBlock x:Name="SelCount" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" Margin="6,0,8,0"/>
             <Button x:Name="FavBtn" Style="{StaticResource GlassButton}" Click="Favourite_Click" Padding="9,5" ToolTipService.ToolTip="Favourite">
               <StackPanel Orientation="Horizontal" Spacing="6"><local:LineIcon x:Name="FavIcon" Kind="star" Size="13"/><TextBlock x:Name="FavText" Text="Favourite" FontSize="12.5"/></StackPanel></Button>
@@ -205,12 +197,12 @@
             <Button Style="{StaticResource GlassButton}" Content="Move to…" FontSize="12.5" Click="MoveTo_Click" Padding="9,5"/>
             <Button Style="{StaticResource GlassButton}" Click="Export_Click" Padding="9,5" ToolTipService.ToolTip="Convert, shrink or resize the selected files into new files">
               <StackPanel Orientation="Horizontal" Spacing="6"><local:LineIcon Kind="export" Size="13"/><TextBlock Text="Export" FontSize="12.5"/></StackPanel></Button>
-            <Button Style="{StaticResource GlassButton}" Click="Delete_Click" Padding="9,5">
-              <StackPanel Orientation="Horizontal" Spacing="6"><local:LineIcon Kind="trash" Size="13" Foreground="#FFD93A3F"/><TextBlock Text="Delete" FontSize="12.5" Foreground="#FFD93A3F"/></StackPanel></Button>
+            <Button Style="{StaticResource GlassButton}" Click="Delete_Click" Padding="9,5" Background="#FF9C2536" BorderBrush="#FFB74352">
+              <StackPanel Orientation="Horizontal" Spacing="6"><local:LineIcon Kind="trash" Size="13" Foreground="White"/><TextBlock Text="Delete" FontSize="12.5" Foreground="White"/></StackPanel></Button>
             <Button Style="{StaticResource GlassButton}" Content="Select all" FontSize="12.5" Click="SelectAll_Click" Padding="9,5"/>
             <Button Style="{StaticResource BarButton}" Click="SelectNone_Click" ToolTipService.ToolTip="Clear selection"><local:LineIcon Kind="close" Size="12"/></Button>
           </StackPanel>
-        </Border>
+        </Grid>
 
         <!-- A short message that fades by itself -->
         <InfoBar x:Name="Toast" IsOpen="False" IsClosable="True" Severity="Informational" HorizontalAlignment="Center" VerticalAlignment="Top"
@@ -265,18 +257,20 @@
       </Grid.ColumnDefinitions>
 
       <!-- The search pill. Each Enter adds a search tag; tags combine. -->
-      <Border x:Name="SearchPill" Height="32" CornerRadius="8" Padding="10,0,2,0" HorizontalAlignment="Stretch" VerticalAlignment="Center"
+      <Border x:Name="SearchPill" Height="30" CornerRadius="6" Padding="10,0,2,0" HorizontalAlignment="Stretch" VerticalAlignment="Center"
               Background="{StaticResource FieldFillBrush}" BorderBrush="{StaticResource FieldBorderBrush}" BorderThickness="1">
         <Grid ColumnSpacing="8">
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
           <local:LineIcon Kind="search" Size="14" VerticalAlignment="Center"/>
-          <StackPanel x:Name="QueryTags" Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"/>
+          <ScrollViewer x:Name="ChipScroll" Grid.Column="1" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" VerticalAlignment="Center">
+            <StackPanel x:Name="QueryTags" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center"/>
+          </ScrollViewer>
           <Grid Grid.Column="2" VerticalAlignment="Center">
-            <TextBlock x:Name="SearchHint" Text="Search your files…" FontSize="13.5" IsHitTestVisible="False"
+            <TextBlock x:Name="SearchHint" Text="Search your files…" FontSize="13" IsHitTestVisible="False"
                        VerticalAlignment="Center" Foreground="{StaticResource GlassTextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
-            <TextBox x:Name="SearchBox" FontSize="13.5" BorderThickness="0" Padding="0,4,6,5" MinHeight="0" VerticalAlignment="Center" KeyDown="SearchBox_KeyDown" TextChanged="SearchBox_TextChanged"
+            <TextBox x:Name="SearchBox" FontSize="13" BorderThickness="0" Padding="0,3,6,3" MinHeight="0" VerticalAlignment="Center" KeyDown="SearchBox_KeyDown" TextChanged="SearchBox_TextChanged"
                      GotFocus="SearchBox_Focus" LostFocus="SearchBox_Focus" AutomationProperties.Name="Search your files">
               <TextBox.Resources>
                 <SolidColorBrush x:Key="TextControlBackground" Color="Transparent"/>
@@ -288,13 +282,20 @@
               </TextBox.Resources>
             </TextBox>
           </Grid>
-          <Button x:Name="VoiceBtn" Grid.Column="3" Style="{StaticResource BarButton}" Width="26" Height="26" Click="Voice_Click"
+          <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2">
+          <Button Style="{StaticResource BarButton}" Width="26" Height="26" Click="History_Click"
+                  AutomationProperties.Name="Search history" ToolTipService.ToolTip="Recent and pinned searches">
+            <FontIcon Glyph="&#xE81C;" FontSize="15"/></Button>
+          <Button x:Name="VoiceBtn" Style="{StaticResource BarButton}" Width="26" Height="26" Click="Voice_Click"
                   ToolTipService.ToolTip="Search by voice" AutomationProperties.Name="Search by voice">
-            <local:LineIcon x:Name="VoiceIcon" Kind="mic" Size="15"/></Button>
+            <local:LineIcon x:Name="VoiceIcon" Kind="mic" Size="15"/></Button></StackPanel>
         </Grid>
       </Border>
 
       <StackPanel x:Name="ToolButtons" Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+        <Button x:Name="ToolsBtn" Style="{StaticResource BoxButton}" Click="Workspace_Click" ToolTipService.ToolTip="Workspace tools and tray (Ctrl+J)" AutomationProperties.Name="Workspace">
+          <FontIcon Glyph="&#xE712;" FontSize="15"/>
+        </Button>
         <Button x:Name="FiltersBtn" Style="{StaticResource BoxButton}" Padding="10,0" ToolTipService.ToolTip="Filters (Ctrl+Shift+F)" AutomationProperties.Name="Filters">
           <StackPanel Orientation="Horizontal" Spacing="7"><local:LineIcon Kind="filter" Size="14"/><TextBlock Text="Filters" FontSize="12.5"/>
             <Border x:Name="FilterBadge" Visibility="Collapsed" CornerRadius="8" MinWidth="16" Height="16" Padding="5,0" Background="{StaticResource AccentBrush}" VerticalAlignment="Center">
@@ -319,6 +320,8 @@
               <MenuFlyoutItem Text="Masonry · original shapes" Tag="masonry" Click="Layout_Click"/>
               <MenuFlyoutItem Text="Rows · edge-to-edge gallery" Tag="rows" Click="Layout_Click"/>
               <MenuFlyoutItem Text="Contact sheet · see more at once" Tag="contact" Click="Layout_Click"/>
+              <MenuFlyoutItem Text="Compact spacing" Tag="compact" Click="Density_Click"/>
+              <MenuFlyoutItem Text="Comfortable spacing" Tag="comfortable" Click="Density_Click"/>
               <MenuFlyoutItem Text="Storyboard · wide frames" Tag="story" Click="Layout_Click"/>
             </MenuFlyout>
           </Button.Flyout>
@@ -334,7 +337,7 @@
     <Border x:Name="TopBand" VerticalAlignment="Top" Margin="0,54,0,0" MinHeight="36" Background="{StaticResource ToolbarGlassBrush}" Padding="12,0,12,0" SizeChanged="TopBand_SizeChanged">
       <Grid ColumnSpacing="14" MinHeight="36">
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <TextBlock x:Name="PageTitle" Text="Library" Style="{StaticResource TitleText}" FontSize="24" VerticalAlignment="Center" Margin="0,0,0,3"/>
+        <TextBlock x:Name="PageTitle" Text="Library" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,0,1" MaxWidth="260" TextTrimming="CharacterEllipsis"/>
         <TextBlock x:Name="Summary" Grid.Column="1" Style="{StaticResource SecondaryText}" FontSize="12.5" VerticalAlignment="Center" Margin="0,2,0,0"/>
         <local:WrapPanel x:Name="ActiveChips" Grid.Column="2" Spacing="4" VerticalAlignment="Center" Margin="0,5"/>
         <StackPanel x:Name="IndexStrip" Grid.Column="3" Visibility="Collapsed" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">

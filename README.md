@@ -23,8 +23,10 @@ File Mind reads a folder — Downloads, Pictures, a project drive — and unders
 and sounds using Google's [EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2), a multimodal AI model
 that runs on your own machine. Type what you remember ("red logo on black", "a man running at night") and it finds it.
 
-<p align="center"><img src="docs/library.png" alt="The Library: a foldable sidebar with spaces, sources and refine filters beside a wall of photos and videos" width="100%"></p>
-<p align="center"><img src="docs/discover.png" alt="Discover: themes found in your own library" width="100%"></p>
+<p align="center"><img src="docs/library.png" alt="File Mind for Windows in Dark with the gallery and compact sidebar" width="100%"></p>
+**[Download File Mind 0.95.0 for Windows](https://github.com/tanzim5/filemind/releases/tag/v0.95.0)** · [What changed and how to update](docs/RELEASE-0.95.md)
+
+*Screenshots use a demo library of original illustrations.*
 
 ## Features
 
@@ -32,24 +34,33 @@ that runs on your own machine. Type what you remember ("red logo on black", "a m
 - **Search in plain language.** Stack several searches as tags to narrow down.
 - **Search by voice.** Press the microphone and speak. A Whisper model on this PC turns your voice into text (it downloads once) and stops listening when you pause. Settings can switch to Windows speech recognition instead.
 - **Search with a reference.** Open any image, video or audio file and choose *Search with this file*, optionally adding words.
+- **Search from memory.** Press Enter after each clue. Dates and colours normally lift likely matches, while “only red photos” and manually chosen filters narrow the results. Remove a clue to broaden the search.
 - **Find by details.** "4K videos of motorcycles", "vertical clips under 30 seconds", "images larger than 20 MB": media details become exact filters, the rest searches by meaning.
+- **Search the way you remember.** "That red picture from about 2 weeks ago", "a pdf about taxes from around March", "something with a dog, last summer, probably on my desktop": vague times, colours beside other words and folder places rank matching files first instead of hiding the rest.
 - **Find moments.** Search inside videos and sounds and open the result at the matching time.
 - **More like this.** Keep following similar files, endlessly.
-- **Automatic tags and colours** on every file. Filter by colour, type, source tool, date or size.
+- **Automatic tags and colours** on every file. Choose a colour in the sidebar or open Filters for the full palette. On short windows the sidebar hides the colour shortcuts to keep navigation fixed. You can also filter by type, source tool, date or size.
 - **Quick search from anywhere.** Press **Ctrl+Shift+Space** for a launcher with results, a preview and file details.
 - **Favourites and colour labels.** Star files, or give them a Finder-style colour label (red to grey) from the right-click menu, then filter or sort by label. A small dot on the tile shows it.
-- **A sidebar you can fold.** Click the heading of Labels, Spaces, Sources, Refine or any filter group to fold it away; File Mind remembers. Spaces shows five at first, with the rest one click away. Settings > Sidebar order lets you put the sections in any order you like.
+- **Folders.** Open Folders under Library to browse a thumbnail gallery of every directory with indexed files, including subfolders. Each card counts only files directly inside that directory. Choose one to search within it. Ctrl+1 through Ctrl+4 open Library, Folders, Discover and Duplicates in order.
 
 ### 🧭 Explore your library
 - **Discover** visual themes (architecture, products, illustrations…) or start from a suggested question.
-- **Spaces.** Group files into collections. *Live* spaces keep matching files added later; *snapshots* stay fixed. **Auto-group** suggests named collections for you to review.
+- **Discover > Spaces.** Group files into collections. *Live* spaces keep matching files added later; *snapshots* stay fixed. **Auto-group** suggests named collections for you to review.
 - **Review duplicates**: byte-identical copies and visually similar matches. The last scan is remembered, so the page opens instantly; Scan again only re-reads files that changed. Nothing is deleted for you.
 - **Image sequences as one clip.** A folder of numbered frames (`render_0001.png`… PNG, JPG, TIFF, EXR, DPX, TGA) shows as one item with its frame count, searchable by a few sample frames and playable as a video with a speed menu. Delete, copy and move act on every frame.
 - **Hide small pictures.** Settings > Library can leave out anything under 256 to 1080 px. Nothing is deleted.
 - **See where your data is.** Settings > Storage lists everything File Mind keeps (index, previews, models, engine, logs), what it is for, how big it is, and lets you clear the safe parts.
-- **Updates.** File Mind checks for a new version once a day (you can turn that off) and, for an MSI or unzipped copy, downloads, verifies and installs it for you. winget and Microsoft Store copies update through their own tools.
+- **Updates.** Installed builds can check GitHub every 12 hours. Turn checks off in Settings. MSI and portable installations use their respective verified downloads. Store-managed WindowsApps copies leave updates to Microsoft Store.
 
 ### 🖱️ Work with your files
+
+- **Select a batch.** Tick a thumbnail to open the floating toolbar. Favourite, label, add to a space, copy, move, export or delete selected items. The white trash icon on red identifies Delete.
+- **Keep the Library current.** When you delete a file in Explorer, File Mind checks for missing items and updates the grid and counts. It clears related thumbnails, labels, tags, space memberships and cached results. Offline roots and excluded subfolders keep their entries. Checks resume when you return to Library or indexing finishes.
+- **Play MOV files locally.** File Mind prepares a compatible H.264 preview on this PC and keeps the original intact. Large movies can take time or exceed the preview timeout. Use Open to play the original in another app.
+
+![Light theme with four files selected and the batch toolbar](docs/selection.png)
+
 - **Right-click a tile** in the Library for a menu: open, show in folder, copy the file or its path, favourite, find similar, add to a space, delete. Over several ticked files it acts on all of them. Right-click in the viewer for copy, show in Explorer, export and previous or next file.
 - **Look closely.** Double-click a picture to zoom in on that spot (again to zoom out), drag to move around while zoomed in, and use the wheel with **Ctrl** to zoom. In full screen the wheel goes to the previous or next picture.
 - **Pick several similar files.** In the viewer's *More like this*, Ctrl-click or right-click to select several, then copy, favourite, add to a space or delete them together.
@@ -62,13 +73,35 @@ that runs on your own machine. Type what you remember ("red logo on black", "a m
 - **Preview renames** before anything on disk changes; commits can be undone.
 
 ### 🎨 Make it yours
-- Four themes (Midnight, Graphite, Black and Light), six accent colours, a transparency slider, four gallery layouts (masonry, rows, contact sheet, storyboard) and tile size.
+- Choose Dark, Light, Full Dark, AMOLED, Pure White or Match Windows. AMOLED turns glass off for a black background. Match Windows follows the Windows app colour mode.
+- Choose from 16 accent colours or follow the system accent. Adjust transparency and optional pointer lighting. Switch between Masonry, Rows, Contact sheet and Story, then tune tile size and spacing.
 - File Mind stays in the notification area after you close the window so the quick-search shortcut keeps working. You can turn that off in Settings.
 
 
+## Local workspace on Windows
+
+Open **…** next to search or press **Ctrl+J** in the Library.
+
+- Collect a selection in the **Tray**, then drag the originals together. Select two photos or videos for **Compare**. Zoom is linked. Videos can start together muted, with no frame-sync guarantee.
+- **History** (the clock inside the Library search bar) lists your last 20 searches and 20 opened files on this device. Pin a phrase to keep it when clearing history. Clearing also resets folder open counts.
+- **Folders** puts pinned locations first. Prominent prioritizes frequently used collections of at least five files and moves caches and support directories down. The gallery filters by name or path and sorts by file count, name, most recently modified file or opens in File Mind. Pinned folders stay first. Right-click a card to pin it. **Discover** previews your spaces above visual themes.
+- **Search transcripts** looks through existing audio transcripts and opens matching timestamps. Transcribe an audio file first.
+- **Version stacks** uses filename endings like v2, rev3 and final within a folder. **Suggested projects** looks for mixed media and related production subfolders. Both leave files in place.
+- **Indexing and exclusions** lets you skip folder names on subsequent scans and pause embedding batches during high CPU use. Already indexed items remain searchable.
+
+Press **Space** to preview a selected or hovered file and again to return. Hover across a video to sample up to 12 positions. In Settings, choose Full Dark, AMOLED or Pure White, or enable Glass in any theme. Selecting AMOLED switches to solid black. Enabling Glass lets the desktop show through. The thumbnail budget estimates cached image memory. Visible media, model weights and other process memory are separate.
+
 ## Get started
 
-Nothing to install: Python, ffmpeg and everything else are inside the download. The first launch fetches the AI model once; after that File Mind works fully offline.
+Python and FFmpeg are bundled. Initial setup downloads the model and runtime. Local search works offline after setup.
+
+| Light | Dark |
+|---|---|
+| ![Light welcome screen and folder picker](docs/setup.png) | ![Dark welcome screen and theme choices](docs/welcome-dark.png) |
+
+1. Choose a theme on the welcome screen. You can change it later in **Settings → Appearance**.
+2. Select **Choose a folder** and pick a folder you want to search. File Mind includes its subfolders. Your originals stay in place.
+3. Browse while indexing runs. Try a description like **a sunset over mountains** or choose **Add folder** to include another location.
 
 | Your computer | Download | First launch also downloads |
 |---|---|---|
@@ -84,22 +117,23 @@ Nothing to install: Python, ffmpeg and everything else are inside the download. 
 <summary><b>Windows steps</b></summary>
 
 1. Run `FileMind-x64.msi` (or unzip the portable zip anywhere and double-click **`FileMind.exe`**).
-2. Windows may show "Windows protected your PC" because the app isn't code-signed: click **More info → Run anyway**.
+2. The builds are unsigned. Compare the download with its published SHA-256 before running it. See [verification and updates](docs/RELEASE-0.95.md).
 3. While it reads your files, the banner shows what it runs on (for example *on NVIDIA GeForce RTX 3060 (CUDA)* or *on CPU*). To watch the card work, open Task Manager → Performance → your NVIDIA GPU and switch a graph from *3D* to *Cuda*.
 
 **Requirements:** Windows 10/11 (64-bit), about 8 GB RAM. No graphics card needed. Searching is instant; reading a new library is a one-time job of a few seconds per photo (more for videos), you can keep using the app meanwhile, and it resumes where it left off.
 
-**Uninstall:** quit File Mind from its notification-area icon and delete the folder. If your NVIDIA card can't be used, it quietly runs on the CPU.
+**Uninstall:** Quit File Mind. For the MSI, use Windows Settings → Apps. For a portable copy, remove the extracted application folder after saving any personal files there.
 
-<p align="center"><img src="docs/setup.png" alt="First launch: the model downloads once" width="70%"></p>
+
 </details>
 
 ## Privacy
 
 - Everything runs on your computer. Your files, the index and every search stay there.
-- File Mind's own network use is downloading models from Hugging Face (and PyTorch on first run). Voice search is local unless you choose Windows speech recognition in Settings: see *Search by voice* above. The speech model (~148 MB) downloads only if you choose **Transcribe audio**.
+- Workspace tools run locally. Model and runtime setup can require downloads. You can disable GitHub update checks in Settings. Keep Whisper selected for local voice recognition. Optional Windows speech may send audio to Microsoft. See [Privacy](PRIVACY.md).
 - Indexing only reads your folders. Staged renames and moves happen when you press commit and can be undone. Copy, Move and Delete act immediately; deleted files go to the Recycle Bin.
-- The index lives in a `data` folder next to the app. Forgetting a folder removes its files, tags and cached thumbnails from the index (never the files themselves). Delete `data` to forget everything.
+- Installed builds store the index under %LOCALAPPDATA%\File Mind\data. Source checkouts use the repository’s data folder by default. Forgetting a folder removes its index entries and cached thumbnails. Originals stay on disk.
+
 
 ## Build and run from source
 

@@ -52,6 +52,13 @@ internal static class Hero
         var glow = new Ellipse { Fill = Glow(accent, 0xA0, 0.5, 0.5, 0.5) };
         var mark = new Image { Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri("ms-appx:///Assets/icon.png")), Width = size, Height = size, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         g.Children.Add(glow); g.Children.Add(mark);
+        g.Unloaded += (_, _) =>
+        {
+            ElementCompositionPreview.GetElementVisual(mark).StopAnimation("Scale");
+            var visual = ElementCompositionPreview.GetElementVisual(glow);
+            visual.StopAnimation("Opacity");
+            visual.StopAnimation("Scale");
+        };
         g.Loaded += (_, _) =>
         {
             if (!Anim.On) return;

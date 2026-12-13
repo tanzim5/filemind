@@ -36,13 +36,17 @@ jobs:
       - name: Get ffmpeg
         shell: pwsh
         run: |
-          Invoke-WebRequest https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip -OutFile ffmpeg.zip
+          Invoke-WebRequest https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip -OutFile ffmpeg.zip
           Expand-Archive ffmpeg.zip ffmpeg-dl
           New-Item -ItemType Directory ffbin | Out-Null
           Get-ChildItem ffmpeg-dl -Recurse -Include ffmpeg.exe,ffprobe.exe | Copy-Item -Destination ffbin
+          (Resolve-Path ffbin).Path >> $env:GITHUB_PATH
+          if (-not (& .\ffbin\ffmpeg.exe -hide_banner -encoders | Select-String ' libx264 ')) { throw "Missing H.264 encoder" }
 
       - name: Check app behavior
         run: |
+          dotnet test native/FileMind.Core.Tests
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -q
 
       - name: Build the engine (one for every PC; picks CPU or NVIDIA PyTorch on first run)
@@ -100,6 +104,10 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
+          make_latest: true
+          prerelease: false
+          draft: false
+          fail_on_unmatched_files: true
           tag_name: ${{ inputs.release_tag || github.ref_name }}
           files: |
             dist/FileMind-x64.msi
@@ -109,9 +117,11 @@ jobs:
           body: |
             ## Download `FileMind-x64.msi` (64-bit Windows 10/11)
 
-            Double-click it. It installs for your account (no administrator prompt), adds a Start menu entry, and File Mind then updates itself when a new release comes out. Windows may say "Windows protected your PC" because the app isn't code-signed: click **More info → Run anyway**.
+            Choose the per-user MSI for automatic updates. File Mind checks GitHub every 12 hours, verifies the download and installs on quit. Manage checks in Settings → Updates.
 
-            Prefer a portable copy? `FileMind-Windows.zip` is the same app: unzip anywhere and double-click `FileMind.exe`.
+            For portable use, extract FileMind-Windows.zip into its own folder. Start updates from Settings. Both builds are unsigned and include SHA-256 checksums on this page.
+
+            See the [README](https://github.com/tanzim5/filemind#readme) for screenshots, features and upgrade instructions.
 
             On first launch File Mind checks your graphics card and downloads what it needs once:
 

@@ -16,16 +16,18 @@ public static class Updater
     /// <summary>The verified installer, downloaded quietly and waiting for the app to close (or for "Restart to update").</summary>
     public static string? ReadyMsi { get; private set; }
     public static event Action? Changed;
+    private static string? _readyVersion;
     private static DispatcherTimer? _timer;
 
-    /// <summary>Asks GitHub for the latest release. Automatic checks happen at most once a day and only when the setting is on.</summary>
+    /// <summary>Asks GitHub for the latest release. Automatic checks happen at most every 12 hours and only when the setting is on.</summary>
     public static async Task<UpdateInfo?> CheckAsync(bool manual)
     {
         var rt = AppRuntime.Current;
-        if (!Available) return null;
+        if (!Available || Mode == InstallMode.Store) return null;
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         if (!manual && (!rt.Settings.CheckUpdates || now - rt.Settings.LastUpdateCheck < 43200)) return Pending;
-        Pending = await UpdateService.CheckAsync(rt.Http, CurrentVersion);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        Pending = await UpdateService.CheckAsync(rt.Http, CurrentVersion, timeout.Token, reportFailure: manual);
         rt.Settings.LastUpdateCheck = now;
         rt.Settings.Save(rt.Paths);
         return Pending;
@@ -48,9 +50,17 @@ public static class Updater
             if (delay > TimeSpan.Zero) await Task.Delay(delay);
             var rt = AppRuntime.Current;
             var info = await CheckAsync(false);
-            if (info is null || info.Version == rt.Settings.SkipVersion || ReadyMsi is not null) return;
-            if (Mode != InstallMode.Msi || info.MsiUrl is null || !rt.Settings.CheckUpdates) { Changed?.Invoke(); return; }
-            ReadyMsi = await UpdateService.DownloadMsiAsync(rt.Http, info, Path.Combine(Path.GetTempPath(), "filemind-update"), null, CancellationToken.None);
+            if (!rt.Settings.CheckUpdates || info is null || info.Version == rt.Settings.SkipVersion || ReadyMsi is not null) return;
+            if (!UpdateService.HasInstaller(Mode, info)) return;
+            if (Mode != InstallMode.Msi) { Changed?.Invoke(); return; }
+            var downloaded = await UpdateService.DownloadMsiAsync(rt.Http, info, Path.Combine(Path.GetTempPath(), "filemind-update"), null, CancellationToken.None);
+            if (!rt.Settings.CheckUpdates || rt.Settings.SkipVersion == info.Version || Pending != info)
+            {
+                File.Delete(downloaded);
+                return;
+            }
+            _readyVersion = info.Version;
+            ReadyMsi = downloaded;
             Changed?.Invoke();
             if (rt.Settings.NotifiedVersion != info.Version)
             {
@@ -64,7 +74,7 @@ public static class Updater
     /// <summary>Called as the app quits: a downloaded update is installed after it has exited (no relaunch).</summary>
     public static void ApplyOnQuit()
     {
-        try { if (ReadyMsi is { } msi && File.Exists(msi)) UpdateService.RunInstallerAndRestart(msi, Environment.ProcessId, relaunch: false); }
+        try { if (AppRuntime.Current.Settings.CheckUpdates && _readyVersion != AppRuntime.Current.Settings.SkipVersion && ReadyMsi is { } msi && File.Exists(msi)) UpdateService.RunInstallerAndRestart(msi, Environment.ProcessId, relaunch: false); }
         catch (Exception ex) { App.Log("update-quit", ex, ex.Message); }
     }
 
@@ -85,15 +95,17 @@ public static class Updater
         {
             case InstallMode.Store: return;
             case InstallMode.Winget:
-                Process.Start(new ProcessStartInfo("powershell.exe") { ArgumentList = { "-NoExit", "-Command", $"winget upgrade --id {UpdateService.WingetId}" }, UseShellExecute = true });
+                Process.Start(new ProcessStartInfo("powershell.exe") { ArgumentList = { "-NoExit", "-Command", $"winget upgrade --id {UpdateService.WingetId} --exact --source winget" }, UseShellExecute = true });
                 return;
         }
-        if (Mode == InstallMode.Msi && info.MsiUrl is not null)
+        if (!UpdateService.HasInstaller(Mode, info)) throw new InvalidOperationException("No matching installer available.");
+        if (Mode == InstallMode.Msi)
         {
             try
             {
                 var msi = await UpdateService.DownloadMsiAsync(rt.Http, info, Path.Combine(Path.GetTempPath(), "filemind-update"), progress, CancellationToken.None);
                 UpdateService.RunInstallerAndRestart(msi, Environment.ProcessId);
+                ReadyMsi = null;
                 App.Quit(false);
             }
             catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or HttpRequestException or IOException)

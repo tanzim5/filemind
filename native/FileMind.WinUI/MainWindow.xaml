@@ -21,7 +21,7 @@
         <!-- The permanent top bar: back and forward, the page title, the page's own actions, and room for the window buttons.
              It is frosted, so a page scrolling beneath it stays readable. -->
         <Border x:Name="TopBar" Height="54" VerticalAlignment="Top" Background="{StaticResource ToolbarGlassBrush}">
-          <Grid Padding="14,5,0,0" ColumnSpacing="10">
+          <Grid Padding="12,5,0,0" ColumnSpacing="10">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="136"/>
             </Grid.ColumnDefinitions>
@@ -43,7 +43,7 @@
       </Grid>
 
       <!-- The sidebar is the window's own frosted glass, top to bottom: destinations, filters, settings. -->
-      <Grid x:Name="RailCard" Padding="10,18,10,8">
+      <Grid x:Name="RailCard" Padding="10,8,10,8">
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="*"/>
@@ -51,9 +51,10 @@
         </Grid.RowDefinitions>
 
         <!-- The four destinations are a stock NavigationView (selection, keyboard and screen-reader behaviour come with it); only its pane is used. -->
-        <NavigationView x:Name="Nav" Height="168" Margin="0,0,0,12" PaneDisplayMode="Left" IsPaneOpen="True" OpenPaneLength="248" IsPaneToggleButtonVisible="False"
+        <NavigationView x:Name="Nav" Loaded="Nav_Loaded" Height="142" Margin="0,0,0,6" PaneDisplayMode="Left" IsPaneOpen="True" OpenPaneLength="248" IsPaneToggleButtonVisible="False"
                         IsBackButtonVisible="Collapsed" IsSettingsVisible="False" Background="Transparent" ItemInvoked="Nav_ItemInvoked">
           <NavigationView.Resources>
+            <x:Double x:Key="NavigationViewItemOnLeftMinHeight">28</x:Double>
             <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="Transparent"/>
             <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="Transparent"/>
             <SolidColorBrush x:Key="NavigationViewContentBackground" Color="Transparent"/>
@@ -67,11 +68,11 @@
           <ContentControl x:Name="SidebarHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
           <Border Height="1" VerticalAlignment="Top" Margin="4,0" Background="{StaticResource DividerBrush}" IsHitTestVisible="False"/>
         </Grid>
-        <ToggleButton x:Name="SettingsRail" Grid.Row="2" Style="{StaticResource RailItem}" MinHeight="30" Margin="0,6,0,0" Click="OpenSettings_Click"
+        <ToggleButton x:Name="SettingsRail" Grid.Row="2" Style="{StaticResource RailItem}" MinHeight="30" Margin="4,6,4,0" Padding="6,0" Click="OpenSettings_Click"
                       AutomationProperties.Name="Settings" ToolTipService.ToolTip="Settings (Ctrl+,)">
           <StackPanel Orientation="Horizontal" Spacing="10">
-            <p:LineIcon Kind="f-settings" Size="16" Opacity="0.75" VerticalAlignment="Center"/>
-            <TextBlock Text="Settings" FontSize="13" VerticalAlignment="Center"/>
+            <p:LineIcon Kind="f-settings" Size="14" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center"/>
+            <TextBlock Text="Settings" FontSize="12.5" VerticalAlignment="Center"/>
           </StackPanel>
         </ToggleButton>
       </Grid>
@@ -87,12 +88,12 @@
 
       <!-- Settings slide in from the right, below the window buttons -->
       <Grid x:Name="SettingsScrim" Grid.ColumnSpan="2" Visibility="Collapsed" Background="{StaticResource ScrimBrush}" Tapped="SettingsScrim_Tapped">
-        <Border x:Name="SettingsPanel" HorizontalAlignment="Right" Width="520" Margin="0,54,0,0" CornerRadius="8,0,0,0" Background="{StaticResource OverlayBrush}"
+        <Border x:Name="SettingsPanel" HorizontalAlignment="Right" Width="520" Margin="0,54,0,0" CornerRadius="8,0,0,0" Background="{StaticResource InspectorAcrylic}"
                 BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1,1,0,0" Tapped="SettingsPanel_Tapped">
           <Grid>
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
             <Grid Margin="24,18,14,6">
-              <TextBlock Text="Settings" Style="{StaticResource TitleText}" FontSize="24"/>
+              <TextBlock Text="Settings" FontWeight="SemiBold" FontSize="20"/>
               <Button Style="{StaticResource GlassButton}" HorizontalAlignment="Right" Padding="9,8" Click="CloseSettings_Click" AutomationProperties.Name="Close settings">
                 <p:LineIcon Kind="close" Size="13"/></Button>
             </Grid>
@@ -100,6 +101,23 @@
           </Grid>
         </Border>
       </Grid>
+      <Canvas Grid.ColumnSpan="2" IsHitTestVisible="False">
+        <Border x:Name="GlassLight" CornerRadius="7" BorderThickness="1" Opacity="0">
+          <Border.OpacityTransition><ScalarTransition Duration="0:0:0.085"/></Border.OpacityTransition>
+          <Border.BorderBrush>
+            <RadialGradientBrush x:Name="EdgeLight" MappingMode="Absolute" RadiusX="80" RadiusY="80">
+              <GradientStop x:Name="LightCentre" Offset="0" Color="#DDFFFFFF"/>
+              <GradientStop Offset="1" Color="#00FFFFFF"/>
+            </RadialGradientBrush>
+          </Border.BorderBrush>
+          <Border.Background>
+            <RadialGradientBrush x:Name="FaceLight" MappingMode="Absolute" RadiusX="70" RadiusY="70">
+              <GradientStop x:Name="FaceCentre" Offset="0" Color="#25FFFFFF"/>
+              <GradientStop Offset="1" Color="#00FFFFFF"/>
+            </RadialGradientBrush>
+          </Border.Background>
+        </Border>
+      </Canvas>
     </Grid>
 
     <!-- First run, engine start-up and model download happen here, over the shell. -->

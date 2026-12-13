@@ -147,8 +147,14 @@ public sealed partial class ViewerPage : Page
         VolumeBtn.Flyout = vol;
         PrevButton.OpacityTransition = new ScalarTransition(); NextButton.OpacityTransition = new ScalarTransition();
         SetTab(false);
-        SizeChanged += (_, _) => FitStage();
+        Scroll.SizeChanged += (_, _) => FitStage();
         StageArea.SizeChanged += (_, _) => FitPillRow();
+        // Keep the playback clock from pulling the thumb back during a drag.
+        SeekSlider.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => _scrubbing = true), true);
+        void EndScrub(object sender, PointerRoutedEventArgs args) => _scrubbing = false;
+        SeekSlider.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(EndScrub), true);
+        SeekSlider.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler(EndScrub), true);
+        SeekSlider.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(EndScrub), true);
 
         PreviewKeyDown += Keys_Down;
         Loaded += (_, _) => { PushTitle(); App.Window?.SetActions(_actions); App.Window?.SyncNav(); Focus(FocusState.Programmatic); };
@@ -156,12 +162,15 @@ public sealed partial class ViewerPage : Page
         _tick.Tick += (_, _) => UpdateProgress();
     }
 
+    private bool _quickLook;
+
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
         SetSimilarPlacement(AppRuntime.Current.Settings.SimilarFiles == "side");
         if (e.Parameter is ViewerRequest r)
         {
+            _quickLook = r.Quick;
             _siblings = r.Siblings.Count > 0 ? r.Siblings : [r.Item];
             var i = -1;
             for (var k = 0; k < _siblings.Count; k++) if (_siblings[k].Id == r.Item.Id) { i = k; break; }
@@ -181,7 +190,7 @@ public sealed partial class ViewerPage : Page
 
     private void PushTitle() => App.Window?.SetTitle(_item.Name, $"{KindName(_item)} · {_item.SizeText}");
 
-    private void GoBack() { if (Frame.CanGoBack) Frame.GoBack(); }
+    private void GoBack() { _ = App.Window?.GoBackAnyAsync(); }
     private void Prev_Click(object sender, RoutedEventArgs e) { if (_index > 0) Show(_index - 1); }
     private void Next_Click(object sender, RoutedEventArgs e) { if (_index < _siblings.Count - 1) Show(_index + 1); }
 
@@ -203,6 +212,9 @@ public sealed partial class ViewerPage : Page
         var handled = true;
         switch (e.Key)
         {
+            case Windows.System.VirtualKey.Space when _quickLook:
+                if (!e.KeyStatus.WasKeyDown) GoBack();
+                break;
             case Windows.System.VirtualKey.Space when media: TogglePlay(); break;
             case Windows.System.VirtualKey.K when media && !ctrl: TogglePlay(); break;
             case Windows.System.VirtualKey.Left when ctrl || !media: Prev_Click(this, new RoutedEventArgs()); break;
@@ -408,6 +420,15 @@ public sealed partial class ViewerPage : Page
         Focus(FocusState.Programmatic);
     }
 
+    internal async Task DevStepAsync()
+    {
+        if (_siblings.Count < 2) return;
+        Show(1);
+        Show(0);
+        await Task.Delay(550);
+        if (IsLoaded) App.Log("viewer-step", null, $"stage children {MediaHost.Children.Count}, pending {_pendingImage != null}");
+    }
+
     private void Full_Click(object sender, RoutedEventArgs e) { SetFull(!_full); Focus(FocusState.Programmatic); }
 
     /// <summary>Fills the screen with the stage: the window goes full screen and the sidebar, bar and panel step aside.</summary>
@@ -417,12 +438,13 @@ public sealed partial class ViewerPage : Page
         _full = on;
         try
         {
-            App.Window?.SetImmersive(on);
+            StageRow.ColumnSpacing = on ? 0 : 14;
             PageStack.Padding = on ? new Thickness(0) : new Thickness(20, 66, 20, 40);
             StageCard.CornerRadius = new CornerRadius(on ? 0 : 8); StageCard.BorderThickness = new Thickness(on ? 0 : 1);
             DetailsCard.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
             MoreSection.Visibility = on || _side || IsPdf ? Visibility.Collapsed : Visibility.Visible;
             Scroll.ChangeView(null, 0, null, true);
+            App.Window?.SetImmersive(on);
             FitStage();
         }
         catch (Exception ex) { App.Log("viewer-full", ex, ex.Message); }
@@ -435,6 +457,7 @@ public sealed partial class ViewerPage : Page
     private void FitStage()
     {
         var h = Scroll.ActualHeight;
+        if (h < 100) h = App.Window?.Content.XamlRoot?.Size.Height ?? 0;
         if (h < 100) return;
         var v = _full ? h : IsPdf ? Math.Max(h - 110, 420) : Math.Clamp(h - 150, 520, 760);     // a PDF reader takes the whole middle
         StageCard.Height = DetailsCard.Height = v;
@@ -470,11 +493,17 @@ public sealed partial class ViewerPage : Page
     // ------------------------------------------------------------------ one file
     private void Show(int index)
     {
-        Teardown();
+        // Keep only the last decoded image during rapid next/previous navigation.
+        if (_pendingImage != null) MediaHost.Children.Remove(_pendingImage);
+        _pendingImage = null;
+        _stale = _imageScroller is not null && (_siblings[index].Kind == "image" || (_siblings[index].Kind == "video" && _siblings[index].Seq is null)) && MediaHost.Children.Count > 0
+            ? [.. MediaHost.Children] : null;
+        Teardown(keepStage: _stale is not null);
         _cts.Cancel();
         _cts = new CancellationTokenSource();
         _index = index;
         _item = _siblings[index];
+        App.Window?.ViewerMoved(new ViewerRequest(_item, _siblings));
         _info = null;
         _zoom = 1; ZoomText.Text = "100%"; ZoomTransform.ScaleX = ZoomTransform.ScaleY = 1;
         SimilarScroll.ChangeView(null, 0, null, true);
@@ -505,8 +534,20 @@ public sealed partial class ViewerPage : Page
         FitStage();
         try { BuildStage(); } catch (Exception ex) { App.Log("viewer-stage", ex, ex.Message); ShowStageMessage("This file can't be previewed here."); }
         BuildDetails();
-        _ = LoadInfoAsync(_cts.Token);
-        _ = LoadSimilarAsync(_cts.Token);
+        _ = RefreshInspectorAsync(_cts.Token);
+    }
+
+    private async Task RefreshInspectorAsync(CancellationToken ct)
+    {
+        // Prioritise the preview. Skip metadata work for files passed over while stepping.
+        More.IsHitTestVisible = false;
+        try
+        {
+            await Task.Delay(80, ct);
+            await Task.WhenAll(LoadInfoAsync(ct), LoadSimilarAsync(ct));
+        }
+        catch (OperationCanceledException) { }
+        finally { if (!ct.IsCancellationRequested) More.IsHitTestVisible = true; }
     }
 
     // The hover arrows: each shows only while the pointer is in the strip it sits in.
@@ -529,8 +570,13 @@ public sealed partial class ViewerPage : Page
         else { SimilarTabText.Foreground = Ui.Brush("GlassTextSecondaryBrush"); InfoTabText.ClearValue(TextBlock.ForegroundProperty); }
     }
 
-    private void Teardown()
+    private ScrollViewer? _pendingImage;
+    private List<UIElement>? _stale;
+    private void Teardown(bool keepStage = false)
     {
+        _videoCover = null;
+        if (!keepStage) _stale = null;
+        _scrubbing = false;
         _tick.Stop();
         var old = _player;
         _player = null; _imageScroller = null; _bars = []; ResetTransport();
@@ -539,11 +585,11 @@ public sealed partial class ViewerPage : Page
             // Detach the picture from the player first, then let go of the player a moment later,
             // so no frame is being rendered from a player that is already gone.
             foreach (var child in MediaHost.Children.OfType<MediaPlayerElement>()) child.SetMediaPlayer(null);
-            MediaHost.Children.Clear();
+            if (!keepStage) MediaHost.Children.Clear();
             StageHost.Margin = new Thickness(24, 24, 24, 88);
             if (old is not null)
             {
-                old.Pause();
+                try { old.Pause(); } catch (Exception ex) { App.Log("viewer-pause", ex, ex.Message); }
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                 {
                     try { old.Source = null; old.Dispose(); } catch (Exception ex) { App.Log("viewer-teardown", ex, ex.Message); }
@@ -568,9 +614,13 @@ public sealed partial class ViewerPage : Page
         {
             case "image": BuildImage(); break;
             case "video" when _item.Seq is not null: _ = BuildSequenceAsync(); break;
+            case "video" when string.Equals(_item.Ext, ".mov", StringComparison.OrdinalIgnoreCase):
+                _ = BuildMovieAsync();
+                break;
             case "video": BuildVideo(); break;
             case "audio": BuildAudio(); break;
             case "doc" when _item.Ext.Equals(".pdf", StringComparison.OrdinalIgnoreCase): BuildPdf(); break;
+            case "doc" when _item.Ext.Equals(".docx", StringComparison.OrdinalIgnoreCase):
             case "text" or "code": BuildText(); break;
             case "doc" when _item.HasThumb:
                 MediaHost.Children.Add(new Image { Source = new BitmapImage(Api.ThumbUri(_item.Id)), Stretch = Stretch.Uniform, MaxHeight = 560, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
@@ -708,15 +758,17 @@ public sealed partial class ViewerPage : Page
     /// <summary>The start of a text or code file, selectable, in a quiet page-like panel.</summary>
     private async void BuildText()
     {
-        var box = new TextBlock { FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 13, LineHeight = 21, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        var word = _item.Ext.Equals(".docx", StringComparison.OrdinalIgnoreCase);
+        var box = new TextBlock { FontFamily = new FontFamily(word ? "Segoe UI, Nirmala UI" : "Cascadia Mono, Consolas"), FontSize = word ? 16 : 13, LineHeight = 21, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
         var page = new Border { MaxWidth = 860, Margin = new Thickness(24, 6, 24, 18), Padding = new Thickness(28, 24, 28, 24), CornerRadius = new CornerRadius(6), Background = Ui.Brush("GlassFillBrush"), BorderBrush = Ui.Brush("GlassStrokeBrush"), BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Top, Child = box };
         MediaHost.Children.Add(new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalAlignment = HorizontalAlignment.Stretch });
         var ct = _cts.Token;
         try
         {
-            var text = await Task.Run(() =>
+            var path = _item.Path;
+            var text = word ? await WordPreview.ReadAsync(path, 60000, ct) : await Task.Run(() =>
             {
-                using var r = new StreamReader(_item.Path, System.Text.Encoding.UTF8, true);
+                using var r = new StreamReader(path, System.Text.Encoding.UTF8, true);
                 var buf = new char[60000];
                 var n = r.Read(buf, 0, buf.Length);
                 var t = new string(buf, 0, n).Replace("\t", "    ");
@@ -730,7 +782,7 @@ public sealed partial class ViewerPage : Page
 
     private void BuildImage()
     {
-        var img = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Source = new BitmapImage(Api.FileUri(_item.Id)) };
+        var img = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var frame = new Grid { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         frame.Children.Add(img);
         var sv = new ScrollViewer
@@ -773,7 +825,31 @@ public sealed partial class ViewerPage : Page
         sv.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler((_, e) => StopPan(e)), true);
         StageHost.CanDrag = true;
         _imageScroller = sv;
+        var stale = _stale; _stale = null;
+        if (stale is null && new TileVm(_item, Api).Thumb is { } thumb)
+        {
+            var preview = new Image { Source = thumb, Stretch = Stretch.Uniform, IsHitTestVisible = false };
+            MediaHost.Children.Add(preview);
+            stale = [preview];
+        }
+        var token = _cts.Token;
+        img.ImageOpened += (_, _) =>
+        {
+            if (token.IsCancellationRequested) return;
+            _pendingImage = null;
+            sv.Opacity = 1;
+            if (stale is null) return;
+            foreach (var old in stale) MediaHost.Children.Remove(old);
+            stale = null;
+        };
+        img.ImageFailed += (_, _) =>
+        {
+            if (!token.IsCancellationRequested) ShowStageMessage("This picture could not be opened.");
+        };
+        _pendingImage = sv;
+        sv.Opacity = 0;
         MediaHost.Children.Add(sv);
+        img.Source = new BitmapImage(Api.FileUri(_item.Id));
     }
 
     /// <summary>A numbered image sequence plays as a small preview video, made the first time it is opened.</summary>
@@ -796,20 +872,46 @@ public sealed partial class ViewerPage : Page
         }
     }
 
-    private void BuildVideo()
+    private async Task BuildMovieAsync()
+    {
+        var ct = _cts.Token;
+        var id = _item.Id;
+        _stale = null;
+        MediaHost.Children.Clear();
+        MediaHost.Children.Add(new Image { Source = new TileVm(_item, Api).Thumb, Stretch = Stretch.Uniform });
+        MediaHost.Children.Add(new ProgressRing { IsActive = true, Width = 32, Height = 32 });
+        try
+        {
+            await Api.PrepareMovAsync(id, ct);
+            if (ct.IsCancellationRequested || _item.Id != id) return;
+            MediaHost.Children.Clear();
+            BuildVideo(Api.MovUri(id));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (ct.IsCancellationRequested) return;
+            App.Log("viewer-movie", ex, ex.Message);
+            Teardown();
+            ShowStageMessage("Preview unavailable. Use Open to play the original in another app.");
+        }
+    }
+
+    private void BuildVideo(Uri? preview = null)
     {
         _volume = 0.5;      // a video always opens at half volume
-        var player = new MediaPlayer { Volume = _volume, AutoPlay = true, IsLoopingEnabled = true, Source = MediaSource.CreateFromUri(Api.FileUri(_item.Id)) };
+        var player = new MediaPlayer { Volume = _volume, AutoPlay = true, IsLoopingEnabled = true, IsMuted = Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") == "viewer-mov" };
         _player = player;
         if (_openAt is { } at)
         {
             _openAt = null;                                            // seek to the moment and mark it, so Export saves just that clip
             player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(() =>
             {
+                if (_player != player) return;
                 try { player.PlaybackSession.Position = TimeSpan.FromSeconds(at.From); MarkRange(at.From, at.To); } catch (Exception) { }
             });
         }
-        var element = new MediaPlayerElement { AreTransportControlsEnabled = false, Stretch = Stretch.Uniform, AutoPlay = true, Background = new SolidColorBrush(Colors.Transparent), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var element = new MediaPlayerElement { AreTransportControlsEnabled = false, Stretch = Stretch.Uniform, AutoPlay = true, PosterSource = new TileVm(_item, Api).Thumb, Background = new SolidColorBrush(Colors.Transparent), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         element.SetMediaPlayer(player);
         // The player paints black wherever the picture does not reach, so the element is sized to the picture itself: no bars.
         double vw = _item.Width ?? 0, vh = _item.Height ?? 0;
@@ -821,15 +923,49 @@ public sealed partial class ViewerPage : Page
         }
         player.PlaybackSession.NaturalVideoSizeChanged += (s, _) => DispatcherQueue.TryEnqueue(() =>
         {
-            if (s.NaturalVideoWidth > 0 && s.NaturalVideoHeight > 0) { vw = s.NaturalVideoWidth; vh = s.NaturalVideoHeight; Fit(); }
+            if (_player != player) return;
+            try
+            {
+                if (s.NaturalVideoWidth > 0 && s.NaturalVideoHeight > 0) { vw = s.NaturalVideoWidth; vh = s.NaturalVideoHeight; Fit(); }
+            }
+            catch (Exception ex) { App.Log("viewer-size", ex, ex.Message); }
         });
-        MediaHost.SizeChanged += (_, _) => Fit();
+        void Resize(object sender, SizeChangedEventArgs args) => Fit();
+        MediaHost.SizeChanged += Resize;
+        element.Unloaded += (_, _) => MediaHost.SizeChanged -= Resize;
         Fit();
-        player.MediaFailed += (_, a) => DispatcherQueue.TryEnqueue(() => App.Log("viewer-video", null, a.ErrorMessage));
+        player.MediaFailed += (_, args) =>
+        {
+            var reason = args.Error.ToString();
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_player != player) return;
+                App.Log("viewer-video", null, reason);
+                Teardown();
+                ShowStageMessage("This video could not be played. Try Open to use another app.");
+            });
+        };
+        var previousImage = _stale;
+        _stale = null;
+        void RevealVideo()
+        {
+            if (previousImage is null || _player != player) return;
+            foreach (var old in previousImage) MediaHost.Children.Remove(old);
+            previousImage = null;
+        }
         MediaHost.Children.Add(element);
+        if (previousImage != null)
+            player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(RevealVideo);
+        if (element.PosterSource is { } poster)
+        {
+            _videoCover = new Image { Source = poster, Stretch = Stretch.Uniform, IsHitTestVisible = false };
+            _videoCover.ImageOpened += (_, _) => RevealVideo();
+            MediaHost.Children.Add(_videoCover);
+        }
         VolumeSlider.Value = _volume * 100;
         HookPlayer(player, true);
         element.Tapped += (_, _) => TogglePlay();
+        player.Source = MediaSource.CreateFromUri(preview ?? Api.FileUri(_item.Id));
         _tick.Start();
     }
 
@@ -857,18 +993,37 @@ public sealed partial class ViewerPage : Page
     private void Seek_Changed(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
     {
         if (_settingPosition || _player is null) return;
-        var d = _player.PlaybackSession.NaturalDuration.TotalSeconds;
-        if (d > 0) _player.PlaybackSession.Position = TimeSpan.FromSeconds(d * e.NewValue / 1000);
+        try
+        {
+            var d = _player.PlaybackSession.NaturalDuration.TotalSeconds;
+            if (d > 0 && double.IsFinite(d))
+            {
+                var seconds = d * e.NewValue / 1000;
+                _player.PlaybackSession.Position = TimeSpan.FromSeconds(seconds);
+                NowText.Text = Clock(seconds);
+            }
+        }
+        catch (Exception ex) { App.Log("viewer-seek", ex, ex.Message); }
     }
 
     private async void BuildAudio()
     {
         _volume = 0.5;      // so does a sound
-        var player = new MediaPlayer { Volume = _volume, AutoPlay = false, Source = MediaSource.CreateFromUri(Api.FileUri(_item.Id)) };
+        var player = new MediaPlayer { Volume = _volume, AutoPlay = false };
         _player = player;
         VolumeSlider.Value = _volume * 100;
         HookPlayer(player, false);
+        if (_openAt is { } target)
+        {
+            _openAt = null;
+            player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_player != player) return;
+                Seek(target.From);
+            });
+        }
 
+        player.Source = MediaSource.CreateFromUri(Api.FileUri(_item.Id));
         const int n = 64;
         var bars = new Grid { Height = 190, Background = new SolidColorBrush(Colors.Transparent) };
         for (var i = 0; i < n; i++) bars.ColumnDefinitions.Add(new ColumnDefinition());
@@ -946,6 +1101,8 @@ public sealed partial class ViewerPage : Page
             ((SolidColorBrush)_bars[i].Fill).Color = i < _playedBars ? Orange : (hover >= 0 && i <= hover ? Color.FromArgb(235, 255, 176, 150) : AudioIdle);
     }
 
+    private bool _scrubbing;
+    private Image? _videoCover;
     private void UpdateProgress()
     {
         try
@@ -954,6 +1111,14 @@ public sealed partial class ViewerPage : Page
             var d = _player.PlaybackSession.NaturalDuration.TotalSeconds;
             if (d <= 0) d = _duration;
             var p = _player.PlaybackSession.Position.TotalSeconds;
+            if (_videoCover is not null && (p > 0 || _player.PlaybackSession.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Paused))
+            {
+                if (Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") == "viewer-mov")
+                    App.Log("dev-mov", null, $"Playback position {p:F3}s");
+                MediaHost.Children.Remove(_videoCover);
+                _videoCover = null;
+            }
+            if (_scrubbing) return;
             _settingPosition = true;
             SeekSlider.Value = d > 0 ? Math.Clamp(p / d * 1000, 0, 1000) : 0;
             _settingPosition = false;
@@ -1093,15 +1258,15 @@ public sealed partial class ViewerPage : Page
     }
 
     // ------------------------------------------------------------------ details panel
-    private static TextBlock Small(string text) => new() { Text = text, FontSize = 12, Foreground = Ui.Brush("GlassTextSecondaryBrush") };
-    private static TextBlock Value(string text) => new() { Text = text, FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Foreground = Ui.Brush("GlassTextPrimaryBrush") };
+    private static TextBlock Small(string text) => new() { Text = text, FontSize = 13, Foreground = Ui.Brush("GlassTextSecondaryBrush") };
+    private static TextBlock Value(string text) => new() { Text = text, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Foreground = Ui.Brush("GlassTextPrimaryBrush") };
 
     private static UIElement Header(string icon, string text, string? hint = null)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         if (icon.Length > 0) row.Children.Add(new LineIcon { Kind = icon, Size = 14, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
-        row.Children.Add(new TextBlock { Text = text.ToUpperInvariant(), FontSize = 10.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, CharacterSpacing = 70, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
-        if (hint is not null) row.Children.Add(new TextBlock { Text = "· " + hint, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
+        row.Children.Add(new TextBlock { Text = text, FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextPrimaryBrush") });
+        if (hint is not null) row.Children.Add(new TextBlock { Text = hint, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
         return row;
     }
 
@@ -1266,7 +1431,7 @@ public sealed partial class ViewerPage : Page
                 {
                     strip.ColumnDefinitions.Add(new ColumnDefinition());
                     var hex = picked[i];
-                    var cell = new Grid { Background = new SolidColorBrush(Colors.Transparent) };
+                    var cell = new Grid { Tag = "ViewerSwatch", Background = new SolidColorBrush(Colors.Transparent) };
                     var fill = new Rectangle { Fill = Ui.Hex(hex), RadiusX = 8, RadiusY = 8, Opacity = 0.92, OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(150) } };
                     cell.Children.Add(fill);
                     cell.PointerEntered += (_, _) => fill.Opacity = 1;
@@ -1449,7 +1614,7 @@ public sealed partial class ViewerPage : Page
                     var wrap = new WrapPanel { Spacing = 6 };
                     foreach (var seg in s.Segments)
                     {
-                        var b = new Button { Style = Ui.Style("GlassChip"), Padding = new Thickness(10, 4, 10, 4), CornerRadius = new CornerRadius(5), Content = new TextBlock { Text = $"{Clock(seg.Start)}–{Clock(seg.End)}", FontSize = 11.5 } };
+                        var b = new Button { Style = Ui.Style("GlassButton"), Padding = new Thickness(10, 4, 10, 4), CornerRadius = new CornerRadius(5), Content = new TextBlock { Text = $"{Clock(seg.Start)}–{Clock(seg.End)}", FontSize = 11.5 } };
                         double at = seg.Start, until = seg.End; b.Click += (_, _) => { Seek(at); MarkRange(at, until); };
                         wrap.Children.Add(b);
                     }
@@ -1568,7 +1733,6 @@ public sealed partial class ViewerPage : Page
             tile.Children.Add(new LineIcon { Kind = "file", Size = 28, Margin = new Thickness(0, 0, 0, 14), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
             tile.Children.Add(new TextBlock { Text = f.Name, FontSize = 11, Margin = new Thickness(8, 0, 8, 7), VerticalAlignment = VerticalAlignment.Bottom, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
         }
-        tile.Children.Add(new Border { CornerRadius = new CornerRadius(6), BorderBrush = Ui.Brush("GlassStrokeBrush"), BorderThickness = new Thickness(1), IsHitTestVisible = false });
         if (f.Kind != "audio")
         {
             tile.PointerEntered += (_, _) => tile.Opacity = 0.85;

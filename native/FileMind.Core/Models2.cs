@@ -152,8 +152,19 @@ public sealed class WaveData
 }
 
 /// <summary>A moment inside a video or sound that matches a search: which file, from when to when, and how well.</summary>
+public sealed record WorkGroup(
+    [property: JsonPropertyName("kind")] string Kind,
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("folder")] string Folder,
+    [property: JsonPropertyName("ids")] int[] Ids);
+
+public sealed record IndexOptions(
+    [property: JsonPropertyName("exclude")] string Exclude,
+    [property: JsonPropertyName("yield")] bool Yield);
+
 public sealed class MomentHit
 {
+    [JsonPropertyName("text")] public string Text { get; set; } = "";
     [JsonPropertyName("file_id")] public int FileId { get; set; }
     [JsonPropertyName("start")] public double Start { get; set; }
     [JsonPropertyName("end")] public double End { get; set; }

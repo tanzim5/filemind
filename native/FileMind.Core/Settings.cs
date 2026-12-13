@@ -8,6 +8,13 @@ public sealed class AppSettings
     public string Engine { get; set; } = "auto";
     /// <summary>"masonry", "rows", "contact" or "story".</summary>
     public string Layout { get; set; } = "masonry";
+    public int ThumbnailMB { get; set; } = 128;
+    public string FolderSort { get; set; } = "priority";
+    public Dictionary<string, int> FolderVisits { get; set; } = [];
+    public List<string> RecentQueries { get; set; } = [];
+    public List<string> RecentPaths { get; set; } = [];
+    public List<string> PinnedFolders { get; set; } = [];
+    public List<string> PinnedQueries { get; set; } = [];
     public double TileSize { get; set; } = 260;
     public bool ShowNames { get; set; }
     /// <summary>Where the window was left (pixels), so it opens in the same place next time.</summary>
@@ -32,6 +39,7 @@ public sealed class AppSettings
     /// <summary>"whisper" (on this PC, a one-time download of about 145 MB) or "windows" (Windows speech: no download, but Windows may send the audio to Microsoft).</summary>
     public string VoiceEngine { get; set; } = "whisper";
     /// <summary>The window is glass (the desktop shows through); off makes it solid.</summary>
+    public bool GlassHover { get; set; } = true;
     public bool Glass { get; set; } = true;
     /// <summary>Closing the window keeps File Mind in the notification area so the shortcut keeps working.</summary>
     public bool KeepRunning { get; set; } = true;

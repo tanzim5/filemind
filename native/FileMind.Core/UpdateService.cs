@@ -30,6 +30,14 @@ public static class UpdateService
     public const string MsiMarker = "installed-by-msi.txt";
     public const string WingetId = "Tanzim.FileMind";
 
+    public static bool HasInstaller(InstallMode mode, UpdateInfo info) => mode switch
+    {
+        InstallMode.Msi => !string.IsNullOrWhiteSpace(info.MsiUrl) && !string.IsNullOrWhiteSpace(info.MsiSha256),
+        InstallMode.Zip => !string.IsNullOrWhiteSpace(info.ZipUrl) && !string.IsNullOrWhiteSpace(info.Sha256),
+        InstallMode.Winget => true,
+        _ => false
+    };
+
     public static InstallMode DetectMode(string appDir)
     {
         var p = appDir.Replace('/', '\\');
@@ -56,8 +64,8 @@ public static class UpdateService
         return false;
     }
 
-    /// <summary>Reads GitHub's "latest release". Null when there is nothing newer (or it cannot be reached).</summary>
-    public static async Task<UpdateInfo?> CheckAsync(HttpClient http, string current, CancellationToken ct = default)
+    /// <summary>Reads GitHub's "latest release". Null when there is nothing newer. Manual checks can surface connection errors.</summary>
+    public static async Task<UpdateInfo?> CheckAsync(HttpClient http, string current, CancellationToken ct = default, bool reportFailure = false)
     {
         try
         {
@@ -65,18 +73,19 @@ public static class UpdateService
             req.Headers.UserAgent.ParseAdd("FileMind-Updater");
             req.Headers.Accept.ParseAdd("application/vnd.github+json");
             using var resp = await http.SendAsync(req, ct);
-            if (!resp.IsSuccessStatusCode) return null;
+            resp.EnsureSuccessStatusCode();
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
             return Parse(doc.RootElement, current);
         }
-        catch (Exception) { return null; }
+        catch (Exception) when (!reportFailure) { return null; }
     }
 
     public static UpdateInfo? Parse(JsonElement release, string current)
     {
         var tag = release.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
         if (release.TryGetProperty("prerelease", out var pre) && pre.GetBoolean()) return null;
-        if (!IsNewer(current, tag)) return null;
+        if (release.TryGetProperty("draft", out var draft) && draft.GetBoolean()) return null;
+        if (!Version.TryParse(tag.TrimStart('v', 'V'), out _) || !IsNewer(current, tag)) return null;
         string? zip = null, sha = null, shaUrl = null, msi = null, msiSha = null, msiShaUrl = null;
         if (release.TryGetProperty("assets", out var assets))
             foreach (var a in assets.EnumerateArray())
@@ -119,7 +128,7 @@ public static class UpdateService
         var expected = sha;
         if (expected.StartsWith("url:"))
             expected = (await http.GetStringAsync(expected[4..], ct)).Trim().Split(' ', '\t', '\n')[0];
-        Directory.CreateDirectory(tempDir);
+        tempDir = Directory.CreateDirectory(Path.Combine(tempDir, Guid.NewGuid().ToString("N"))).FullName;
         var file = Path.Combine(tempDir, name);
         using (var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct))
         {
@@ -150,46 +159,44 @@ public static class UpdateService
     {
         appDir = appDir.TrimEnd('\\', '/');
         var parent = Path.GetDirectoryName(appDir) ?? throw new InvalidOperationException("The app folder has no parent.");
-        var staging = Path.Combine(parent, ".filemind-update");
-        var next = appDir + ".new";
-        if (Directory.Exists(staging)) Directory.Delete(staging, true);
-        if (Directory.Exists(next)) Directory.Delete(next, true);
+        var staging = Path.Combine(parent, ".filemind-update-" + Guid.NewGuid().ToString("N"));
+        var next = staging + ".new";
         ZipFile.ExtractToDirectory(zipFile, staging);
         var root = Directory.GetFiles(staging, exeName).Length > 0 ? staging
                  : Directory.GetDirectories(staging).FirstOrDefault(d => File.Exists(Path.Combine(d, exeName)))
                    ?? throw new InvalidDataException("The download does not contain " + exeName + ".");
         Directory.Move(root, next);
         if (Directory.Exists(staging)) Directory.Delete(staging, true);
-        var script = Path.Combine(Path.GetTempPath(), "filemind-update.ps1");
+        var script = Path.Combine(Path.GetDirectoryName(zipFile)!, "filemind-update.ps1");
         File.WriteAllText(script, SwapScript);
         Process.Start(new ProcessStartInfo("powershell.exe")
         {
             ArgumentList = { "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script,
                              "-ProcId", processId.ToString(), "-Target", appDir, "-Next", next, "-Exe", exeName },
-            UseShellExecute = false, CreateNoWindow = true,
+            WorkingDirectory = Path.GetTempPath(), UseShellExecute = false, CreateNoWindow = true,
         });
     }
 
     /// <summary>Runs the installer once this process has exited (it replaces the files in place; per-user, so no admin prompt) and starts the app again.</summary>
     public static void RunInstallerAndRestart(string msiFile, int processId, bool relaunch = true)
     {
-        var script = Path.Combine(Path.GetTempPath(), "filemind-msi-update.ps1");
+        var script = Path.Combine(Path.GetDirectoryName(msiFile)!, "filemind-msi-update.ps1");
         File.WriteAllText(script, MsiScript);
         Process.Start(new ProcessStartInfo("powershell.exe")
         {
             ArgumentList = { "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script,
                              "-ProcId", processId.ToString(), "-Msi", msiFile, "-Launch", relaunch ? "1" : "0", "-Exe", Environment.ProcessPath ?? "" },
-            UseShellExecute = false, CreateNoWindow = true,
+            WorkingDirectory = Path.GetTempPath(), UseShellExecute = false, CreateNoWindow = true,
         });
     }
 
     public const string MsiScript = """
         param($ProcId, $Msi, $Launch, $Exe)
         try { Wait-Process -Id $ProcId -Timeout 60 -ErrorAction SilentlyContinue } catch {}
-        # Anything still running from the install folder (the engine shares the name) would block the upgrade.
+        # Only stop this installation’s engine.
         if ($Exe) {
             $dir = Split-Path $Exe -Parent
-            Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase) } |
+            Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $dir 'engine\FileMind.exe') } |
                 ForEach-Object { try { $_.Kill() } catch {} }
             Start-Sleep -Milliseconds 800
         }
@@ -207,11 +214,10 @@ public static class UpdateService
     public const string SwapScript = """
         param($ProcId, $Target, $Next, $Exe)
         try { Wait-Process -Id $ProcId -Timeout 120 -ErrorAction SilentlyContinue } catch {}
-        $old = "$Target.old"
-        if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue }
+        $old = "$Target.old-" + [guid]::NewGuid().ToString("N")
         $leaf = Split-Path $Target -Leaf
         try {
-            Rename-Item -LiteralPath $Target -NewName "$leaf.old" -ErrorAction Stop
+            Rename-Item -LiteralPath $Target -NewName (Split-Path $old -Leaf) -ErrorAction Stop
             Rename-Item -LiteralPath $Next -NewName $leaf -ErrorAction Stop
         } catch {
             if ((Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $Target)) { Rename-Item -LiteralPath $old -NewName $leaf }
@@ -219,6 +225,6 @@ public static class UpdateService
             exit 1
         }
         Start-Process -FilePath (Join-Path $Target $Exe)
-        Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
+        # Retain the previous portable folder in case it contains user files.
         """;
 }

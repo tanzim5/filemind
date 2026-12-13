@@ -20,8 +20,17 @@ public sealed partial class SettingsPage : Page
     public SettingsPage()
     {
         InitializeComponent();
+        // Keep the native controls and their disabled states, but share the live app accent.
+        foreach (var key in new[] { "ToggleSwitchFillOn", "ToggleSwitchStrokeOn", "SliderThumbBackground", "SliderTrackValueFill" })
+        {
+            Resources[key] = Ui.Brush("AccentBrush");
+            Resources[key + "PointerOver"] = Ui.Brush("AccentFillBrush");
+            Resources[key + "Pressed"] = Ui.Brush("AccentOnStrokeBrush");
+        }
         Loaded += async (_, _) => await FillAsync();
+        CacheBudget.SelectedIndex = St.ThumbnailMB switch { 64 => 0, 256 => 2, 512 => 3, _ => 1 };
         GlassSlider.Value = St.Transparency * 100;
+        HoverSwitch.IsOn = St.GlassHover;
         GlassSwitch.IsOn = St.Glass; GlassSlider.IsEnabled = St.Glass;
         VoiceEngineBox.SelectedIndex = St.VoiceEngine == "windows" ? 1 : 0; ShowVoiceNote();
         MinSideBox.SelectedIndex = Math.Max(0, new[] { 0, 256, 300, 512, 720, 1080 }.ToList().IndexOf(St.MinSide));
@@ -34,9 +43,17 @@ public sealed partial class SettingsPage : Page
         GapSlider.Value = St.TileGap;
         NamesSwitch.IsOn = St.ShowNames;
         VolumeSlider.Value = St.Volume * 100;
-        BuildAll(); BuildSections();
+        BuildAll(); BuildPrivacy(); BuildSections();
         _ready = true;
         Labels(); GlassValue.Text = $"{GlassSlider.Value:0} %";
+    }
+
+    private void Cache_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready || CacheBudget.SelectedItem is not ComboBoxItem item) return;
+        St.ThumbnailMB = int.Parse((string)item.Tag);
+        TileVm.DropCache();
+        Save();
     }
 
     private void Similar_Changed(object sender, SelectionChangedEventArgs e)
@@ -120,9 +137,37 @@ public sealed partial class SettingsPage : Page
     private readonly List<(string Name, FrameworkElement Card, ToggleButton Chip)> _sections = [];
     private bool _jumping;
 
+    private static readonly (string Head, string Text)[] PrivacyParts =
+    [
+        ("", "File Mind runs on your PC. Your files, their previews, the search index, your searches and what you say to voice search stay on this computer. They are never uploaded."),
+        ("", "There are no accounts, no analytics, no telemetry and no ads. File Mind does not collect or send information about you or about how you use it."),
+        ("When File Mind uses the internet", ""),
+        ("AI models, once.", "On first run File Mind downloads the AI model it searches with from Hugging Face (huggingface.co). The first time you use voice search with Whisper, or ask what is said in a video or sound, it downloads that model from Hugging Face too. The Windows build also downloads the PyTorch runtime from PyTorch's download server (download.pytorch.org); choosing the NVIDIA engine downloads the GPU version. These are file downloads: nothing about your files is sent."),
+        ("Updates.", "File Mind asks GitHub (api.github.com) for the latest release shortly after start-up and then every 12 hours, and downloads new versions from GitHub Releases. You can turn this off in Settings > Updates; \"Check for updates\" then only runs when you press it. If File Mind was installed with winget, updating runs winget."),
+        ("Windows speech, only if you choose it.", "Voice search uses Whisper, on this PC, unless you pick Windows speech in Settings. With Windows speech, Windows' own speech service handles your voice and may send the audio to Microsoft, under Microsoft's privacy statement."),
+        ("", "Each download sends what any web request sends (such as your IP address) to that service, under its own privacy policy."),
+        ("Contact", "Open an issue on GitHub: https://github.com/tanzim5/filemind/issues"),
+        ("", "Last updated: 6 December 2026"),
+    ];
+
+    private void BuildPrivacy()
+    {
+        foreach (var (head, text) in PrivacyParts)
+        {
+            if (text.Length == 0) { PrivacyBody.Children.Add(new TextBlock { Text = head, Style = Ui.Style("SectionLabel"), Margin = new Thickness(0, 6, 0, 0) }); continue; }
+            var t = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = (Style)Resources["Helper"], IsTextSelectionEnabled = true, FontSize = 13 };
+            if (head.Length > 0)
+            {
+                t.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = head + " ", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Ui.Brush("GlassTextPrimaryBrush") });
+            }
+            t.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = text });
+            PrivacyBody.Children.Add(t);
+        }
+    }
+
     private void BuildSections()
     {
-        foreach (var (name, card) in new (string, FrameworkElement)[] { ("Appearance", SecAppearance), ("Library", SecLibrary), ("Quick search", SecQuick), ("Sidebar", SecSidebar), ("Viewer", SecViewer), ("Engine", SecEngine), ("Folders", SecFolders), ("Storage", SecStorage), ("About", SecAbout) })
+        foreach (var (name, card) in new (string, FrameworkElement)[] { ("Appearance", SecAppearance), ("Library", SecLibrary), ("Search & voice", SecSearch), ("Updates", SecUpdates), ("Folders", SecFolders), ("Privacy", SecPrivacy), ("About", SecAbout) })
         {
             var chip = new ToggleButton { Style = Ui.Style("GlassChip"), Padding = new Thickness(12, 5, 12, 5), CornerRadius = new CornerRadius(6), Content = new TextBlock { Text = name, FontSize = 12.5 } };
             var c = card;
@@ -210,6 +255,17 @@ public sealed partial class SettingsPage : Page
     // Each theme is a small picture of the window (sidebar, page, accent line), so you choose by look, not by name.
     private void BuildThemes()
     {
+        GlassOptions.Visibility = St.Glass ? Visibility.Visible : Visibility.Collapsed;
+        ThemeSummary.Text = St.Theme switch
+        {
+            "ink" => "Dark   ·   Warm charcoal with softer contrast.",
+            "paper" => "Light   ·   Warm white with a cream sidebar.",
+            "dark" => "Full Dark   ·   Cool graphite with deeper shadows.",
+            "amoled" => St.Glass ? "AMOLED   ·   Turn off Glass for pure black." : "AMOLED   ·   Pure black canvas and sidebar.",
+            "white" => "Pure White   ·   Crisp white with a pale grey sidebar.",
+            _ => "Match Windows   ·   Switches between Dark and Light with Windows."
+        };
+        GlassSlider.IsEnabled = GlassSwitch.IsEnabled && St.Glass;
         ThemeChips.Children.Clear();
         var accent = (SolidColorBrush)Ui.Brush("AccentBrush")!;
         // The last tile follows Windows' own light or dark setting.
@@ -243,7 +299,7 @@ public sealed partial class SettingsPage : Page
             col.Children.Add(Label(p.Name, selected));
             var btn = new Button { Content = col, Padding = new Thickness(0), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
             AutomationProperties.SetName(btn, p.Name + " theme");
-            btn.Click += (_, _) => { St.Theme = p.Key; Save(); App.Window?.ApplyGlass(); BuildThemes(); BuildSurfaces(); BuildAccents(); };
+            btn.Click += (_, _) => { St.Theme = p.Key; if (p.Key == "amoled") GlassSwitch.IsOn = false; Save(); App.Window?.ApplyGlass(); BuildThemes(); BuildSurfaces(); BuildAccents(); };
             ThemeChips.Children.Add(btn);
         }
     }
@@ -286,7 +342,7 @@ public sealed partial class SettingsPage : Page
     private void BuildAccents()
     {
         AccentRow.Children.Clear();
-        // Six of our own, then the accent colour Windows itself is using.
+        // Include the system accent as the final swatch.
         foreach (var hex in ThemeEngine.Accents.Append("system"))
         {
             var c = hex == "system" ? ThemeEngine.SystemAccent() : Windows.UI.Color.FromArgb(255, Convert.ToByte(hex[1..3], 16), Convert.ToByte(hex[3..5], 16), Convert.ToByte(hex[5..7], 16));
@@ -294,7 +350,7 @@ public sealed partial class SettingsPage : Page
             var b = new Button { Width = 28, Height = 28, Padding = new Thickness(0), CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(c),
                 BorderBrush = new SolidColorBrush(selected ? (ThemeEngine.Find(St.Theme).Dark ? Colors.White : Windows.UI.Color.FromArgb(255, 24, 24, 28)) : Colors.Transparent), BorderThickness = new Thickness(2.5) };
             ToolTipService.SetToolTip(b, hex == "system" ? "Windows accent colour" : hex);
-            b.Click += (_, _) => { St.Accent = hex; Save(); App.Window?.ApplyGlass(); BuildAccents(); };
+            b.Click += (_, _) => { St.Accent = hex; Save(); App.Window?.ApplyGlass(); BuildThemes(); BuildAccents(); };
             AccentRow.Children.Add(b);
         }
     }
@@ -305,7 +361,15 @@ public sealed partial class SettingsPage : Page
     private void GlassSwitch_Toggled(object sender, RoutedEventArgs e)
     {
         if (!_ready) return;
-        St.Glass = GlassSwitch.IsOn; GlassSlider.IsEnabled = St.Glass; Save(); App.Window?.ApplyGlass();
+        St.Glass = GlassSwitch.IsOn;
+        Save(); App.Window?.ApplyGlass(); BuildThemes();
+    }
+
+    private void HoverSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        St.GlassHover = HoverSwitch.IsOn;
+        Save(); App.Window?.ApplyGlass();
     }
 
     private void ShowVoiceNote() => VoiceEngineNote.Text = St.VoiceEngine == "windows"
@@ -359,11 +423,6 @@ public sealed partial class SettingsPage : Page
         St.Volume = VolumeSlider.Value / 100; Save(); Labels(); ViewerPage.SetDefaultVolume(St.Volume);
     }
 
-    private void SidebarStyle_Changed(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_ready || SidebarStyleChoice.SelectedItem is not RadioButton r) return;
-        St.SidebarStyle = (string)r.Tag; Save(); BuildOrder(); LibraryPage.Current?.ApplySections();
-    }
 
     private void Ocr_Changed(object sender, SelectionChangedEventArgs e)
     {
@@ -385,6 +444,12 @@ public sealed partial class SettingsPage : Page
 
     private void ShowUpdate(UpdateInfo info)
     {
+        if (!UpdateService.HasInstaller(Updater.Mode, info))
+        {
+            UpdateStatus.Text = $"Version {info.Version} has no verified package for this installation.";
+            UpdateInstallBtn.Visibility = Visibility.Collapsed;
+            return;
+        }
         UpdateStatus.Text = $"Version {info.Version} is available.";
         UpdateInstallBtn.Content = Updater.ReadyMsi is not null ? "Restart to update" : Updater.Mode switch { InstallMode.Winget => "Update with winget", _ => "Download and install" };
         if (Updater.ReadyMsi is not null) UpdateStatus.Text = $"Version {info.Version} is downloaded. It installs when you close File Mind, or now.";
@@ -397,9 +462,16 @@ public sealed partial class SettingsPage : Page
         UpdateCheckBtn.IsEnabled = false; UpdateStatus.Text = "Checking…";
         try
         {
+            if (Updater.Mode == InstallMode.Store) { UpdateStatus.Text = "Check for updates in Microsoft Store."; return; }
+            if (!Updater.Available) { UpdateStatus.Text = "Updates are disabled for development builds."; return; }
             var info = await Updater.CheckAsync(true);
-            if (info is null) { UpdateStatus.Text = $"File Mind {Updater.CurrentVersion} is the latest version (or GitHub could not be reached)."; UpdateInstallBtn.Visibility = Visibility.Collapsed; }
+            if (info is null) { UpdateStatus.Text = $"File Mind {Updater.CurrentVersion} is up to date."; UpdateInstallBtn.Visibility = Visibility.Collapsed; }
             else ShowUpdate(info);
+        }
+        catch (Exception ex)
+        {
+            UpdateStatus.Text = "Could not check for updates. Try again when connected.";
+            App.Log("update-check", ex, ex.Message);
         }
         finally { UpdateCheckBtn.IsEnabled = true; }
     }
@@ -422,6 +494,7 @@ public sealed partial class SettingsPage : Page
         St.Layout = d.Layout; St.TileSize = d.TileSize; St.TileGap = d.TileGap; St.ShowNames = d.ShowNames; St.Volume = d.Volume; St.SimilarFiles = d.SimilarFiles;
         Save();
         _ready = false;
+        CacheBudget.SelectedIndex = St.ThumbnailMB switch { 64 => 0, 256 => 2, 512 => 3, _ => 1 };
         GlassSlider.Value = St.Transparency * 100;
         SizeSlider.Value = St.TileSize; GapSlider.Value = St.TileGap; NamesSwitch.IsOn = St.ShowNames; VolumeSlider.Value = St.Volume * 100;
         SimilarChoice.SelectedIndex = St.SimilarFiles == "side" ? 1 : 0;
@@ -465,9 +538,10 @@ public sealed partial class SettingsPage : Page
         UpdatesSwitch.IsOn = rt.Settings.CheckUpdates;
         MediaOnlySwitch.IsOn = rt.Settings.OnlyPicturesVideos;
         OcrChoice.SelectedIndex = rt.Settings.OcrMode switch { "all" => 1, "off" => 2, _ => 0 };
-        SidebarStyleChoice.SelectedIndex = rt.Settings.SidebarStyle == "classic" ? 1 : 0;
-        UpdateCheckBtn.IsEnabled = Updater.Available;
-        if (!Updater.Available) UpdateStatus.Text = "Updates are off while running from a source checkout.";
+        UpdateCheckBtn.IsEnabled = Updater.Available && Updater.Mode != InstallMode.Store;
+        UpdatesSwitch.IsEnabled = UpdateCheckBtn.IsEnabled;
+        if (Updater.Mode == InstallMode.Store) UpdateStatus.Text = "Managed by Microsoft Store.";
+        else if (!Updater.Available) UpdateStatus.Text = "Updates are off while running from a source checkout.";
         else if (Updater.Pending is { } p) ShowUpdate(p);
     }
 

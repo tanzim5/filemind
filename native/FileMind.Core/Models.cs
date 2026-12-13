@@ -67,6 +67,8 @@ public sealed class UnderstoodChip
     [JsonPropertyName("key")] public string Key { get; set; } = "";
     [JsonPropertyName("label")] public string Label { get; set; } = "";
     [JsonPropertyName("value")] public string Value { get; set; } = "";
+    /// <summary>A hint that ranks matches higher but never leaves anything out ("Around March"). Older engines do not send it.</summary>
+    [JsonPropertyName("soft")] public bool Soft { get; set; }
     public override string ToString() => Key == "text" ? $"“{Value}”" : $"{Label}: {Value}";
 }
 
@@ -81,7 +83,17 @@ public sealed class Understood
     [JsonPropertyName("source")] public string? Source { get; set; }
     [JsonPropertyName("favourite")] public bool Favourite { get; set; }
     [JsonPropertyName("chips")] public List<UnderstoodChip> Chips { get; set; } = [];
+    /// <summary>Soft hints (after, before, color, place): they rank higher and never exclude. Older engines do not send them.</summary>
+    [JsonPropertyName("soft")] public Dictionary<string, JsonElement>? Soft { get; set; }
     public string Summary => string.Join("  ·  ", Chips);
+}
+
+public sealed class FolderGroup
+{
+    [JsonPropertyName("latest")] public double Latest { get; set; }
+    [JsonPropertyName("path")] public string Path { get; set; } = "";
+    [JsonPropertyName("files")] public int Files { get; set; }
+    [JsonPropertyName("covers")] public int[] Covers { get; set; } = [];
 }
 
 public sealed class RootFolder
@@ -167,6 +179,7 @@ public sealed class VoiceModelState
 
 public sealed class IndexState
 {
+    [JsonPropertyName("removed")] public long Removed { get; set; }
     [JsonPropertyName("running")] public bool Running { get; set; }
     [JsonPropertyName("phase")] public string Phase { get; set; } = "idle";
     [JsonPropertyName("total")] public int Total { get; set; }

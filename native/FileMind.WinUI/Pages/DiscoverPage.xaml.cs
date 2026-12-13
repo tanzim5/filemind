@@ -8,11 +8,11 @@ using Microsoft.UI.Xaml.Media.Imaging;
 
 namespace FileMind.Pages;
 
-/// <summary>Two sections only: the visual themes in the library, and a few searches worth trying. Everything opens in the Library.</summary>
+/// <summary>Two sections, each with a line saying what it is: the visual themes in the library, and a few searches worth trying. Everything opens in the Library.</summary>
 public sealed partial class DiscoverPage : Page
 {
     private const int SuggestionCount = 10;
-    private readonly CancellationTokenSource _cts = new();
+    private CancellationTokenSource _cts = new();
     private List<IdeaEntry> _ideas = [];
     private int _at;
 
@@ -21,63 +21,81 @@ public sealed partial class DiscoverPage : Page
     {
         InitializeComponent();
         KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
-        Loaded += async (_, _) => { App.Window?.SetTitle("Discover"); App.Window?.SetActions(null); await LoadAsync(); };
-        Unloaded += (_, _) => { _cts.Cancel(); _momentTimer?.Stop(); };
-        Loaded += async (_, _) => { try { ShowMomentQueue(await Api.GetMomentQueueAsync()); } catch (Exception) { } };
+        AllSpaces.Click += (_, _) => App.Window?.ShowPage("spaces");
+        SpaceStrip.SizeChanged += (_, _) => DrawSpaces();
+        NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Enabled;
+        Loaded += async (_, _) =>
+        {
+            App.Window?.SetTitle("Discover");
+            _cts = new();
+            await Task.WhenAll(LoadAsync(_cts.Token), LoadSpacesAsync(_cts.Token));
+        };
+        Unloaded += (_, _) => _cts.Cancel();
     }
 
-    private async Task LoadAsync()
+    private List<ProjectEntry> _spaces = [];
+    private int _shown = -1;
+    private async Task LoadSpacesAsync(CancellationToken ct)
+    {
+        try
+        {
+            var spaces = (await Api.GetProjectsAsync(ct)).Where(s => s.Count > 0)
+                .OrderByDescending(s => s.Cover.Count()).ThenByDescending(s => s.Count).ToList();
+            ct.ThrowIfCancellationRequested();
+            if (_spaces.Count > 0 && _spaces.Count == spaces.Count && _spaces.Zip(spaces).All(p =>
+                p.First.Id == p.Second.Id && p.First.Name == p.Second.Name && p.First.Count == p.Second.Count &&
+                p.First.Cover.Select(f => f.Id).SequenceEqual(p.Second.Cover.Select(f => f.Id)))) return;
+            _spaces = spaces;
+            _shown = -1;
+            SpaceHint.Text = "Create a space to collect related files.";
+            SpaceHint.Visibility = _spaces.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            DrawSpaces();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { SpaceHint.Text = ex.Message; }
+    }
+
+    private void DrawSpaces()
+    {
+        int count = Math.Min(_spaces.Count, Math.Max(1, (int)(SpaceStrip.ActualWidth / 208)));
+        if (_shown == count) return;
+        if (count == 0) { SpaceStrip.Children.Clear(); _shown = 0; return; }
+        _shown = count;
+        SpaceStrip.Children.Clear();
+        SpaceStrip.Columns = count;
+        foreach (var s in _spaces.Take(count))
+            SpaceStrip.Children.Add(SpacesPage.Card(s.Name, s.Count, s.Cover.Take(3).Select(x => x.Id).ToList(),
+                LibraryPage.SpaceRing(s.Id), () => SpacesPage.Open(s)));
+    }
+
+    private async Task LoadAsync(CancellationToken ct)
     {
         try
         {
             // The ones with pictures first: a chip with faces is worth more than a bare phrase.
-            _ideas = (await Api.GetIdeasAsync(36, _cts.Token)).OrderByDescending(i => i.Top.Count > 0).ToList();
-            DrawSuggestions();
-            for (var tries = 0; tries < 72 && !_cts.IsCancellationRequested; tries++)
+            var ideas = (await Api.GetIdeasAsync(36, ct)).OrderByDescending(i => i.Top.Count > 0).ToList();
+            ct.ThrowIfCancellationRequested();
+            if (_ideas.Count == 0 || !_ideas.Select(i => i.Q).SequenceEqual(ideas.Select(i => i.Q)))
             {
-                var d = await Api.GetDiscoverAsync(_cts.Token);
+                _ideas = ideas;
+                _at = 0;
+                DrawSuggestions();
+            }
+            for (var tries = 0; tries < 72 && !ct.IsCancellationRequested; tries++)
+            {
+                var d = await Api.GetDiscoverAsync(ct);
+                ct.ThrowIfCancellationRequested();
                 DrawThemes(d.Groups);
                 if (!d.Building) break;
                 Note.Text = "Updating themes in the background…";
-                await Task.Delay(2500, _cts.Token);
+                await Task.Delay(2500, ct);
             }
             Note.Text = "";
             if (_ideas.Count == 0 && ThemesBox.Visibility == Visibility.Collapsed)
-                Note.Text = "Add a folder in the Library first. Once files are indexed, themes and searches appear here.";
+                Note.Text = "Nothing to suggest yet. Add a folder in the Library; once its files are read, themes and searches appear here.";
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { App.Log("discover", ex, ex.Message); Note.Text = "Couldn't read your library just now."; }
-    }
-
-    private DispatcherTimer? _momentTimer;
-
-    private async void Moments_Click(object sender, RoutedEventArgs e)
-    {
-        MomentsBtn.IsEnabled = false;
-        try { ShowMomentQueue(await Api.QueueMomentsAsync(true)); }
-        catch (Exception ex) { App.Log("moments-queue", ex, ex.Message); MomentsStatus.Text = "Couldn't start. " + ex.Message; MomentsBtn.IsEnabled = true; }
-    }
-
-    private void ShowMomentQueue(MomentQueue q)
-    {
-        if (q.Running)
-        {
-            MomentsBtn.IsEnabled = false;
-            MomentsStatus.Text = $"Looking through {q.Done:N0} of {q.Total:N0}" + (q.Current is { Length: > 0 } c ? $" · {c}" : "");
-            _momentTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-            _momentTimer.Tick -= MomentTick; _momentTimer.Tick += MomentTick; _momentTimer.Start();
-        }
-        else
-        {
-            _momentTimer?.Stop();
-            MomentsBtn.IsEnabled = true;
-            MomentsStatus.Text = q.Total > 0 || q.Done > 0 ? "Done. Search for something and the moments will show above the results." : "";
-        }
-    }
-
-    private async void MomentTick(object? sender, object e)
-    {
-        try { ShowMomentQueue(await Api.GetMomentQueueAsync(_cts.Token)); } catch (Exception) { _momentTimer?.Stop(); }
     }
 
     private static void Open(LibraryRequest request)
@@ -91,7 +109,11 @@ public sealed partial class DiscoverPage : Page
 
     private void DrawThemes(List<DiscoverGroup> groups)
     {
-        _themes = groups.Where(g => g.Key.StartsWith("theme:") && g.Count > 0).ToList();
+        var next = groups.Where(g => g.Key.StartsWith("theme:") && g.Count > 0).ToList();
+        if (_themes.Count > 0 && next.Count == _themes.Count && next.Zip(_themes).All(p =>
+            p.First.Key == p.Second.Key && p.First.Title == p.Second.Title && p.First.Count == p.Second.Count &&
+            p.First.Sample.FirstOrDefault()?.Id == p.Second.Sample.FirstOrDefault()?.Id)) return;
+        _themes = next;
         Themes.Children.Clear();
         foreach (var g in _themes) Themes.Children.Add(ThemeCard(g));
         ThemesBox.Visibility = _themes.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -116,7 +138,7 @@ public sealed partial class DiscoverPage : Page
         text.Children.Add(new TextBlock { Text = g.Title, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 150 });
         text.Children.Add(new TextBlock { Text = $"{g.Count:N0}", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
         card.Children.Add(text);
-        card.Tapped += (_, _) => Open(new LibraryRequest(new FileQuery { Discover = g.Key }, g.Title));
+        card.Tapped += (_, _) => Open(new LibraryRequest(new FileQuery { Discover = g.Key }, "Theme: " + g.Title));
         return card;
     }
 

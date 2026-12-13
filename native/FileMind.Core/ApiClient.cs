@@ -34,7 +34,16 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
 
     public Task<ModelStatus> GetModelAsync(CancellationToken ct = default) => GetAsync<ModelStatus>("/api/model", ct);
     public Task<ModelStatus> StartModelDownloadAsync(CancellationToken ct = default) => PostAsync<ModelStatus>("/api/model/download", null, ct);
+    public Task<List<WorkGroup>> GroupsAsync() => PostAsync<List<WorkGroup>>("/api/workspace/groups", new { }, default);
+    public Task<SearchResult> ResolvePathsAsync(IEnumerable<string> paths) => PostAsync<SearchResult>("/api/workspace/files", new { paths }, default);
+    public Task<SearchResult> ResolveAsync(IEnumerable<int> ids) => PostAsync<SearchResult>("/api/workspace/files", new { ids }, default);
+    public Task<MomentHits> TranscriptSearchAsync(string q) => PostAsync<MomentHits>("/api/workspace/transcripts", new { q }, default);
+    public Task<IndexOptions> IndexOptionsAsync(IndexOptions? options = null) =>
+        PostAsync<IndexOptions>("/api/workspace/indexing", (object?)options ?? new { }, default);
+
+    public Task<List<FolderGroup>> GetDirectoriesAsync(CancellationToken ct = default) => GetAsync<List<FolderGroup>>("/api/directories", ct);
     public Task<List<RootFolder>> GetRootsAsync(CancellationToken ct = default) => GetAsync<List<RootFolder>>("/api/roots", ct);
+    public Task<int> ReconcileAsync() => PostAsync<int>("/api/reconcile", null, default);
     public Task<IndexState> GetStatusAsync(CancellationToken ct = default) => GetAsync<IndexState>("/api/status", ct);
     public Task<LibraryStats> GetStatsAsync(CancellationToken ct = default) => GetAsync<LibraryStats>("/api/stats", ct);
 
@@ -84,6 +93,8 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
     public Task<TranscriptState> StartTranscriptAsync(int id, CancellationToken ct = default) => PostAsync<TranscriptState>($"/api/transcript/{id}", null, ct);
 
     /// <summary>Makes the preview video of a sequence (the first time only) so it can be played.</summary>
+    public Uri MovUri(int id) => new(baseUri, $"/api/mov/{id}/preview.mp4{TokenQuery('?')}");
+    public Task PrepareMovAsync(int id, CancellationToken ct = default) => PostAsync<JsonElement>($"/api/mov/{id}/preview", null, ct);
     public Task PrepareSequenceAsync(int id, CancellationToken ct = default) => PostAsync<JsonElement>($"/api/sequence/{id}/proxy", null, ct);
     public Task SetSequenceFpsAsync(int id, double fps, CancellationToken ct = default) => PostAsync<JsonElement>($"/api/sequence/{id}/fps", new { fps }, ct);
     public Task<LabelList> GetLabelsAsync(CancellationToken ct = default) => GetAsync<LabelList>("/api/labels", ct);
@@ -119,7 +130,8 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
         using var form = new MultipartFormDataContent();
         var bytes = new ByteArrayContent(await File.ReadAllBytesAsync(path, ct));
         form.Add(bytes, "file", Path.GetFileName(path));
-        using var response = await _http.PostAsync("/api/search/image?limit=200" + (query.Root is { } r ? $"&root={r}" : "")
+        using var response = await _http.PostAsync("/api/search/image?limit=200" + (query.DirectoryPath is { } pathFilter ? "&directory=" + Uri.EscapeDataString(pathFilter) : "")
+            + (query.Root is { } r ? $"&root={r}" : "")
             + (string.IsNullOrWhiteSpace(words) ? "" : "&text=" + Uri.EscapeDataString(words) + (textWeight is { } w ? "&text_weight=" + w.ToString(System.Globalization.CultureInfo.InvariantCulture) : "")), form, ct);
         return (await ReadAsync<SearchResult>(response, ct)).Files;
     }

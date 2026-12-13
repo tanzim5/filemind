@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS files (
     fps REAL,
     codec TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_files_gallery ON files(status,mtime DESC,id,kind);
 CREATE INDEX IF NOT EXISTS idx_files_root ON files(root_id);
 CREATE INDEX IF NOT EXISTS idx_files_kind ON files(kind);
 
