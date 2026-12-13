@@ -9,6 +9,9 @@ public sealed class FolderCard(FolderGroup group, ApiClient api)
 {
     public string Location => group.Path;
     public bool Pinned => AppRuntime.Current.Settings.PinnedFolders.Contains(Location);
+    private readonly bool _wasPinned = AppRuntime.Current.Settings.PinnedFolders.Contains(group.Path);
+    public bool Matches(FolderGroup other) => Location == other.Path && FileCount == other.Files &&
+        _wasPinned == Pinned && group.Covers.SequenceEqual(other.Covers);
     public string Caption => (Pinned ? "Pinned · " : "") + Name;
     public string Name => Path.GetFileName(Location) is { Length: > 0 } name ? name : Location;
     public int FileCount => group.Files;
@@ -40,7 +43,9 @@ public sealed partial class FoldersPage : Page
     private void Refresh()
     {
         if (AppRuntime.Current.Api is not { } api) return;
-        _ordered = FolderOrder.Sort(_groups, Preferences).Select(g => new FolderCard(g, api)).ToList();
+        var sorted = FolderOrder.Sort(_groups, Preferences);
+        if (_ordered.Count > 0 && sorted.Count == _ordered.Count && sorted.Zip(_ordered).All(x => x.Second.Matches(x.First))) return;
+        _ordered = sorted.Select(g => new FolderCard(g, api)).ToList();
         FilterCards();
     }
 
@@ -58,6 +63,7 @@ public sealed partial class FoldersPage : Page
     public FoldersPage()
     {
         InitializeComponent();
+        NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Enabled;
         Cards.SizeChanged += (_, _) => FitCards();
         Cards.Loaded += (_, _) => FitCards();
         Order.SelectedValue = Preferences.FolderSort;
@@ -91,7 +97,7 @@ public sealed partial class FoldersPage : Page
 
     private async Task LoadFoldersAsync()
     {
-        Note.Text = "Loading folders...";
+        if (_groups.Count == 0) Note.Text = "Loading folders...";
         try
         {
             var api = AppRuntime.Current.Api!;

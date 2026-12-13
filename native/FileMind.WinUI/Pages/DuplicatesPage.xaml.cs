@@ -24,13 +24,14 @@ public sealed partial class DuplicatesPage : Page
     public DuplicatesPage()
     {
         InitializeComponent();
+        NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Enabled;
         KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
         // "Scan again" belongs to the shell's top bar; it is detached from the page so the bar can own it.
         ActionHolder.Children.Remove(RescanBtn);
         Loaded += (_, _) =>
         {
             App.Window?.SetTitle("Duplicates"); App.Window?.SetActions(RescanBtn);
-            if (_cached is not null) { Show(_cached); return; }
+            if (_cached is not null) { if (!ReferenceEquals(_data, _cached) || _sel.Count > 0) Show(_cached); return; }
             _ = ShowSavedAsync();
         };
     }

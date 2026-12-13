@@ -88,7 +88,7 @@
 
       <!-- Settings slide in from the right, below the window buttons -->
       <Grid x:Name="SettingsScrim" Grid.ColumnSpan="2" Visibility="Collapsed" Background="{StaticResource ScrimBrush}" Tapped="SettingsScrim_Tapped">
-        <Border x:Name="SettingsPanel" HorizontalAlignment="Right" Width="520" Margin="0,54,0,0" CornerRadius="8,0,0,0" Background="{StaticResource OverlayBrush}"
+        <Border x:Name="SettingsPanel" HorizontalAlignment="Right" Width="520" Margin="0,54,0,0" CornerRadius="8,0,0,0" Background="{StaticResource InspectorAcrylic}"
                 BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1,1,0,0" Tapped="SettingsPanel_Tapped">
           <Grid>
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
@@ -102,16 +102,21 @@
         </Border>
       </Grid>
       <Canvas Grid.ColumnSpan="2" IsHitTestVisible="False">
-        <Ellipse x:Name="GlassLight" Width="156" Height="156" Visibility="Collapsed">
-          <Ellipse.RenderTransform><TranslateTransform x:Name="LightOffset"/></Ellipse.RenderTransform>
-          <Ellipse.Fill>
-            <RadialGradientBrush>
-              <GradientStop x:Name="LightCentre" Offset="0" Color="#50FFFFFF"/>
-              <GradientStop Offset="0.58" Color="#13FFFFFF"/>
+        <Border x:Name="GlassLight" CornerRadius="7" BorderThickness="1.5" Visibility="Collapsed">
+          <Border.RenderTransform><TranslateTransform x:Name="LightOffset"/></Border.RenderTransform>
+          <Border.BorderBrush>
+            <RadialGradientBrush x:Name="EdgeLight" MappingMode="Absolute" RadiusX="80" RadiusY="80">
+              <GradientStop x:Name="LightCentre" Offset="0" Color="#DDFFFFFF"/>
               <GradientStop Offset="1" Color="#00FFFFFF"/>
             </RadialGradientBrush>
-          </Ellipse.Fill>
-        </Ellipse>
+          </Border.BorderBrush>
+          <Border.Background>
+            <RadialGradientBrush x:Name="FaceLight" MappingMode="Absolute" RadiusX="70" RadiusY="70">
+              <GradientStop x:Name="FaceCentre" Offset="0" Color="#25FFFFFF"/>
+              <GradientStop Offset="1" Color="#00FFFFFF"/>
+            </RadialGradientBrush>
+          </Border.Background>
+        </Border>
       </Canvas>
     </Grid>
 

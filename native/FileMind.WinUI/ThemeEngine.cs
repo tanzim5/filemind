@@ -197,6 +197,16 @@ public static class ThemeEngine
             aura.GradientStops[1].Color = Windows.UI.Color.FromArgb(0, ac.R, ac.G, ac.B);
         }
 
+        // In-app acrylic for the settings sheet, with a solid fallback for transparency off.
+        var transparency = Liquid ? Math.Clamp(st.Transparency, 0, 1) : 0;
+        if (Application.Current.Resources.TryGetValue("InspectorAcrylic", out var sheet) && sheet is AcrylicBrush acrylic)
+        {
+            acrylic.AlwaysUseFallback = transparency == 0;
+            acrylic.TintColor = acrylic.FallbackColor = p.Panel;
+            acrylic.TintOpacity = 1 - transparency * (p.Dark ? 0.32 : 0.24);
+            acrylic.TintLuminosityOpacity = 1 - transparency * (p.Dark ? 0.16 : 0.10);
+        }
+
         // Toolbars are frosted: whatever scrolls beneath them shows through blurred, tinted with the page colour.
         // True black stays solid, since blur over black only adds grey.
         if (Application.Current.Resources.TryGetValue("ToolbarGlassBrush", out var tv) && tv is AcrylicBrush glass)
@@ -209,8 +219,8 @@ public static class ThemeEngine
             {
                 // Much more of the blurred scene shows through (low tint) while the luminosity layer keeps text legible.
                 glass.TintColor = p.Panel;
-                glass.TintOpacity = p.Dark ? 0.55 : 0.60;
-                glass.TintLuminosityOpacity = p.Dark ? 0.85 : 0.90;
+                glass.TintOpacity = 1 - transparency * (p.Dark ? 0.48 : 0.40);
+                glass.TintLuminosityOpacity = 1 - transparency * (p.Dark ? 0.22 : 0.14);
             }
         }
     }

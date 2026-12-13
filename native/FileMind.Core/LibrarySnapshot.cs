@@ -12,6 +12,7 @@ public sealed class LibrarySnapshot
     public string? ThumbsDir { get; set; }
     public int Total { get; set; }
     public Dictionary<string, int> Kinds { get; set; } = new();
+    public List<SourceEntry> Sources { get; set; } = [];
     public int Spaces { get; set; }
     public List<FileItem> Items { get; set; } = [];
 

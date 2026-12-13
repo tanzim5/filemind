@@ -85,6 +85,7 @@
   <SolidColorBrush x:Key="GlassHighlightBrush" Color="#26FFFFFF"/>
   <SolidColorBrush x:Key="GlassHoverSoftBrush" Color="#14FFFFFF"/>
   <!-- Frosted toolbar: blurs the tiles scrolling beneath it (recoloured by ThemeEngine). -->
+  <AcrylicBrush x:Key="InspectorAcrylic" TintColor="#262624" TintOpacity="0.8" TintLuminosityOpacity="0.9" FallbackColor="#262624"/>
   <AcrylicBrush x:Key="ToolbarGlassBrush" TintColor="#0C0D14" TintOpacity="0.62" TintLuminosityOpacity="0.72" FallbackColor="#F20C0D14"/>
   <SolidColorBrush x:Key="AccentTintStrongBrush" Color="#80FF5A1F"/>
   <SolidColorBrush x:Key="SurfaceBrush" Color="#FF1B1B21"/>

@@ -12,7 +12,7 @@ namespace FileMind.Pages;
 public sealed partial class DiscoverPage : Page
 {
     private const int SuggestionCount = 10;
-    private readonly CancellationTokenSource _cts = new();
+    private CancellationTokenSource _cts = new();
     private List<IdeaEntry> _ideas = [];
     private int _at;
 
@@ -23,18 +23,30 @@ public sealed partial class DiscoverPage : Page
         KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
         AllSpaces.Click += (_, _) => App.Window?.ShowPage("spaces");
         SpaceStrip.SizeChanged += (_, _) => DrawSpaces();
-        Loaded += async (_, _) => { App.Window?.SetTitle("Discover"); await Task.WhenAll(LoadAsync(), LoadSpacesAsync()); };
+        NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Enabled;
+        Loaded += async (_, _) =>
+        {
+            App.Window?.SetTitle("Discover");
+            _cts = new();
+            await Task.WhenAll(LoadAsync(_cts.Token), LoadSpacesAsync(_cts.Token));
+        };
         Unloaded += (_, _) => _cts.Cancel();
     }
 
     private List<ProjectEntry> _spaces = [];
     private int _shown = -1;
-    private async Task LoadSpacesAsync()
+    private async Task LoadSpacesAsync(CancellationToken ct)
     {
         try
         {
-            _spaces = (await Api.GetProjectsAsync(_cts.Token)).Where(s => s.Count > 0)
+            var spaces = (await Api.GetProjectsAsync(ct)).Where(s => s.Count > 0)
                 .OrderByDescending(s => s.Cover.Count()).ThenByDescending(s => s.Count).ToList();
+            ct.ThrowIfCancellationRequested();
+            if (_spaces.Count > 0 && _spaces.Count == spaces.Count && _spaces.Zip(spaces).All(p =>
+                p.First.Id == p.Second.Id && p.First.Name == p.Second.Name && p.First.Count == p.Second.Count &&
+                p.First.Cover.Select(f => f.Id).SequenceEqual(p.Second.Cover.Select(f => f.Id)))) return;
+            _spaces = spaces;
+            _shown = -1;
             SpaceHint.Text = "Create a space to collect related files.";
             SpaceHint.Visibility = _spaces.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             DrawSpaces();
@@ -46,7 +58,8 @@ public sealed partial class DiscoverPage : Page
     private void DrawSpaces()
     {
         int count = Math.Min(_spaces.Count, Math.Max(1, (int)(SpaceStrip.ActualWidth / 208)));
-        if (_shown == count || count == 0) return;
+        if (_shown == count) return;
+        if (count == 0) { SpaceStrip.Children.Clear(); _shown = 0; return; }
         _shown = count;
         SpaceStrip.Children.Clear();
         SpaceStrip.Columns = count;
@@ -55,20 +68,27 @@ public sealed partial class DiscoverPage : Page
                 LibraryPage.SpaceRing(s.Id), () => SpacesPage.Open(s)));
     }
 
-    private async Task LoadAsync()
+    private async Task LoadAsync(CancellationToken ct)
     {
         try
         {
             // The ones with pictures first: a chip with faces is worth more than a bare phrase.
-            _ideas = (await Api.GetIdeasAsync(36, _cts.Token)).OrderByDescending(i => i.Top.Count > 0).ToList();
-            DrawSuggestions();
-            for (var tries = 0; tries < 72 && !_cts.IsCancellationRequested; tries++)
+            var ideas = (await Api.GetIdeasAsync(36, ct)).OrderByDescending(i => i.Top.Count > 0).ToList();
+            ct.ThrowIfCancellationRequested();
+            if (_ideas.Count == 0 || !_ideas.Select(i => i.Q).SequenceEqual(ideas.Select(i => i.Q)))
             {
-                var d = await Api.GetDiscoverAsync(_cts.Token);
+                _ideas = ideas;
+                _at = 0;
+                DrawSuggestions();
+            }
+            for (var tries = 0; tries < 72 && !ct.IsCancellationRequested; tries++)
+            {
+                var d = await Api.GetDiscoverAsync(ct);
+                ct.ThrowIfCancellationRequested();
                 DrawThemes(d.Groups);
                 if (!d.Building) break;
                 Note.Text = "Updating themes in the background…";
-                await Task.Delay(2500, _cts.Token);
+                await Task.Delay(2500, ct);
             }
             Note.Text = "";
             if (_ideas.Count == 0 && ThemesBox.Visibility == Visibility.Collapsed)
@@ -89,7 +109,11 @@ public sealed partial class DiscoverPage : Page
 
     private void DrawThemes(List<DiscoverGroup> groups)
     {
-        _themes = groups.Where(g => g.Key.StartsWith("theme:") && g.Count > 0).ToList();
+        var next = groups.Where(g => g.Key.StartsWith("theme:") && g.Count > 0).ToList();
+        if (_themes.Count > 0 && next.Count == _themes.Count && next.Zip(_themes).All(p =>
+            p.First.Key == p.Second.Key && p.First.Title == p.Second.Title && p.First.Count == p.Second.Count &&
+            p.First.Sample.FirstOrDefault()?.Id == p.Second.Sample.FirstOrDefault()?.Id)) return;
+        _themes = next;
         Themes.Children.Clear();
         foreach (var g in _themes) Themes.Children.Add(ThemeCard(g));
         ThemesBox.Visibility = _themes.Count > 0 ? Visibility.Visible : Visibility.Collapsed;

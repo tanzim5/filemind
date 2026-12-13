@@ -305,6 +305,14 @@ public sealed partial class LibraryPage : Page
         // The filters live in the app's left rail on every page; the buttons live in the shell's top bar while this page shows.
         BodyGrid.Children.Remove(FilterPanel);
         Host.Children.Remove(ToolbarRow);
+        if (Seed is { } seed)
+        {
+            _stats = new LibraryStats { Total = seed.Total, Kinds = new(seed.Kinds) };
+            _sources = seed.Sources;
+        }
+        UpdateTypes();
+        BuildSourceChips();
+        BuildQuickColours();
         App.Window?.SetSidebar(FilterPanel);
 
         NavigationCacheMode = NavigationCacheMode.Required;
@@ -362,12 +370,13 @@ public sealed partial class LibraryPage : Page
         await ApplyWantedAsync(true);
     }
 
+    private Task _snapshotWrite = Task.CompletedTask;
     private void SaveSnapshot(List<FileItem> items)
     {
         if (_title.Length > 0 || _tags.Count > 0 || _similarTo > 0 || _imagePath is not null || _q.ToQueryString(1, 0) != new FileQuery().ToQueryString(1, 0)) return;
-        var snap = new LibrarySnapshot { ThumbsDir = TileVm.DiskThumbs, Total = _total, Kinds = new Dictionary<string, int>(_stats.Kinds), Spaces = _projects.Count, Items = items.Take(LibrarySnapshot.MaxItems).ToList() };
+        var snap = new LibrarySnapshot { Sources = [.. _sources], ThumbsDir = TileVm.DiskThumbs, Total = _total, Kinds = new Dictionary<string, int>(_stats.Kinds), Spaces = _projects.Count, Items = items.Take(LibrarySnapshot.MaxItems).ToList() };
         var paths = AppRuntime.Current.Paths;
-        _ = Task.Run(() => LibrarySnapshot.Save(paths, snap));
+        _snapshotWrite = _snapshotWrite.ContinueWith(_ => LibrarySnapshot.Save(paths, snap), TaskScheduler.Default);
     }
 
     // The toolbar band floats over the tiles, so everything beneath starts just below it, however tall it gets
@@ -1112,15 +1121,38 @@ public sealed partial class LibraryPage : Page
     }
 
     /// <summary>A file-type filter as an icon tile: icon above, name and count below.</summary>
-    private FrameworkElement TypeTile(string label, string icon, bool on, string kind, int count)
+    private readonly Dictionary<string, (ToggleButton Tile, TextBlock Count)> _types = [];
+
+    private void UpdateTypes()
     {
+        TypeTile("All", "f-all", "all");
+        TypeTile("Photos", "f-photo", "image");
+        TypeTile("Videos", "f-video", "video");
+        TypeTile("Sounds", "f-music", "audio");
+        TypeTile("Docs", "f-file", "doc");
+        TypeTile("Text", "f-text", "text");
+        if (_stats.Kinds.GetValueOrDefault("code") > 0 || _q.Kind == "code") TypeTile("Code", "f-text", "code");
+        foreach (var (key, controls) in _types)
+        {
+            var count = key != "all" ? _stats.Kinds.GetValueOrDefault(key) :
+                FileQuery.DefaultMediaOnly ? _stats.Kinds.GetValueOrDefault("image") + _stats.Kinds.GetValueOrDefault("video") : _stats.Total;
+            controls.Tile.IsChecked = _q.Kind == key;
+            controls.Count.Text = _stats.Total == 0 ? "—" : count.ToString("N0");
+        }
+    }
+
+    private void TypeTile(string label, string icon, string kind)
+    {
+        if (_types.ContainsKey(kind)) return;
         var col = new StackPanel { Spacing = 3, HorizontalAlignment = HorizontalAlignment.Center };
         col.Children.Add(new LineIcon { Kind = icon, Size = 16, HorizontalAlignment = HorizontalAlignment.Center });
         col.Children.Add(new TextBlock { Text = label, FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.Medium, HorizontalAlignment = HorizontalAlignment.Center });
-        col.Children.Add(new TextBlock { Text = count.ToString("N0"), FontSize = 11, Opacity = 0.78, HorizontalAlignment = HorizontalAlignment.Center });
-        var b = new ToggleButton { Content = col, IsChecked = on, Style = Ui.Style("GlassChip"), HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(4, 6, 4, 5), CornerRadius = new CornerRadius(7) };
-        b.Click += async (_, _) => await SetKind(kind);
-        return b;
+        var number = new TextBlock { FontSize = 11, Opacity = 0.78, HorizontalAlignment = HorizontalAlignment.Center };
+        col.Children.Add(number);
+        var b = new ToggleButton { Content = col, Style = Ui.Style("GlassChip"), HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(4, 6, 4, 5), CornerRadius = new CornerRadius(7) };
+        b.Click += async (_, _) => { await SetKind(kind); UpdateTypes(); };
+        _types.Add(kind, (b, number));
+        TypeChips.Children.Add(b);
     }
 
     private static SolidColorBrush Brush(string hex)
@@ -1132,33 +1164,58 @@ public sealed partial class LibraryPage : Page
     }
 
     private int _sideRows = 3;
+    private int _extraPage = -1;
+    private (List<SourceEntry> Sources, string? Selected, int Rows, int Page)? _sourceView;
 
     /// <summary>The Sources chips: the sources in view, the active one first, six at first.</summary>
     private void BuildSourceChips()
     {
-        if (NameRows.Visibility == Visibility.Visible && _q.Pattern is not null) NameRows.Visibility = Visibility.Collapsed;
+        if (_sourceView == (_sources, _q.Source, _sideRows, _extraPage)) return;
+        _sourceView = (_sources, _q.Source, _sideRows, _extraPage);
+        SourceExtra.Children.Clear();
+        SourceExtra.Visibility = Visibility.Collapsed;
         var srcAll = _sources.Where(x => x.Count > 0 || _q.Source == x.Key).OrderByDescending(x => x.Key == _q.Source).ThenByDescending(x => x.Count).ToList();
         var srcShown = srcAll.Take(_sideRows * 2).ToList();
         var srcChips = srcShown.Select(x =>
             Chip(x.Label, _q.Source == x.Key, () => GoAsync(() => { _q.Source = _q.Source == x.Key ? null : x.Key; _q.Pattern = null; _title = ""; }), x.Color, x.Count, x.Label, compact: true)).ToList();
         if (srcAll.Count > srcShown.Count)
         {
-            var more = new HyperlinkButton { Content = $"+{srcAll.Count - srcShown.Count} more", FontSize = 12, Padding = new Thickness(6, 4, 6, 4) };
-            more.Click += (_, _) =>
+            var more = new HyperlinkButton { Content = _extraPage < 0 ? $"Show {srcAll.Count - srcShown.Count} more" : "Show less", FontSize = 12, Padding = new Thickness(4) };
+            void Expand(int page)
             {
-                var flyout = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Right };
-                foreach (var source in srcAll.Skip(srcShown.Count))
-                {
-                    var option = new MenuFlyoutItem
+                _extraPage = page;
+                NameRows.Visibility = Visibility.Collapsed;
+                BuildSourceChips();
+                FitSidebar(true);
+            }
+            more.Click += (_, _) => Expand(_extraPage < 0 ? 0 : -1);
+            if (_extraPage >= 0)
+            {
+                int start = srcShown.Count + 6 * _extraPage;
+                if (start >= srcAll.Count) { _extraPage = 0; start = srcShown.Count; }
+                var extra = new WrapPanel { Columns = 2, Spacing = 6 };
+                foreach (var source in srcAll.Skip(start).Take(6))
+                    extra.Children.Add(Chip(source.Label, false, () => GoAsync(() =>
                     {
-                        Text = $"{source.Label}    {source.Count:N0}",
-                        Icon = new FontIcon { Glyph = "\uEA3B", FontSize = 10, Foreground = Brush(source.Color) }
-                    };
-                    option.Click += async (_, _) => await GoAsync(() => { _q.Source = source.Key; _q.Pattern = null; _title = ""; });
-                    flyout.Items.Add(option);
+                        _extraPage = -1;
+                        _q.Source = source.Key;
+                        _q.Pattern = null;
+                        _title = "";
+                    }), source.Color, source.Count, source.Label, compact: true));
+                SourceExtra.Children.Add(extra);
+                SourceExtra.Visibility = Visibility.Visible;
+                if (srcAll.Count > srcShown.Count + 6)
+                {
+                    var row = new StackPanel { Orientation = Orientation.Horizontal };
+                    var prev = new HyperlinkButton { Content = "Previous", IsEnabled = _extraPage > 0 };
+                    var next = new HyperlinkButton { Content = "Next", IsEnabled = start + 6 < srcAll.Count };
+                    prev.Click += (_, _) => Expand(_extraPage - 1);
+                    next.Click += (_, _) => Expand(_extraPage + 1);
+                    row.Children.Add(prev);
+                    row.Children.Add(next);
+                    SourceExtra.Children.Add(row);
                 }
-                flyout.ShowAt(more);
-            };
+            }
             srcChips.Add(more);
         }
         var byName = new HyperlinkButton { FontSize = 12, Padding = new Thickness(6, 4, 6, 4), Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { new LineIcon { Kind = "text", Size = 12 }, new TextBlock { Text = "By file name" } } } };
@@ -1193,18 +1250,7 @@ public sealed partial class LibraryPage : Page
             RebuildTags();
             SortText.Text = SortNames.GetValueOrDefault(_q.Sort, "Newest");
 
-            // types
-            int Kind(string k) => _stats.Kinds.GetValueOrDefault(k);
-            var types = new List<FrameworkElement>
-            {
-                TypeTile("All", "f-all", _q.Kind == "all", "all", FileQuery.DefaultMediaOnly ? Kind("image") + Kind("video") : _stats.Total),
-                TypeTile("Photos", "f-photo", _q.Kind == "image", "image", Kind("image")),
-                TypeTile("Videos", "f-video", _q.Kind == "video", "video", Kind("video")),
-                TypeTile("Sounds", "f-music", _q.Kind == "audio", "audio", Kind("audio")),
-            };
-            foreach (var (key, label, icon) in new[] { ("doc", "Docs", "f-file"), ("text", "Text", "f-text"), ("code", "Code", "f-text") })
-                if (Kind(key) > 0 || _q.Kind == key) types.Add(TypeTile(label, icon, _q.Kind == key, key, Kind(key)));
-            TypeChips.ItemsSource = types;
+            UpdateTypes();
 
             // colours: three rows of swatches (the last is a free colour picker). Hover changes nothing in size or layout.
             var shown = _colors.Where(c => c.Count > 0 || _q.Color == c.Key).ToList();
@@ -1212,10 +1258,7 @@ public sealed partial class LibraryPage : Page
             swatches.Add(CustomColourSwatch());
             ColorDots.ItemsSource = swatches;
 
-            // Keep the hue order stable across searches. The full set remains in Filters.
-            var quick = shown.Where(c => QuickHues.Contains(c.Key)).Select(ColourButton).ToList();
-            quick.Add(CustomColourSwatch());
-            QuickDots.ItemsSource = quick;
+            BuildQuickColours();
 
             MoodChips.ItemsSource = _moods.Select(m => MoodChip(m, _tags.Any(t => t.Query == m.Query))).ToList();
 
@@ -1266,9 +1309,36 @@ public sealed partial class LibraryPage : Page
         finally { _syncing = false; }
     }
 
-    private static readonly HashSet<string> QuickHues =
-        ["red", "orange", "yellow", "green", "teal", "cyan", "blue", "navy",
-         "purple", "magenta", "pink", "brown", "white", "grey", "black"];
+    private static readonly (string Key, string Hex)[] QuickHues =
+    [
+        ("red", "#E34D54"), ("orange", "#F48B41"), ("yellow", "#EBC342"),
+        ("green", "#43AF79"), ("blue", "#418AEA"), ("purple", "#9165DB"),
+        ("black", "#161719"), ("white", "#F7F7F4")
+    ];
+    private (string? Color, string? Near)? _lastPalette;
+    private void BuildQuickColours()
+    {
+        if (_lastPalette == (_q.Color, _q.Near)) return;
+        _lastPalette = (_q.Color, _q.Near);
+        var buttons = new List<Button>();
+        foreach (var (key, hex) in QuickHues)
+        {
+            var button = SwatchButton(key, Brush(hex), _q.Color == key);
+            button.Click += async (_, _) => await GoAsync(() => { _q.Color = _q.Color == key ? null : key; _q.Near = null; });
+            if (_q.Color == key) button.Content = new FontIcon { Glyph = "\uE73E", FontSize = 13,
+                Foreground = Brush(key is "white" or "yellow" or "orange" ? "#151515" : "#FFFFFF") };
+            buttons.Add(button);
+        }
+        buttons.Add((Button)CustomColourSwatch());
+        foreach (var b in buttons)
+        {
+            b.Width = double.NaN;
+            b.Height = 27;
+            b.HorizontalAlignment = HorizontalAlignment.Stretch;
+            b.CornerRadius = new CornerRadius(7);
+        }
+        QuickDots.ItemsSource = buttons;
+    }
 
     private static Button SwatchButton(string name, Microsoft.UI.Xaml.Media.Brush fill, bool selected)
     {
@@ -1450,6 +1520,7 @@ public sealed partial class LibraryPage : Page
             FitSidebar(true);
             return;
         }
+        if (_extraPage >= 0) { _extraPage = -1; BuildSourceChips(); }
         List<NameGroup> groups;
         try { groups = await Api.GetNameGroupsAsync(); }
         catch (Exception ex) { ShowToast(ex.Message); return; }
@@ -1528,7 +1599,12 @@ public sealed partial class LibraryPage : Page
         {
             var found = await Api.GetSourcesAsync(scope.Where(kv => kv.Value is not null && kv.Key != "source").ToDictionary(kv => kv.Key, kv => kv.Value));
             if (gen != _refineGen) return;
+            if (_sources.Count == found.Count && _sources.Zip(found).All(pair =>
+                pair.First.Key == pair.Second.Key && pair.First.Count == pair.Second.Count &&
+                pair.First.Label == pair.Second.Label && pair.First.Color == pair.Second.Color)) return;
             _sources = found;
+            if (!_fromSnapshot && IsPlainBrowse && !_q.IsNarrowed && _tiles.Count > 0)
+                SaveSnapshot(_tiles.Take(LibrarySnapshot.MaxItems).Select(t => t.Item).ToList());
             BuildSourceChips(); DispatcherQueue.TryEnqueue(() => FitSidebar(false));
         }
         catch (Exception ex) { App.Log("sources", ex, null); }

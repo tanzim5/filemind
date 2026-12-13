@@ -147,7 +147,7 @@ public sealed partial class ViewerPage : Page
         VolumeBtn.Flyout = vol;
         PrevButton.OpacityTransition = new ScalarTransition(); NextButton.OpacityTransition = new ScalarTransition();
         SetTab(false);
-        SizeChanged += (_, _) => FitStage();
+        Scroll.SizeChanged += (_, _) => FitStage();
         StageArea.SizeChanged += (_, _) => FitPillRow();
 
         PreviewKeyDown += Keys_Down;
@@ -414,6 +414,15 @@ public sealed partial class ViewerPage : Page
         Focus(FocusState.Programmatic);
     }
 
+    internal async Task DevStepAsync()
+    {
+        if (_siblings.Count < 2) return;
+        Show(1);
+        Show(0);
+        await Task.Delay(550);
+        if (IsLoaded) App.Log("viewer-step", null, $"stage children {MediaHost.Children.Count}, pending {_pendingImage != null}");
+    }
+
     private void Full_Click(object sender, RoutedEventArgs e) { SetFull(!_full); Focus(FocusState.Programmatic); }
 
     /// <summary>Fills the screen with the stage: the window goes full screen and the sidebar, bar and panel step aside.</summary>
@@ -423,12 +432,13 @@ public sealed partial class ViewerPage : Page
         _full = on;
         try
         {
-            App.Window?.SetImmersive(on);
+            StageRow.ColumnSpacing = on ? 0 : 14;
             PageStack.Padding = on ? new Thickness(0) : new Thickness(20, 66, 20, 40);
             StageCard.CornerRadius = new CornerRadius(on ? 0 : 8); StageCard.BorderThickness = new Thickness(on ? 0 : 1);
             DetailsCard.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
             MoreSection.Visibility = on || _side || IsPdf ? Visibility.Collapsed : Visibility.Visible;
             Scroll.ChangeView(null, 0, null, true);
+            App.Window?.SetImmersive(on);
             FitStage();
         }
         catch (Exception ex) { App.Log("viewer-full", ex, ex.Message); }
@@ -477,7 +487,11 @@ public sealed partial class ViewerPage : Page
     // ------------------------------------------------------------------ one file
     private void Show(int index)
     {
-        _stale = _imageScroller is not null && _siblings[index].Kind == "image" ? [.. MediaHost.Children] : null;
+        // Keep only the last decoded image during rapid next/previous navigation.
+        if (_pendingImage != null) MediaHost.Children.Remove(_pendingImage);
+        _pendingImage = null;
+        _stale = _imageScroller is not null && (_siblings[index].Kind == "image" || (_siblings[index].Kind == "video" && _siblings[index].Seq is null)) && MediaHost.Children.Count > 0
+            ? [.. MediaHost.Children] : null;
         Teardown(keepStage: _stale is not null);
         _cts.Cancel();
         _cts = new CancellationTokenSource();
@@ -514,8 +528,20 @@ public sealed partial class ViewerPage : Page
         FitStage();
         try { BuildStage(); } catch (Exception ex) { App.Log("viewer-stage", ex, ex.Message); ShowStageMessage("This file can't be previewed here."); }
         BuildDetails();
-        _ = LoadInfoAsync(_cts.Token);
-        _ = LoadSimilarAsync(_cts.Token);
+        _ = RefreshInspectorAsync(_cts.Token);
+    }
+
+    private async Task RefreshInspectorAsync(CancellationToken ct)
+    {
+        // Prioritise the preview. Skip metadata work for files passed over while stepping.
+        More.IsHitTestVisible = false;
+        try
+        {
+            await Task.Delay(80, ct);
+            await Task.WhenAll(LoadInfoAsync(ct), LoadSimilarAsync(ct));
+        }
+        catch (OperationCanceledException) { }
+        finally { if (!ct.IsCancellationRequested) More.IsHitTestVisible = true; }
     }
 
     // The hover arrows: each shows only while the pointer is in the strip it sits in.
@@ -538,6 +564,7 @@ public sealed partial class ViewerPage : Page
         else { SimilarTabText.Foreground = Ui.Brush("GlassTextSecondaryBrush"); InfoTabText.ClearValue(TextBlock.ForegroundProperty); }
     }
 
+    private ScrollViewer? _pendingImage;
     private List<UIElement>? _stale;
     private void Teardown(bool keepStage = false)
     {
@@ -798,7 +825,10 @@ public sealed partial class ViewerPage : Page
         var token = _cts.Token;
         img.ImageOpened += (_, _) =>
         {
-            if (token.IsCancellationRequested || stale is null) return;
+            if (token.IsCancellationRequested) return;
+            _pendingImage = null;
+            sv.Opacity = 1;
+            if (stale is null) return;
             foreach (var old in stale) MediaHost.Children.Remove(old);
             stale = null;
         };
@@ -806,6 +836,8 @@ public sealed partial class ViewerPage : Page
         {
             if (!token.IsCancellationRequested) ShowStageMessage("This picture could not be opened.");
         };
+        _pendingImage = sv;
+        sv.Opacity = 0;
         MediaHost.Children.Add(sv);
         img.Source = new BitmapImage(Api.FileUri(_item.Id));
     }
@@ -863,10 +895,21 @@ public sealed partial class ViewerPage : Page
         element.Unloaded += (_, _) => MediaHost.SizeChanged -= Resize;
         Fit();
         player.MediaFailed += (_, a) => DispatcherQueue.TryEnqueue(() => App.Log("viewer-video", null, a.ErrorMessage));
+        var previousImage = _stale;
+        _stale = null;
+        void RevealVideo()
+        {
+            if (previousImage is null || _player != player) return;
+            foreach (var old in previousImage) MediaHost.Children.Remove(old);
+            previousImage = null;
+        }
         MediaHost.Children.Add(element);
+        if (previousImage != null)
+            player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(RevealVideo);
         if (element.PosterSource is { } poster)
         {
             _videoCover = new Image { Source = poster, Stretch = Stretch.Uniform, IsHitTestVisible = false };
+            _videoCover.ImageOpened += (_, _) => RevealVideo();
             MediaHost.Children.Add(_videoCover);
             player.MediaFailed += (_, _) => DispatcherQueue.TryEnqueue(() =>
             {

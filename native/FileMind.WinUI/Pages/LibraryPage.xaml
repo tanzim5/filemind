@@ -67,12 +67,13 @@
             <StackPanel x:Name="SecSources" Spacing="8">
               <TextBlock Text="Sources" Style="{StaticResource SectionLabel}"/>
               <local:WrapPanel x:Name="SourceChips" Columns="2" Spacing="6"/>
+              <StackPanel x:Name="SourceExtra" Visibility="Collapsed" Spacing="4"/>
               <StackPanel x:Name="NameRows" Visibility="Collapsed" Spacing="4"/>
             </StackPanel>
 
             <StackPanel x:Name="QuickColours" Spacing="6">
               <TextBlock Text="Colours" Style="{StaticResource SectionLabel}"/>
-              <local:WrapPanel x:Name="QuickDots" Columns="8" Spacing="6"/>
+              <local:WrapPanel x:Name="QuickDots" Columns="3" Spacing="6"/>
             </StackPanel>
 
             <StackPanel x:Name="SecColours" Spacing="8">
