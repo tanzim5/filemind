@@ -21,18 +21,18 @@ PROXY_DIR = DATA_DIR / "proxies"
 _mov_lock = threading.Lock()
 
 
-def mov_preview_path(path: Path) -> Path:
+def mov_preview_path(path: Path, fid: int = 0) -> Path:
     stat = path.stat()
     key = f"{path}:{stat.st_size}:{stat.st_mtime_ns}"
-    return PROXY_DIR / ("mov-" + hashlib.sha256(key.encode()).hexdigest()[:24] + ".mp4")
+    return PROXY_DIR / (f"mov-{fid}_" + hashlib.sha256(key.encode()).hexdigest()[:24] + ".mp4")
 
 
 def _trim_mov_previews(current: Path, budget: int = 512 * 1024 * 1024):
     """Limit disk use to the newest previews, always retaining the one being opened."""
     try:
         used = current.stat().st_size
-        older = sorted((p.stat().st_mtime_ns, p) for p in PROXY_DIR.glob("mov-" + "?" * 24 + ".mp4")
-                       if p != current and re.fullmatch(r"mov-[0-9a-f]{24}", p.stem))
+        older = sorted((p.stat().st_mtime_ns, p) for p in PROXY_DIR.glob("mov-*.mp4")
+                       if p != current and re.fullmatch(r"mov-(?:[0-9]+_)?[0-9a-f]{24}", p.stem))
         for _, path in reversed(older):
             used += path.stat().st_size
             if used > budget:
@@ -41,9 +41,9 @@ def _trim_mov_previews(current: Path, budget: int = 512 * 1024 * 1024):
         pass  # Another player may still have a preview open.
 
 
-def build_mov_preview(path: Path) -> Path:
+def build_mov_preview(path: Path, fid: int = 0) -> Path:
     """Keep QuickTime codecs out of the desktop player. Publish only complete previews."""
-    out = mov_preview_path(path)
+    out = mov_preview_path(path, fid)
     if out.is_file():
         return out
     if not _mov_lock.acquire(timeout=10):
@@ -61,7 +61,7 @@ def build_mov_preview(path: Path) -> Path:
             "-c:a", "aac", "-ac", "2", "-movflags", "+faststart", str(tmp)
         ], timeout=100, check=True, stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        if not tmp.stat().st_size or mov_preview_path(path) != out:
+        if not tmp.stat().st_size or mov_preview_path(path, fid) != out:
             raise RuntimeError("Incomplete preview")
         tmp.replace(out)
         _trim_mov_previews(out)

@@ -450,7 +450,7 @@ public sealed partial class LibraryPage : Page
             var stats = Api.GetStatsAsync(); var roots = Api.GetRootsAsync(); var colors = Api.GetColorsAsync(); var moods = Api.GetMoodsAsync();
             var projects = Api.GetProjectsAsync(); var tags = Api.GetTagsAsync(); var labels = Api.GetLabelsAsync();
             await Task.WhenAll(stats, roots, colors, moods, projects, tags, labels);
-            _stats = stats.Result; _roots = roots.Result; _colors = colors.Result; _moods = moods.Result;
+            _stats = stats.Result; _roots = roots.Result; WatchRoots(); _colors = colors.Result; _moods = moods.Result;
             App.Window?.SetCount("library", _stats.Total > 0 ? _stats.Total.ToString("N0") : "");
             _projects = projects.Result; _tagList = tags.Result.Tags; _labelList = labels.Result.Labels;
         }
@@ -694,7 +694,7 @@ public sealed partial class LibraryPage : Page
 
     private void ShowEmpty(string title, string body, bool offerAdd)
     {
-        if (offerAdd) { ShowFirstRun(title, body); return; }
+        if (offerAdd) { ShowFirstRun(); return; }
         FirstRun.Visibility = Visibility.Collapsed;
         EmptyTitle.Text = title;
         EmptyBody.Text = body;
@@ -702,28 +702,69 @@ public sealed partial class LibraryPage : Page
         EmptyCard.Visibility = Visibility.Visible;
     }
 
-    public void DevFirstRun() { TileRepeater.Visibility = Visibility.Collapsed; ShowFirstRun("Add a folder to begin", "Choose a folder of photos, videos or sounds. File Mind reads it on this PC and nothing is uploaded."); }
+    public void DevFirstRun() { TileRepeater.Visibility = Visibility.Collapsed; ShowFirstRun(); }
 
-    /// <summary>Nothing added yet: the same deep gradient and breathing mark as the opening screen, one round button.</summary>
-    private void ShowFirstRun(string title, string body)
+    private void ShowFirstRun()
     {
         EmptyCard.Visibility = Visibility.Collapsed;
-        if (FirstRun.Children.Count == 0 || FirstRun.Tag is not string t || t != FileMind.ThemeEngine.Find(AppRuntime.Current.Settings.Theme).Key + AppRuntime.Current.Settings.Accent)
+        FirstRun.Children.Clear();
+        FirstRun.Children.Add(Hero.Backdrop(false));
+        var column = new StackPanel { Spacing = 14, MaxWidth = 510, Margin = new Thickness(22, 22, 22, 26) };
+        column.Children.Add(Hero.Mark(62));
+        column.Children.Add(new TextBlock { Text = "Welcome to File Mind", FontSize = 30,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextAlignment = TextAlignment.Center });
+        column.Children.Add(new TextBlock { Text = "Find files by describing what you remember. Your library stays on this PC.",
+            Style = Ui.Style("SecondaryText"), TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap });
+        column.Children.Add(new TextBlock { Text = "Choose your theme", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Margin = new Thickness(0, 12, 0, 0) });
+        var choices = new WrapPanel { Columns = 3, Spacing = 8 };
+        foreach (var p in ThemeEngine.All.Prepend(ThemeEngine.Find("system") with { Key = "system", Name = "Match Windows" }))
         {
-            FirstRun.Children.Clear();
-            FirstRun.Tag = FileMind.ThemeEngine.Find(AppRuntime.Current.Settings.Theme).Key + AppRuntime.Current.Settings.Accent;
-            FirstRun.Children.Add(Hero.Backdrop(false));
-            var col = new StackPanel { Spacing = 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Width = 460, Margin = new Thickness(0, 0, 0, 30) };
-            col.Children.Add(Hero.Mark(104));
-            col.Children.Add(new TextBlock { Text = title, Style = Ui.Style("TitleText"), FontSize = 34, HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center });
-            col.Children.Add(new TextBlock { Text = body, Style = Ui.Style("SecondaryText"), FontSize = 14, HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap });
-            var go = Hero.RoundButton("Add a folder");
-            go.Margin = new Thickness(0, 18, 0, 0);
-            go.Click += AddFolder_Click;
-            col.Children.Add(go);
-            FirstRun.Children.Add(col);
+            var selected = Settings.Theme == p.Key;
+            var preview = new Grid { Height = 34, CornerRadius = new CornerRadius(5), Background = new SolidColorBrush(p.Panel) };
+            preview.Children.Add(new Border { Width = 32, HorizontalAlignment = HorizontalAlignment.Left, Background = new SolidColorBrush(p.Rail) });
+            preview.Children.Add(new Border { Width = 20, Height = 4, HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(6, 0, 0, 10), Background = Ui.Brush("AccentBrush"), CornerRadius = new CornerRadius(2) });
+            var panes = new Grid { Margin = new Thickness(38, 6, 6, 6), ColumnSpacing = 4 };
+            for (var i = 0; i < 3; i++)
+            {
+                panes.ColumnDefinitions.Add(new ColumnDefinition());
+                var pane = new Border { Background = Ui.Hex(p.Dark ? "#535456" : "#D1D3D6"), CornerRadius = new CornerRadius(3) };
+                Grid.SetColumn(pane, i);
+                panes.Children.Add(pane);
+            }
+            preview.Children.Add(panes);
+            var button = new ToggleButton
+            {
+                IsChecked = selected, Style = Ui.Style("GlassChip"), HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(6),
+                Content = new StackPanel { Spacing = 4, Children = { preview, new TextBlock { Text = p.Name, FontSize = 12,
+                    HorizontalAlignment = HorizontalAlignment.Center } } }
+            };
+            AutomationProperties.SetName(button, p.Name);
+            button.Click += (_, _) =>
+            {
+                Settings.Theme = p.Key;
+                if (p.Key == "amoled") Settings.Glass = false;
+                Settings.Save(AppRuntime.Current.Paths);
+                App.Window?.ApplyGlass();
+                ShowFirstRun();
+            };
+            choices.Children.Add(button);
         }
-        if (FirstRun.Visibility != Visibility.Visible) { FirstRun.Visibility = Visibility.Visible; Anim.In(FirstRun, 300, 8); }
+        column.Children.Add(choices);
+        column.Children.Add(new TextBlock { Text = "Start with one folder", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Margin = new Thickness(0, 12, 0, 0) });
+        column.Children.Add(new TextBlock { Text = "File Mind includes subfolders. You can change folders later in Settings.",
+            Style = Ui.Style("SecondaryText"), TextWrapping = TextWrapping.Wrap });
+        var go = new Button { Style = Ui.Style("GlassAccentButton"), Content = "Choose a folder", Height = 38,
+            HorizontalAlignment = HorizontalAlignment.Stretch };
+        go.Click += AddFolder_Click;
+        column.Children.Add(go);
+        FirstRun.Children.Add(new ScrollViewer { Content = column, MaxHeight = 580, VerticalAlignment = VerticalAlignment.Center, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 94, 0, 0) });
+        FirstRun.Visibility = Visibility.Visible;
     }
 
     /// <summary>A short message from outside the page (for example, an update is ready).</summary>
@@ -738,11 +779,91 @@ public sealed partial class LibraryPage : Page
     }
 
     // ------------------------------------------------------------------ indexing status
+    private readonly Dictionary<string, FileSystemWatcher> _watchers = new(StringComparer.OrdinalIgnoreCase);
+    private bool _checkMissing = true, _polling;
+    private long _removed;
+    private long _retryWatch;
+
+    private void WatchRoots()
+    {
+        var paths = _roots.Select(r => r.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in _watchers.Keys.Where(p => !paths.Contains(p)).ToList())
+        {
+            _watchers[path].Dispose();
+            _watchers.Remove(path);
+        }
+        var queue = DispatcherQueue;
+        foreach (var path in paths)
+        {
+            if (_watchers.ContainsKey(path)) continue;
+            FileSystemWatcher? watcher = null;
+            try
+            {
+                watcher = new FileSystemWatcher(path)
+                {
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName,
+                    IncludeSubdirectories = true
+                };
+                void Dirty(object sender, FileSystemEventArgs args) => queue.TryEnqueue(() => _checkMissing = true);
+                watcher.Deleted += Dirty;
+                watcher.Renamed += Dirty;
+                watcher.Error += (_, _) => queue.TryEnqueue(() =>
+                {
+                    _checkMissing = true;
+                    if (_watchers.TryGetValue(path, out var failed) && failed == watcher)
+                    {
+                        _watchers.Remove(path);
+                        failed.Dispose();
+                    }
+                });
+                watcher.EnableRaisingEvents = true;
+                _watchers[path] = watcher;
+                _checkMissing = true;
+            }
+            catch (Exception ex)
+            {
+                watcher?.Dispose();
+                Diag.Log("Library.watch", ex);
+            }
+        }
+    }
+
     private async Task PollAsync()
     {
+        if (_polling) return;
+        _polling = true;
         try
         {
+            if (_watchers.Count < _roots.Count && Environment.TickCount64 >= _retryWatch)
+            {
+                _retryWatch = Environment.TickCount64 + 30000;
+                WatchRoots();
+            }
+            if (_checkMissing && _roots.Count > 0 && !_wasIndexing)
+            {
+                _checkMissing = false;
+                try
+                {
+                    if (await Api.ReconcileAsync() < 0) _checkMissing = true;
+                }
+                catch { _checkMissing = true; throw; }
+            }
             var s = await Api.GetStatusAsync();
+            if (!IsLoaded) return;
+            if (_removed != s.Removed && !s.Running)
+            {
+                _removed = s.Removed;
+                TileVm.DropCache();
+                ClearSelection();
+                var paths = AppRuntime.Current.Paths;
+                _snapshotWrite = _snapshotWrite.ContinueWith(_ => LibrarySnapshot.Invalidate(paths), TaskScheduler.Default);
+                await RefreshFacetsAsync();
+                _shownKey = "";
+                if (!IsLoaded) return;
+                _pendingScroll = ScrollOffset;
+                await ReloadAsync();
+                _wasIndexing = s.Running;
+            }
             IndexStrip.Visibility = s.Running ? Visibility.Visible : Visibility.Collapsed;
             if (s.Running)
             {
@@ -759,6 +880,7 @@ public sealed partial class LibraryPage : Page
             _wasIndexing = s.Running;
         }
         catch (Exception ex) { FileMind.Core.Diag.Log("Library.indexing-poll", ex); }
+        finally { _polling = false; }
     }
 
     private bool IsPlainBrowse => _tags.Count == 0 && _similarTo == 0 && _imagePath is null;

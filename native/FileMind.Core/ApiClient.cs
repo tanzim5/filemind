@@ -43,6 +43,7 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
 
     public Task<List<FolderGroup>> GetDirectoriesAsync(CancellationToken ct = default) => GetAsync<List<FolderGroup>>("/api/directories", ct);
     public Task<List<RootFolder>> GetRootsAsync(CancellationToken ct = default) => GetAsync<List<RootFolder>>("/api/roots", ct);
+    public Task<int> ReconcileAsync() => PostAsync<int>("/api/reconcile", null, default);
     public Task<IndexState> GetStatusAsync(CancellationToken ct = default) => GetAsync<IndexState>("/api/status", ct);
     public Task<LibraryStats> GetStatsAsync(CancellationToken ct = default) => GetAsync<LibraryStats>("/api/stats", ct);
 

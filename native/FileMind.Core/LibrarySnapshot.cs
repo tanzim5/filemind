@@ -18,6 +18,12 @@ public sealed class LibrarySnapshot
 
     private static string FileOf(AppPaths paths) => Path.Combine(paths.Root, "library-snapshot.json");
 
+    public static void Invalidate(AppPaths paths)
+    {
+        try { File.Delete(FileOf(paths)); }
+        catch (Exception e) { Diag.Log("LibrarySnapshot.Invalidate", e); }
+    }
+
     public static LibrarySnapshot? Load(AppPaths paths)
     {
         try

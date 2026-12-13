@@ -653,7 +653,7 @@ public sealed partial class MainWindow : Window
         foreach (var item in Nav.MenuItems.OfType<NavigationViewItem>())
         {
             var selected = (string)item.Tag == tag;
-            if (item.Icon is FontIcon icon)
+            if (item.Content is Grid row && row.Children.LastOrDefault() is FontIcon icon)
                 icon.Foreground = (Brush)Application.Current.Resources[selected ? "AccentBrush" : "GlassTextPrimaryBrush"];
             if (selected && !ReferenceEquals(Nav.SelectedItem, item)) Nav.SelectedItem = item;
         }
@@ -697,15 +697,18 @@ public sealed partial class MainWindow : Window
         var glyphs = new Dictionary<string, string> { ["library"] = "", ["discover"] = "", ["folders"] = "", ["duplicates"] = "" };
         foreach (var (key, label) in Destinations)
         {
-            var row = new Grid { ColumnSpacing = 8 };
+            var row = new Grid { ColumnSpacing = 10, Margin = new Thickness(-10, 0, 0, 0) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.Children.Add(new TextBlock { Text = label, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new TextBlock { Text = label, FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center });
             var count = new TextBlock { Text = "", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)Application.Current.Resources["GlassTextTertiaryBrush"] };
-            Grid.SetColumn(count, 1); row.Children.Add(count);
+            Grid.SetColumn((TextBlock)row.Children[0], 1);
+            Grid.SetColumn(count, 2); row.Children.Add(count);
             _counts[key] = count;
-            var icon = new FontIcon { Glyph = glyphs[key], FontSize = 16, Foreground = (Brush)Application.Current.Resources["AccentBrush"] };
-            var item = new NavigationViewItem { Tag = key, Content = row, Icon = icon, MinHeight = 35, Height = 35 };
+            var icon = new FontIcon { Glyph = glyphs[key], FontSize = 14, Foreground = (Brush)Application.Current.Resources["AccentBrush"] };
+            row.Children.Add(icon);
+            var item = new NavigationViewItem { Tag = key, Content = row, MinHeight = 32, Height = 32, Padding = new Thickness(4, 0, 8, 0) };
             if (key == "folders")
             {
                 ToolTipService.SetToolTip(item, "Right-click for pinned folders");

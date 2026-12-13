@@ -93,7 +93,19 @@ def _settle():
 _dims: dict[str, tuple[int, int] | None] = {}
 
 
+_metadata_epoch = 0
+
+
+def _refresh_metadata():
+    global _metadata_epoch, _label_cache, _tag_cache
+    if _metadata_epoch != indexer.removal_epoch:
+        _metadata_epoch = indexer.removal_epoch
+        _label_cache = _tag_cache = None
+        _dims.clear()
+
+
 def _thumb_dims(name):
+    _refresh_metadata()
     if not name:
         return None
     if name not in _dims:
@@ -225,22 +237,14 @@ def add_root(body: dict = Body(...)):
     return {"id": rid, "path": path}
 
 
-_FILE_LINKS = ("project_files", "proposed_names", "file_tags", "file_labels", "moments", "moment_runs", "space_dismissals")
+_drop_files = indexer.drop_files
 
 
-def _drop_files(c, where: str, args: tuple = ()) -> int:
-    """Takes files out of the index with everything attached to them and their cached thumbnails. Never touches the originals."""
-    thumbs = [r["thumb"] for r in c.execute(f"SELECT thumb FROM files WHERE {where}", args) if r["thumb"]]
-    n = c.execute(f"SELECT COUNT(*) AS n FROM files WHERE {where}", args).fetchone()["n"]
-    if n == 0:
-        return 0
-    for table in _FILE_LINKS:
-        c.execute(f"DELETE FROM {table} WHERE file_id IN (SELECT id FROM files WHERE {where})", args)
-    c.execute(f"DELETE FROM files WHERE {where}", args)
-    c.commit()
-    for name in thumbs:
-        (extract.THUMB_DIR / name).unlink(missing_ok=True)
-    return n
+@app.post("/api/reconcile")
+def reconcile():
+    if indexer.state["running"]:
+        return -1
+    return indexer.prune_missing(db.conn())
 
 
 def _sweep_thumbs(c) -> None:
@@ -279,6 +283,7 @@ def stop_index():
 @app.get("/api/status")
 def status():
     s = dict(indexer.state)
+    s["removed"] = indexer.removal_epoch
     s["elapsed"] = round(time.time() - s["started"], 1) if s["running"] else 0
     return s
 
@@ -410,6 +415,7 @@ _label_cache: dict | None = None
 
 
 def _file_labels() -> dict:
+    _refresh_metadata()
     global _label_cache
     if _label_cache is None:
         try:
@@ -510,6 +516,7 @@ _tag_cache: dict | None = None
 
 
 def _file_tags() -> dict:
+    _refresh_metadata()
     global _tag_cache
     if _tag_cache is None:
         out: dict = {}
@@ -1455,7 +1462,7 @@ def _mov_path(fid: int) -> Path:
 def prepare_mov(fid: int):
     path = _mov_path(fid)
     try:
-        sequences_mod.build_mov_preview(path)
+        sequences_mod.build_mov_preview(path, fid)
     except (OSError, RuntimeError, subprocess.SubprocessError):
         raise HTTPException(422, "Could not prepare movie preview") from None
     return {"ready": True}
@@ -1463,7 +1470,7 @@ def prepare_mov(fid: int):
 
 @app.get("/api/mov/{fid}/preview.mp4")
 def play_mov(fid: int):
-    preview = sequences_mod.mov_preview_path(_mov_path(fid))
+    preview = sequences_mod.mov_preview_path(_mov_path(fid), fid)
     if not preview.is_file():
         raise HTTPException(404, "Movie preview unavailable")
     return FileResponse(preview, media_type="video/mp4")

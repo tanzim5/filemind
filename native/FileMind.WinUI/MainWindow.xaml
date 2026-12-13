@@ -51,7 +51,7 @@
         </Grid.RowDefinitions>
 
         <!-- The four destinations are a stock NavigationView (selection, keyboard and screen-reader behaviour come with it); only its pane is used. -->
-        <NavigationView x:Name="Nav" Loaded="Nav_Loaded" Height="160" Margin="0,0,0,6" PaneDisplayMode="Left" IsPaneOpen="True" OpenPaneLength="248" IsPaneToggleButtonVisible="False"
+        <NavigationView x:Name="Nav" Loaded="Nav_Loaded" Height="142" Margin="0,0,0,6" PaneDisplayMode="Left" IsPaneOpen="True" OpenPaneLength="248" IsPaneToggleButtonVisible="False"
                         IsBackButtonVisible="Collapsed" IsSettingsVisible="False" Background="Transparent" ItemInvoked="Nav_ItemInvoked">
           <NavigationView.Resources>
             <x:Double x:Key="NavigationViewItemOnLeftMinHeight">28</x:Double>
@@ -68,11 +68,11 @@
           <ContentControl x:Name="SidebarHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
           <Border Height="1" VerticalAlignment="Top" Margin="4,0" Background="{StaticResource DividerBrush}" IsHitTestVisible="False"/>
         </Grid>
-        <ToggleButton x:Name="SettingsRail" Grid.Row="2" Style="{StaticResource RailItem}" MinHeight="30" Margin="4,6,4,0" Padding="12,0" Click="OpenSettings_Click"
+        <ToggleButton x:Name="SettingsRail" Grid.Row="2" Style="{StaticResource RailItem}" MinHeight="30" Margin="4,6,4,0" Padding="6,0" Click="OpenSettings_Click"
                       AutomationProperties.Name="Settings" ToolTipService.ToolTip="Settings (Ctrl+,)">
-          <StackPanel Orientation="Horizontal" Spacing="16">
-            <p:LineIcon Kind="f-settings" Size="16" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center"/>
-            <TextBlock Text="Settings" FontSize="13" VerticalAlignment="Center"/>
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <p:LineIcon Kind="f-settings" Size="14" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center"/>
+            <TextBlock Text="Settings" FontSize="12.5" VerticalAlignment="Center"/>
           </StackPanel>
         </ToggleButton>
       </Grid>

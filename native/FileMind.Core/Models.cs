@@ -179,6 +179,7 @@ public sealed class VoiceModelState
 
 public sealed class IndexState
 {
+    [JsonPropertyName("removed")] public long Removed { get; set; }
     [JsonPropertyName("running")] public bool Running { get; set; }
     [JsonPropertyName("phase")] public string Phase { get; set; } = "idle";
     [JsonPropertyName("total")] public int Total { get; set; }

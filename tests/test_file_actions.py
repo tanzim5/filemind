@@ -14,6 +14,9 @@ class FileActionTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         root = Path(self.tmp.name)
+        cache = patch.object(main.db, "DATA_DIR", root)
+        cache.start()
+        self.addCleanup(cache.stop)
         self.source = root / "source"
         self.dest = root / "destination"
         self.source.mkdir()
@@ -24,7 +27,11 @@ class FileActionTests(unittest.TestCase):
         self.db.row_factory = sqlite3.Row
         self.addCleanup(self.db.close)
         self.db.executescript("""
-            CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT, thumb TEXT, seq_json TEXT);
+            CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT, thumb TEXT, seq_json TEXT, fps REAL);
+            CREATE TABLE dup_cache (id INTEGER PRIMARY KEY);
+            CREATE TABLE discover_cache (id INTEGER PRIMARY KEY);
+            INSERT INTO dup_cache VALUES(1);
+            INSERT INTO discover_cache VALUES(1);
             CREATE TABLE project_files (project_id INTEGER, file_id INTEGER);
             CREATE TABLE proposed_names (file_id INTEGER, new_name TEXT);
             CREATE TABLE file_tags (file_id INTEGER, tag TEXT);

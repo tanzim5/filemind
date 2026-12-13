@@ -197,8 +197,8 @@
             <Button Style="{StaticResource GlassButton}" Content="Move to…" FontSize="12.5" Click="MoveTo_Click" Padding="9,5"/>
             <Button Style="{StaticResource GlassButton}" Click="Export_Click" Padding="9,5" ToolTipService.ToolTip="Convert, shrink or resize the selected files into new files">
               <StackPanel Orientation="Horizontal" Spacing="6"><local:LineIcon Kind="export" Size="13"/><TextBlock Text="Export" FontSize="12.5"/></StackPanel></Button>
-            <Button Style="{StaticResource GlassButton}" Click="Delete_Click" Padding="9,5">
-              <StackPanel Orientation="Horizontal" Spacing="6"><local:LineIcon Kind="trash" Size="13" Foreground="#FFD93A3F"/><TextBlock Text="Delete" FontSize="12.5" Foreground="#FFD93A3F"/></StackPanel></Button>
+            <Button Style="{StaticResource GlassButton}" Click="Delete_Click" Padding="9,5" Background="#FF9C2536" BorderBrush="#FFB74352">
+              <StackPanel Orientation="Horizontal" Spacing="6"><local:LineIcon Kind="trash" Size="13" Foreground="White"/><TextBlock Text="Delete" FontSize="12.5" Foreground="White"/></StackPanel></Button>
             <Button Style="{StaticResource GlassButton}" Content="Select all" FontSize="12.5" Click="SelectAll_Click" Padding="9,5"/>
             <Button Style="{StaticResource BarButton}" Click="SelectNone_Click" ToolTipService.ToolTip="Clear selection"><local:LineIcon Kind="close" Size="12"/></Button>
           </StackPanel>

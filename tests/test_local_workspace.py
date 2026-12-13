@@ -30,6 +30,46 @@ class LocalWorkspace(unittest.TestCase):
         return self.c.execute("INSERT INTO files(root_id,path,name,kind,size,mtime,status) VALUES(1,?,?,?,?,?,'done')",
                               (str(self.root/path), Path(path).name, kind, 5000, stamp)).lastrowid
 
+    def test_external_delete_prunes_derived_files_and_memberships(self):
+        self.c.execute("INSERT INTO roots(id,path) VALUES(1,?)", (str(self.root),))
+        movie = self.root / "clip.mov"
+        movie.write_bytes(b"sample")
+        fid = self.add(movie.name, "video")
+        self.c.execute("UPDATE files SET thumb='preview.jpg'")
+        self.c.execute("INSERT INTO file_tags VALUES(?, 'travel')", (fid,))
+        self.c.execute("INSERT INTO project_files VALUES(9, ?)", (fid,))
+        keep = self.root / "keep.jpg"
+        keep.write_bytes(b"keep")
+        self.add(keep.name)
+        cached = ["thumbs/preview.jpg", f"momentframes/{fid}_10_2.jpg",
+                  f"transcripts/{fid}_5000_1.json", f"proxies/mov-{fid}_preview.mp4"]
+        for name in cached:
+            target = self.root / name
+            target.parent.mkdir(exist_ok=True)
+            target.write_bytes(b"preview")
+        with patch.object(indexer.extract, "THUMB_DIR", self.root / "thumbs"):
+            self.assertEqual(indexer.prune_missing(self.c), 0)
+            movie.unlink()
+            before = indexer.removal_epoch
+            self.assertEqual(indexer.prune_missing(self.c), 1)
+            self.assertGreater(indexer.removal_epoch, before)
+            self.assertEqual(indexer.prune_missing(self.c), 0)
+        for name in cached:
+            self.assertFalse((self.root / name).exists())
+        for table in ("project_files", "file_tags"):
+            self.assertEqual(self.c.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0)
+        self.assertEqual(keep.read_bytes(), b"keep")
+        self.assertEqual(self.c.execute("SELECT name FROM files").fetchone()[0], keep.name)
+
+    def test_offline_and_excluded_paths_keep_metadata(self):
+        self.c.execute("INSERT INTO roots(id,path) VALUES(1,?)", (str(self.root / "Offline"),))
+        self.add("Offline/Cache/note.txt")
+        self.assertEqual(indexer.prune_missing(self.c), 0)
+        (self.root / "Offline").mkdir()
+        indexer.configure_workspace({"exclude": "cache"})
+        self.assertEqual(indexer.prune_missing(self.c), 0)
+        self.assertEqual(self.c.execute("SELECT count(*) FROM files").fetchone()[0], 1)
+
     def test_grouping_is_local_and_read_only(self):
         self.add("Campaign/Graphics/Title_v1.png")
         self.add("Campaign/Graphics/Title_final.png")

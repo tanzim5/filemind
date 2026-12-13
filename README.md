@@ -23,8 +23,8 @@ File Mind reads a folder — Downloads, Pictures, a project drive — and unders
 and sounds using Google's [EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2), a multimodal AI model
 that runs on your own machine. Type what you remember ("red logo on black", "a man running at night") and it finds it.
 
-<p align="center"><img src="docs/library.png" alt="The Library: a foldable sidebar with spaces, sources and refine filters beside a wall of photos and videos" width="100%"></p>
-<p align="center"><img src="docs/discover.png" alt="Discover: themes found in your own library" width="100%"></p>
+<p align="center"><img src="docs/library.png" alt="File Mind for Windows in Dark with the gallery and compact sidebar" width="100%"></p>
+*Windows development preview. Screenshots use a demo library of original illustrations. The downloadable release may differ.*
 
 ## Features
 
@@ -52,6 +52,13 @@ that runs on your own machine. Type what you remember ("red logo on black", "a m
 - **Updates.** Installed builds can check GitHub every 12 hours. Turn checks off in Settings. MSI and portable installations use their respective verified downloads. Store-managed WindowsApps copies leave updates to Microsoft Store.
 
 ### 🖱️ Work with your files
+
+- **Select a batch.** Tick a thumbnail to open the floating toolbar. Favourite, label, add to a space, copy, move, export or delete selected items. The white trash icon on red identifies Delete.
+- **Keep the Library current.** When you delete a file in Explorer, File Mind checks for missing items and updates the grid and counts. It clears related thumbnails, labels, tags, space memberships and cached results. Offline roots and excluded subfolders keep their entries. Checks resume when you return to Library or indexing finishes.
+- **Play MOV files locally.** File Mind prepares a compatible H.264 preview on this PC and keeps the original intact. Large movies can take time or exceed the preview timeout. Use Open to play the original in another app.
+
+![Light theme with four files selected and the batch toolbar](docs/selection.png)
+
 - **Right-click a tile** in the Library for a menu: open, show in folder, copy the file or its path, favourite, find similar, add to a space, delete. Over several ticked files it acts on all of them. Right-click in the viewer for copy, show in Explorer, export and previous or next file.
 - **Look closely.** Double-click a picture to zoom in on that spot (again to zoom out), drag to move around while zoomed in, and use the wheel with **Ctrl** to zoom. In full screen the wheel goes to the previous or next picture.
 - **Pick several similar files.** In the viewer's *More like this*, Ctrl-click or right-click to select several, then copy, favourite, add to a space or delete them together.
@@ -64,7 +71,8 @@ that runs on your own machine. Type what you remember ("red logo on black", "a m
 - **Preview renames** before anything on disk changes; commits can be undone.
 
 ### 🎨 Make it yours
-- Four themes (Midnight, Graphite, Black and Light), six accent colours, a transparency slider, four gallery layouts (masonry, rows, contact sheet, storyboard) and tile size.
+- Choose Dark, Light, Full Dark, AMOLED, Pure White or Match Windows. AMOLED turns glass off for a black background. Match Windows follows the Windows app colour mode.
+- Choose from 16 accent colours or follow the system accent. Adjust transparency and optional pointer lighting. Switch between Masonry, Rows, Contact sheet and Story, then tune tile size and spacing.
 - File Mind stays in the notification area after you close the window so the quick-search shortcut keeps working. You can turn that off in Settings.
 
 
@@ -83,7 +91,13 @@ Press **Space** to preview a selected or hovered file and again to return. Hover
 
 ## Get started
 
-Nothing to install: Python, ffmpeg and everything else are inside the download. The first launch fetches the AI model once; after that File Mind works fully offline.
+Python and FFmpeg are bundled. Initial setup downloads the model and runtime. Local search works offline after setup.
+
+![Welcome screen with theme previews and a folder picker](docs/setup.png)
+
+1. Choose a theme on the welcome screen. You can change it later in **Settings → Appearance**.
+2. Select **Choose a folder** and pick a folder you want to search. File Mind includes its subfolders. Your originals stay in place.
+3. Browse while indexing runs. Try a description like **a sunset over mountains** or choose **Add folder** to include another location.
 
 | Your computer | Download | First launch also downloads |
 |---|---|---|
@@ -106,7 +120,7 @@ Nothing to install: Python, ffmpeg and everything else are inside the download. 
 
 **Uninstall:** quit File Mind from its notification-area icon and delete the folder. If your NVIDIA card can't be used, it quietly runs on the CPU.
 
-<p align="center"><img src="docs/setup.png" alt="First launch: the model downloads once" width="70%"></p>
+
 </details>
 
 ## Privacy
@@ -114,7 +128,8 @@ Nothing to install: Python, ffmpeg and everything else are inside the download. 
 - Everything runs on your computer. Your files, the index and every search stay there.
 - Workspace tools run locally. Model and runtime setup can require downloads. You can disable GitHub update checks in Settings. Keep Whisper selected for local voice recognition. Optional Windows speech may send audio to Microsoft. See [Privacy](PRIVACY.md).
 - Indexing only reads your folders. Staged renames and moves happen when you press commit and can be undone. Copy, Move and Delete act immediately; deleted files go to the Recycle Bin.
-- The index lives in a `data` folder next to the app. Forgetting a folder removes its files, tags and cached thumbnails from the index (never the files themselves). Delete `data` to forget everything.
+- Installed builds store the index under %LOCALAPPDATA%\File Mind\data. Source checkouts use the repository’s data folder by default. Forgetting a folder removes its index entries and cached thumbnails. Originals stay on disk.
+
 
 ## Build and run from source
 

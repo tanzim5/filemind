@@ -181,6 +181,74 @@ def _yield_if_busy(c):
     _next_check = time.monotonic() + 2
 
 
+_FILE_LINKS = ("project_files", "proposed_names", "file_tags", "file_labels", "moments", "moment_runs", "space_dismissals")
+
+
+removal_epoch = 0
+
+
+def drop_files(c, where: str, args: tuple = ()) -> int:
+    """Remove indexed metadata and derived previews only, never the source paths."""
+    global removal_epoch
+    rows = c.execute(f"SELECT id, thumb, seq_json, fps FROM files WHERE {where}", args).fetchall()
+    if not rows:
+        return 0
+    for table in _FILE_LINKS:
+        c.execute(f"DELETE FROM {table} WHERE file_id IN (SELECT id FROM files WHERE {where})", args)
+    c.execute(f"DELETE FROM files WHERE {where}", args)
+    c.execute("DELETE FROM dup_cache")
+    c.execute("DELETE FROM discover_cache")
+    c.commit()
+    invalidate()
+    removal_epoch += 1
+    ids = {r["id"] for r in rows}
+    cached = set()
+    for row in rows:
+        name = row["thumb"]
+        if name and Path(name).name == name and name not in (".", ".."):
+            cached.add(extract.THUMB_DIR / name)
+        if row["seq_json"] and (info := sequences.load(row["seq_json"])):
+            cached.add(sequences.proxy_path(info, row["fps"] or sequences.DEFAULT_FPS))
+    from . import db
+    for directory, pattern in (("momentframes", "*.jpg"), ("transcripts", "*.json"), ("proxies", "mov-*.mp4")):
+        for path in (db.DATA_DIR / directory).glob(pattern):
+            prefix = path.name.removeprefix("mov-").split("_", 1)[0]
+            if prefix.isdecimal() and int(prefix) in ids:
+                cached.add(path)
+    for path in cached:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass  # A preview may still be in use by the viewer.
+    return len(rows)
+
+
+def prune_missing(c):
+    """Confirm absence on an accessible root, including after a missed watcher event."""
+    removed = 0
+    for root in c.execute("SELECT id, path FROM roots").fetchall():
+        base = Path(root["path"])
+        if not base.is_dir():
+            continue
+        missing = []
+        for row in c.execute("SELECT id, path FROM files WHERE root_id=?", (root["id"],)):
+            try:
+                os.stat(row["path"])
+            except FileNotFoundError:
+                if not _excluded(row["path"], base):
+                    missing.append((row["id"], row["path"]))
+            except OSError:
+                continue
+        if not missing or not base.is_dir():
+            continue
+        with c:
+            c.execute("CREATE TEMP TABLE IF NOT EXISTS vanished(id INTEGER PRIMARY KEY, path TEXT)")
+            c.execute("DELETE FROM vanished")
+            c.executemany("INSERT INTO vanished VALUES (?,?)", missing)
+            removed += drop_files(c, "(id,path) IN (SELECT id,path FROM vanished)")
+    return removed
+
+
 def scan(root_id: int, root: str) -> int:
     """Walk the folder, register new/changed files, drop vanished ones. Returns file count."""
     c = conn()
@@ -210,6 +278,7 @@ def scan(root_id: int, root: str) -> int:
             try:
                 st = os.stat(p)
             except OSError:
+                seen.add(p)
                 continue
             kind = extract.kind_of(ext)
             if kind not in MEDIA_KINDS or st.st_size < MIN_BYTES:
@@ -228,10 +297,12 @@ def scan(root_id: int, root: str) -> int:
     protected = tuple(os.path.join(p, "") for p in skipped)
     gone = [r["id"] for r in existing if r["path"] not in seen
             and not os.path.normcase(r["path"]).startswith(protected)]
-    for fid in gone:
-        c.execute("DELETE FROM files WHERE id=?", (fid,))
-        c.execute("DELETE FROM project_files WHERE file_id=?", (fid,))
-        c.execute("DELETE FROM proposed_names WHERE file_id=?", (fid,))
+    if not os.path.isdir(root):
+        c.rollback()
+        return 0
+    for offset in range(0, len(gone), 500):
+        batch = gone[offset:offset + 500]
+        drop_files(c, "id IN (" + ",".join("?" for _ in batch) + ")", tuple(batch))
     c.commit()
     invalidate()
     return len(seen)
@@ -284,7 +355,11 @@ def _run(root_id: int, root: str):
         # so the GPU is never left waiting. Database writes stay on this thread.
         def work(r):
             p = Path(r["path"])
-            if not p.exists():
+            try:
+                p.stat()
+            except FileNotFoundError:
+                if not os.path.isdir(root):
+                    raise
                 return None
             if r["seq_json"] and (info := sequences.load(r["seq_json"])):
                 thumb = sequences.make_thumb(info, extract._thumb_path(p))
@@ -317,7 +392,7 @@ def _run(root_id: int, root: str):
                     try:
                         got = fut.result()
                         if got is None:
-                            c.execute("DELETE FROM files WHERE id=?", (r["id"],))
+                            drop_files(c, "id=? AND path=?", (r["id"], r["path"]))
                             state["done"] += 1
                         else:
                             ready.append((r, *got))
