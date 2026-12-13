@@ -12,9 +12,10 @@ from . import extract, runtime
 # Weights live in ./models (or FILEMIND_MODELS, set by the portable app) so File Mind is fully
 # self-contained. They are fetched once by fetch.py; after that nothing touches the network.
 _MODELS = Path(os.environ.get("FILEMIND_MODELS") or Path(__file__).resolve().parent.parent / "models")
-_LOCAL = _MODELS / "embeddinggemma-2"
+_MLX = sys.platform == "darwin" and os.environ.get("FILEMIND_MAC_MLX") == "1"
+_LOCAL = _MODELS / ("embeddinggemma-2-6bit" if _MLX else "embeddinggemma-2")
 MODEL_ID = str(_LOCAL)
-REPO = "google/embeddinggemma-2"
+REPO = "mlx-community/embeddinggemma-2-6bit" if _MLX else "google/embeddinggemma-2"
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 _model = None
@@ -44,6 +45,11 @@ def _load_real():
     global DEVICE, ON_CPU
     if not ready():
         raise RuntimeError("The AI model isn't downloaded yet")
+    if _MLX:
+        from mac_embeddings import Encoder
+        encoder = Encoder(_LOCAL)
+        DEVICE, ON_CPU = encoder.device, encoder.cpu
+        return encoder
     import torch
     from sentence_transformers import SentenceTransformer
     cuda = _cuda_works(torch)

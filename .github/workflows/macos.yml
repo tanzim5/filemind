@@ -1,0 +1,33 @@
+name: Mac Studio preview
+on:
+  push:
+    branches: [feature/macos-native]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: filemind-mac-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  apple-silicon:
+    runs-on: macos-15
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Compile native SwiftUI app
+        run: |
+          mkdir -p dist
+          xcrun swiftc -swift-version 5 -target arm64-apple-macos15.0 -O -parse-as-library native/FileMind.Mac/*.swift -o dist/FileMind
+      - name: Package standalone engine and disk image
+        run: bash packaging/macos/build.sh
+      - name: Test local MLX search and transcription
+        run: |
+          py="$ENGINE/python/bin/python3.12"
+          "$py" -B packaging/smoke_test.py "$py" "$ENGINE/engine.py" --ffmpeg "$ENGINE/bin" --video-frames 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FileMind-AppleSilicon
+          path: dist/FileMind-AppleSilicon.dmg
+          compression-level: 0
+          if-no-files-found: error
