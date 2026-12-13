@@ -92,6 +92,8 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
     public Task<TranscriptState> StartTranscriptAsync(int id, CancellationToken ct = default) => PostAsync<TranscriptState>($"/api/transcript/{id}", null, ct);
 
     /// <summary>Makes the preview video of a sequence (the first time only) so it can be played.</summary>
+    public Uri MovUri(int id) => new(baseUri, $"/api/mov/{id}/preview.mp4{TokenQuery('?')}");
+    public Task PrepareMovAsync(int id, CancellationToken ct = default) => PostAsync<JsonElement>($"/api/mov/{id}/preview", null, ct);
     public Task PrepareSequenceAsync(int id, CancellationToken ct = default) => PostAsync<JsonElement>($"/api/sequence/{id}/proxy", null, ct);
     public Task SetSequenceFpsAsync(int id, double fps, CancellationToken ct = default) => PostAsync<JsonElement>($"/api/sequence/{id}/fps", new { fps }, ct);
     public Task<LabelList> GetLabelsAsync(CancellationToken ct = default) => GetAsync<LabelList>("/api/labels", ct);

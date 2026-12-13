@@ -35,7 +35,6 @@
             <local:LineIcon Kind="check" Size="13" Foreground="White" Visibility="{x:Bind RingVisibleCheck, Mode=OneWay}"/>
           </Grid>
         </Border>
-        <Border BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1" CornerRadius="8" IsHitTestVisible="False"/>
         <Border BorderBrush="{StaticResource AccentBrush}" BorderThickness="2.5" CornerRadius="8" IsHitTestVisible="False"
                 Visibility="{x:Bind RingVisible, Mode=OneWay}"/>
       </Grid>
@@ -67,13 +66,17 @@
             <StackPanel x:Name="SecSources" Spacing="8">
               <TextBlock Text="Sources" Style="{StaticResource SectionLabel}"/>
               <local:WrapPanel x:Name="SourceChips" Columns="2" Spacing="6"/>
-              <StackPanel x:Name="SourceExtra" Visibility="Collapsed" Spacing="4"/>
-              <StackPanel x:Name="NameRows" Visibility="Collapsed" Spacing="4"/>
+              <ScrollViewer x:Name="ExtraViewport" VerticalScrollBarVisibility="Hidden" HorizontalScrollMode="Disabled">
+                <StackPanel>
+                  <StackPanel x:Name="SourceExtra" Visibility="Collapsed" Spacing="4"/>
+                  <StackPanel x:Name="NameRows" Visibility="Collapsed" Spacing="4"/>
+                </StackPanel>
+              </ScrollViewer>
             </StackPanel>
 
             <StackPanel x:Name="QuickColours" Spacing="6">
               <TextBlock Text="Colours" Style="{StaticResource SectionLabel}"/>
-              <local:WrapPanel x:Name="QuickDots" Columns="3" Spacing="6"/>
+              <local:WrapPanel x:Name="QuickDots" Columns="8" Spacing="6"/>
             </StackPanel>
 
             <StackPanel x:Name="SecColours" Spacing="8">
@@ -254,7 +257,7 @@
       </Grid.ColumnDefinitions>
 
       <!-- The search pill. Each Enter adds a search tag; tags combine. -->
-      <Border x:Name="SearchPill" Height="32" CornerRadius="8" Padding="10,0,2,0" HorizontalAlignment="Stretch" VerticalAlignment="Center"
+      <Border x:Name="SearchPill" Height="30" CornerRadius="6" Padding="10,0,2,0" HorizontalAlignment="Stretch" VerticalAlignment="Center"
               Background="{StaticResource FieldFillBrush}" BorderBrush="{StaticResource FieldBorderBrush}" BorderThickness="1">
         <Grid ColumnSpacing="8">
           <Grid.ColumnDefinitions>
@@ -265,9 +268,9 @@
             <StackPanel x:Name="QueryTags" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center"/>
           </ScrollViewer>
           <Grid Grid.Column="2" VerticalAlignment="Center">
-            <TextBlock x:Name="SearchHint" Text="Search your files…" FontSize="13.5" IsHitTestVisible="False"
+            <TextBlock x:Name="SearchHint" Text="Search your files…" FontSize="13" IsHitTestVisible="False"
                        VerticalAlignment="Center" Foreground="{StaticResource GlassTextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
-            <TextBox x:Name="SearchBox" FontSize="13.5" BorderThickness="0" Padding="0,4,6,5" MinHeight="0" VerticalAlignment="Center" KeyDown="SearchBox_KeyDown" TextChanged="SearchBox_TextChanged"
+            <TextBox x:Name="SearchBox" FontSize="13" BorderThickness="0" Padding="0,3,6,3" MinHeight="0" VerticalAlignment="Center" KeyDown="SearchBox_KeyDown" TextChanged="SearchBox_TextChanged"
                      GotFocus="SearchBox_Focus" LostFocus="SearchBox_Focus" AutomationProperties.Name="Search your files">
               <TextBox.Resources>
                 <SolidColorBrush x:Key="TextControlBackground" Color="Transparent"/>

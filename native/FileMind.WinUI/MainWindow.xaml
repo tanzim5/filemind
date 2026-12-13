@@ -21,7 +21,7 @@
         <!-- The permanent top bar: back and forward, the page title, the page's own actions, and room for the window buttons.
              It is frosted, so a page scrolling beneath it stays readable. -->
         <Border x:Name="TopBar" Height="54" VerticalAlignment="Top" Background="{StaticResource ToolbarGlassBrush}">
-          <Grid Padding="14,5,0,0" ColumnSpacing="10">
+          <Grid Padding="12,5,0,0" ColumnSpacing="10">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="136"/>
             </Grid.ColumnDefinitions>
@@ -43,7 +43,7 @@
       </Grid>
 
       <!-- The sidebar is the window's own frosted glass, top to bottom: destinations, filters, settings. -->
-      <Grid x:Name="RailCard" Padding="10,18,10,8">
+      <Grid x:Name="RailCard" Padding="10,8,10,8">
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="*"/>
@@ -68,9 +68,9 @@
           <ContentControl x:Name="SidebarHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
           <Border Height="1" VerticalAlignment="Top" Margin="4,0" Background="{StaticResource DividerBrush}" IsHitTestVisible="False"/>
         </Grid>
-        <ToggleButton x:Name="SettingsRail" Grid.Row="2" Style="{StaticResource RailItem}" MinHeight="30" Margin="0,6,0,0" Click="OpenSettings_Click"
+        <ToggleButton x:Name="SettingsRail" Grid.Row="2" Style="{StaticResource RailItem}" MinHeight="30" Margin="4,6,4,0" Padding="12,0" Click="OpenSettings_Click"
                       AutomationProperties.Name="Settings" ToolTipService.ToolTip="Settings (Ctrl+,)">
-          <StackPanel Orientation="Horizontal" Spacing="10">
+          <StackPanel Orientation="Horizontal" Spacing="16">
             <p:LineIcon Kind="f-settings" Size="16" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center"/>
             <TextBlock Text="Settings" FontSize="13" VerticalAlignment="Center"/>
           </StackPanel>
@@ -102,8 +102,8 @@
         </Border>
       </Grid>
       <Canvas Grid.ColumnSpan="2" IsHitTestVisible="False">
-        <Border x:Name="GlassLight" CornerRadius="7" BorderThickness="1.5" Visibility="Collapsed">
-          <Border.RenderTransform><TranslateTransform x:Name="LightOffset"/></Border.RenderTransform>
+        <Border x:Name="GlassLight" CornerRadius="7" BorderThickness="1" Opacity="0">
+          <Border.OpacityTransition><ScalarTransition Duration="0:0:0.085"/></Border.OpacityTransition>
           <Border.BorderBrush>
             <RadialGradientBrush x:Name="EdgeLight" MappingMode="Absolute" RadiusX="80" RadiusY="80">
               <GradientStop x:Name="LightCentre" Offset="0" Color="#DDFFFFFF"/>

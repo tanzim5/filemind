@@ -4,7 +4,7 @@
       xmlns:local="using:FileMind.Pages">
   <Grid>
     <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Hidden" ViewChanged="Scroll_ViewChanged">
-      <StackPanel x:Name="PageStack" Padding="20,66,20,40" Spacing="0">
+      <StackPanel x:Name="PageStack" Padding="12,66,12,40" Spacing="0">
 
         <!-- stage + details; the shell's bar above carries the title and actions -->
         <Grid x:Name="StageRow" ColumnSpacing="14">
@@ -12,7 +12,7 @@
             <ColumnDefinition Width="*"/><ColumnDefinition x:Name="DetailsColumn" Width="Auto"/>
           </Grid.ColumnDefinitions>
 
-          <Border x:Name="StageCard" Height="640" Background="Transparent" CornerRadius="8" BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1">
+          <Border x:Name="StageCard" Height="640" Background="Transparent" CornerRadius="8" BorderBrush="{StaticResource DividerBrush}" BorderThickness="1">
             <Grid x:Name="StageArea">
               <Grid x:Name="StageHost" Margin="24,24,24,88">
                 <Grid x:Name="MediaHost" RenderTransformOrigin="0.5,0.5">
@@ -69,7 +69,7 @@
                   <!-- The scrubber, with the marked part drawn under it as an accent range. -->
                   <Grid x:Name="SeekHost" Grid.Column="2" Height="28" VerticalAlignment="Center" SizeChanged="SeekHost_SizeChanged">
                     <Border x:Name="TrimRange" Visibility="Collapsed" Height="6" CornerRadius="3" HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False" Background="{StaticResource AccentTintStrongBrush}"/>
-                    <Slider x:Name="SeekSlider" Minimum="0" Maximum="1000" Value="0" VerticalAlignment="Center" Foreground="{StaticResource AccentBrush}" ValueChanged="Seek_Changed"/>
+                    <Slider x:Name="SeekSlider" MinHeight="0" Height="28" Minimum="0" Maximum="1000" Value="0" VerticalAlignment="Center" Foreground="{StaticResource AccentBrush}" ValueChanged="Seek_Changed"/>
                     <!-- Two small handles on the marked range: drag them to move the clip's start and end. -->
                     <Border x:Name="StartHandle" Visibility="Collapsed" Width="10" Height="22" CornerRadius="4" HorizontalAlignment="Left" VerticalAlignment="Center"
                             Background="{StaticResource AccentBrush}" BorderBrush="#CCFFFFFF" BorderThickness="1.5" ToolTipService.ToolTip="Drag to move the clip start"
@@ -116,7 +116,7 @@
           </Border>
 
           <!-- details: the old panel, with Info | Similar tabs only when "In the side panel" is chosen in Settings -->
-          <Border x:Name="DetailsCard" Grid.Column="1" Width="350" Height="640" Background="{StaticResource SurfaceBrush}" CornerRadius="8" BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1">
+          <Border x:Name="DetailsCard" Grid.Column="1" Width="350" Height="640" Background="{StaticResource SurfaceBrush}" CornerRadius="8" BorderBrush="{StaticResource DividerBrush}" BorderThickness="1">
             <Grid>
               <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
               <Grid x:Name="TabBar" Margin="12,0" ColumnSpacing="4" Height="40" Visibility="Collapsed">

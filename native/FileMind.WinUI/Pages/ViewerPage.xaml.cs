@@ -149,6 +149,12 @@ public sealed partial class ViewerPage : Page
         SetTab(false);
         Scroll.SizeChanged += (_, _) => FitStage();
         StageArea.SizeChanged += (_, _) => FitPillRow();
+        // Keep the playback clock from pulling the thumb back during a drag.
+        SeekSlider.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => _scrubbing = true), true);
+        void EndScrub(object sender, PointerRoutedEventArgs args) => _scrubbing = false;
+        SeekSlider.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(EndScrub), true);
+        SeekSlider.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler(EndScrub), true);
+        SeekSlider.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(EndScrub), true);
 
         PreviewKeyDown += Keys_Down;
         Loaded += (_, _) => { PushTitle(); App.Window?.SetActions(_actions); App.Window?.SyncNav(); Focus(FocusState.Programmatic); };
@@ -570,6 +576,7 @@ public sealed partial class ViewerPage : Page
     {
         _videoCover = null;
         if (!keepStage) _stale = null;
+        _scrubbing = false;
         _tick.Stop();
         var old = _player;
         _player = null; _imageScroller = null; _bars = []; ResetTransport();
@@ -582,7 +589,7 @@ public sealed partial class ViewerPage : Page
             StageHost.Margin = new Thickness(24, 24, 24, 88);
             if (old is not null)
             {
-                old.Pause();
+                try { old.Pause(); } catch (Exception ex) { App.Log("viewer-pause", ex, ex.Message); }
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                 {
                     try { old.Source = null; old.Dispose(); } catch (Exception ex) { App.Log("viewer-teardown", ex, ex.Message); }
@@ -607,6 +614,9 @@ public sealed partial class ViewerPage : Page
         {
             case "image": BuildImage(); break;
             case "video" when _item.Seq is not null: _ = BuildSequenceAsync(); break;
+            case "video" when string.Equals(_item.Ext, ".mov", StringComparison.OrdinalIgnoreCase):
+                _ = BuildMovieAsync();
+                break;
             case "video": BuildVideo(); break;
             case "audio": BuildAudio(); break;
             case "doc" when _item.Ext.Equals(".pdf", StringComparison.OrdinalIgnoreCase): BuildPdf(); break;
@@ -862,16 +872,42 @@ public sealed partial class ViewerPage : Page
         }
     }
 
-    private void BuildVideo()
+    private async Task BuildMovieAsync()
+    {
+        var ct = _cts.Token;
+        var id = _item.Id;
+        _stale = null;
+        MediaHost.Children.Clear();
+        MediaHost.Children.Add(new Image { Source = new TileVm(_item, Api).Thumb, Stretch = Stretch.Uniform });
+        MediaHost.Children.Add(new ProgressRing { IsActive = true, Width = 32, Height = 32 });
+        try
+        {
+            await Api.PrepareMovAsync(id, ct);
+            if (ct.IsCancellationRequested || _item.Id != id) return;
+            MediaHost.Children.Clear();
+            BuildVideo(Api.MovUri(id));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (ct.IsCancellationRequested) return;
+            App.Log("viewer-movie", ex, ex.Message);
+            Teardown();
+            ShowStageMessage("Preview unavailable. Use Open to play the original in another app.");
+        }
+    }
+
+    private void BuildVideo(Uri? preview = null)
     {
         _volume = 0.5;      // a video always opens at half volume
-        var player = new MediaPlayer { Volume = _volume, AutoPlay = true, IsLoopingEnabled = true, Source = MediaSource.CreateFromUri(Api.FileUri(_item.Id)) };
+        var player = new MediaPlayer { Volume = _volume, AutoPlay = true, IsLoopingEnabled = true, IsMuted = Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") == "viewer-mov" };
         _player = player;
         if (_openAt is { } at)
         {
             _openAt = null;                                            // seek to the moment and mark it, so Export saves just that clip
             player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(() =>
             {
+                if (_player != player) return;
                 try { player.PlaybackSession.Position = TimeSpan.FromSeconds(at.From); MarkRange(at.From, at.To); } catch (Exception) { }
             });
         }
@@ -888,13 +924,27 @@ public sealed partial class ViewerPage : Page
         player.PlaybackSession.NaturalVideoSizeChanged += (s, _) => DispatcherQueue.TryEnqueue(() =>
         {
             if (_player != player) return;
-            if (s.NaturalVideoWidth > 0 && s.NaturalVideoHeight > 0) { vw = s.NaturalVideoWidth; vh = s.NaturalVideoHeight; Fit(); }
+            try
+            {
+                if (s.NaturalVideoWidth > 0 && s.NaturalVideoHeight > 0) { vw = s.NaturalVideoWidth; vh = s.NaturalVideoHeight; Fit(); }
+            }
+            catch (Exception ex) { App.Log("viewer-size", ex, ex.Message); }
         });
         void Resize(object sender, SizeChangedEventArgs args) => Fit();
         MediaHost.SizeChanged += Resize;
         element.Unloaded += (_, _) => MediaHost.SizeChanged -= Resize;
         Fit();
-        player.MediaFailed += (_, a) => DispatcherQueue.TryEnqueue(() => App.Log("viewer-video", null, a.ErrorMessage));
+        player.MediaFailed += (_, args) =>
+        {
+            var reason = args.Error.ToString();
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_player != player) return;
+                App.Log("viewer-video", null, reason);
+                Teardown();
+                ShowStageMessage("This video could not be played. Try Open to use another app.");
+            });
+        };
         var previousImage = _stale;
         _stale = null;
         void RevealVideo()
@@ -911,14 +961,11 @@ public sealed partial class ViewerPage : Page
             _videoCover = new Image { Source = poster, Stretch = Stretch.Uniform, IsHitTestVisible = false };
             _videoCover.ImageOpened += (_, _) => RevealVideo();
             MediaHost.Children.Add(_videoCover);
-            player.MediaFailed += (_, _) => DispatcherQueue.TryEnqueue(() =>
-            {
-                if (_player == player) ShowStageMessage("This video could not be played.");
-            });
         }
         VolumeSlider.Value = _volume * 100;
         HookPlayer(player, true);
         element.Tapped += (_, _) => TogglePlay();
+        player.Source = MediaSource.CreateFromUri(preview ?? Api.FileUri(_item.Id));
         _tick.Start();
     }
 
@@ -946,8 +993,17 @@ public sealed partial class ViewerPage : Page
     private void Seek_Changed(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
     {
         if (_settingPosition || _player is null) return;
-        var d = _player.PlaybackSession.NaturalDuration.TotalSeconds;
-        if (d > 0) _player.PlaybackSession.Position = TimeSpan.FromSeconds(d * e.NewValue / 1000);
+        try
+        {
+            var d = _player.PlaybackSession.NaturalDuration.TotalSeconds;
+            if (d > 0 && double.IsFinite(d))
+            {
+                var seconds = d * e.NewValue / 1000;
+                _player.PlaybackSession.Position = TimeSpan.FromSeconds(seconds);
+                NowText.Text = Clock(seconds);
+            }
+        }
+        catch (Exception ex) { App.Log("viewer-seek", ex, ex.Message); }
     }
 
     private async void BuildAudio()
@@ -1045,6 +1101,7 @@ public sealed partial class ViewerPage : Page
             ((SolidColorBrush)_bars[i].Fill).Color = i < _playedBars ? Orange : (hover >= 0 && i <= hover ? Color.FromArgb(235, 255, 176, 150) : AudioIdle);
     }
 
+    private bool _scrubbing;
     private Image? _videoCover;
     private void UpdateProgress()
     {
@@ -1056,9 +1113,12 @@ public sealed partial class ViewerPage : Page
             var p = _player.PlaybackSession.Position.TotalSeconds;
             if (_videoCover is not null && (p > 0 || _player.PlaybackSession.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Paused))
             {
+                if (Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") == "viewer-mov")
+                    App.Log("dev-mov", null, $"Playback position {p:F3}s");
                 MediaHost.Children.Remove(_videoCover);
                 _videoCover = null;
             }
+            if (_scrubbing) return;
             _settingPosition = true;
             SeekSlider.Value = d > 0 ? Math.Clamp(p / d * 1000, 0, 1000) : 0;
             _settingPosition = false;
@@ -1371,7 +1431,7 @@ public sealed partial class ViewerPage : Page
                 {
                     strip.ColumnDefinitions.Add(new ColumnDefinition());
                     var hex = picked[i];
-                    var cell = new Grid { Background = new SolidColorBrush(Colors.Transparent) };
+                    var cell = new Grid { Tag = "ViewerSwatch", Background = new SolidColorBrush(Colors.Transparent) };
                     var fill = new Rectangle { Fill = Ui.Hex(hex), RadiusX = 8, RadiusY = 8, Opacity = 0.92, OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(150) } };
                     cell.Children.Add(fill);
                     cell.PointerEntered += (_, _) => fill.Opacity = 1;
@@ -1554,7 +1614,7 @@ public sealed partial class ViewerPage : Page
                     var wrap = new WrapPanel { Spacing = 6 };
                     foreach (var seg in s.Segments)
                     {
-                        var b = new Button { Style = Ui.Style("GlassChip"), Padding = new Thickness(10, 4, 10, 4), CornerRadius = new CornerRadius(5), Content = new TextBlock { Text = $"{Clock(seg.Start)}–{Clock(seg.End)}", FontSize = 11.5 } };
+                        var b = new Button { Style = Ui.Style("GlassButton"), Padding = new Thickness(10, 4, 10, 4), CornerRadius = new CornerRadius(5), Content = new TextBlock { Text = $"{Clock(seg.Start)}–{Clock(seg.End)}", FontSize = 11.5 } };
                         double at = seg.Start, until = seg.End; b.Click += (_, _) => { Seek(at); MarkRange(at, until); };
                         wrap.Children.Add(b);
                     }
@@ -1673,7 +1733,6 @@ public sealed partial class ViewerPage : Page
             tile.Children.Add(new LineIcon { Kind = "file", Size = 28, Margin = new Thickness(0, 0, 0, 14), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
             tile.Children.Add(new TextBlock { Text = f.Name, FontSize = 11, Margin = new Thickness(8, 0, 8, 7), VerticalAlignment = VerticalAlignment.Bottom, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
         }
-        tile.Children.Add(new Border { CornerRadius = new CornerRadius(6), BorderBrush = Ui.Brush("GlassStrokeBrush"), BorderThickness = new Thickness(1), IsHitTestVisible = false });
         if (f.Kind != "audio")
         {
             tile.PointerEntered += (_, _) => tile.Opacity = 0.85;

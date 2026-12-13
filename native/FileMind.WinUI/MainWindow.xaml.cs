@@ -180,10 +180,10 @@ public sealed partial class MainWindow : Window
             byte a(double v) => (byte)(Math.Clamp(v, 0.05, 1) * 255);
             ThemeEngine.Apply(st, Root);
             _hoverLight = st.GlassHover;
-            LightCentre.Color = p.Dark ? Windows.UI.Color.FromArgb(220, 255, 255, 255)
-                : Windows.UI.Color.FromArgb(170, 54, 70, 104);
-            FaceCentre.Color = p.Dark ? Windows.UI.Color.FromArgb(39, 255, 255, 255)
-                : Windows.UI.Color.FromArgb(30, 50, 70, 110);
+            LightCentre.Color = p.Dark ? Windows.UI.Color.FromArgb(185, 255, 255, 255)
+                : Windows.UI.Color.FromArgb(145, 54, 70, 104);
+            FaceCentre.Color = p.Dark ? Windows.UI.Color.FromArgb(33, 255, 255, 255)
+                : Windows.UI.Color.FromArgb(25, 50, 70, 110);
             HideLight();
             RailCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.RailOpacity(st)), p.Rail.R, p.Rail.G, p.Rail.B));
             PanelCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.PanelOpacity(st)), p.Panel.R, p.Panel.G, p.Panel.B));
@@ -210,7 +210,7 @@ public sealed partial class MainWindow : Window
         _litControl.PointerExited -= LeaveLight;
         _litControl.Unloaded -= LightUnloaded;
         _litControl = null;
-        GlassLight.Visibility = Visibility.Collapsed;
+        GlassLight.Opacity = 0;
     }
 
     private void LeaveLight(object sender, PointerRoutedEventArgs e) => HideLight();
@@ -224,20 +224,22 @@ public sealed partial class MainWindow : Window
         var target = e.OriginalSource as DependencyObject;
         while (target != null && target != Shell &&
                target is not (Microsoft.UI.Xaml.Controls.Primitives.ButtonBase or NavigationViewItem
-                              or ToggleSwitch or Slider or GridViewItem or ComboBox))
+                              or ToggleSwitch or Slider or TextBox or ComboBox
+                              or Grid { Tag: "ViewerSwatch" } or Border { Name: "DetailsCard" }))
             target = VisualTreeHelper.GetParent(target);
-        if (target is not FrameworkElement control || control == Shell) { HideLight(); return; }
+        if (target is not FrameworkElement control || control == Shell || control is Slider) { HideLight(); return; }
         if (_litControl != control)
         {
             HideLight();
             _litControl = control;
             control.PointerExited += LeaveLight;
             control.Unloaded += LightUnloaded;
-            GlassLight.Visibility = Visibility.Visible;
+            GlassLight.CornerRadius = control is Control c ? c.CornerRadius : new CornerRadius(7);
+            GlassLight.Opacity = control is Border ? 0.55 : 1;
         }
         var local = e.GetCurrentPoint(control).Position;
-        LightOffset.X = point.Position.X - local.X;
-        LightOffset.Y = point.Position.Y - local.Y;
+        GlassLight.Translation = new System.Numerics.Vector3((float)(point.Position.X - local.X),
+            (float)(point.Position.Y - local.Y), 0);
         GlassLight.Width = control.ActualWidth;
         GlassLight.Height = control.ActualHeight;
         EdgeLight.Center = EdgeLight.GradientOrigin = local;
@@ -253,10 +255,10 @@ public sealed partial class MainWindow : Window
             var p = ThemeEngine.Find(st.Theme);
             ThemeEngine.Apply(st, Root);
             _hoverLight = st.GlassHover;
-            LightCentre.Color = p.Dark ? Windows.UI.Color.FromArgb(220, 255, 255, 255)
-                : Windows.UI.Color.FromArgb(170, 54, 70, 104);
-            FaceCentre.Color = p.Dark ? Windows.UI.Color.FromArgb(39, 255, 255, 255)
-                : Windows.UI.Color.FromArgb(30, 50, 70, 110);
+            LightCentre.Color = p.Dark ? Windows.UI.Color.FromArgb(185, 255, 255, 255)
+                : Windows.UI.Color.FromArgb(145, 54, 70, 104);
+            FaceCentre.Color = p.Dark ? Windows.UI.Color.FromArgb(33, 255, 255, 255)
+                : Windows.UI.Color.FromArgb(25, 50, 70, 110);
             HideLight();
             Pages.LibraryPage.Current?.ApplySurface();
             (ContentFrame.Content as Pages.ViewerPage)?.ApplySurface();
@@ -698,11 +700,11 @@ public sealed partial class MainWindow : Window
             var row = new Grid { ColumnSpacing = 8 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.Children.Add(new TextBlock { Text = label, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new TextBlock { Text = label, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center });
             var count = new TextBlock { Text = "", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)Application.Current.Resources["GlassTextTertiaryBrush"] };
             Grid.SetColumn(count, 1); row.Children.Add(count);
             _counts[key] = count;
-            var icon = new FontIcon { Glyph = glyphs[key], FontSize = 17, Foreground = (Brush)Application.Current.Resources["AccentBrush"] };
+            var icon = new FontIcon { Glyph = glyphs[key], FontSize = 16, Foreground = (Brush)Application.Current.Resources["AccentBrush"] };
             var item = new NavigationViewItem { Tag = key, Content = row, Icon = icon, MinHeight = 35, Height = 35 };
             if (key == "folders")
             {
@@ -834,7 +836,7 @@ public sealed partial class MainWindow : Window
                 };
                 t.Start();
             }
-            else if (!_devPageDone && dev is "viewer" or "viewer-video" or "viewer-trim" or "viewer-export")
+            else if (!_devPageDone && dev is "viewer" or "viewer-mov" or "viewer-video" or "viewer-trim" or "viewer-export")
             {
                 _devPageDone = true;
                 _ = OpenDevViewerAsync(dev != "viewer");
@@ -894,6 +896,13 @@ public sealed partial class MainWindow : Window
     {
         try
         {
+            if (Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") == "viewer-mov" &&
+                int.TryParse(Environment.GetEnvironmentVariable("FILEMIND_DEV_MOV_ID"), out var id))
+            {
+                var files = (await AppRuntime.Current.Api!.ResolveAsync([id])).Files;
+                if (files.Count > 0) OpenViewer(new Pages.ViewerRequest(files[0], files));
+                return;
+            }
             var page = await AppRuntime.Current.Api!.GetFilesAsync(new Core.FileQuery { Kind = video ? "video" : "all" }, 40, 0);
             if (page.Files.Count > 0) OpenViewer(new Pages.ViewerRequest(page.Files[0], page.Files));
         }

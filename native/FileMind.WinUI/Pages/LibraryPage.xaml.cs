@@ -199,13 +199,39 @@ public sealed partial class LibraryPage : Page
     }
 
     /// <summary>Makes a sidebar section foldable with a stock Expander: the heading becomes its header, everything under it the body. The choice is remembered.</summary>
-    private static void MakeCollapsible(StackPanel sec, string key)
+    private void MakeCollapsible(StackPanel sec, string key)
     {
         var body = new StackPanel { Spacing = sec.Spacing };
         while (sec.Children.Count > 1) { var c = sec.Children[1]; sec.Children.RemoveAt(1); body.Children.Add(c); }
         var header = (FrameworkElement)sec.Children[0];
         sec.Children.Clear();
         var none = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        if (key is "sources" or "palette")
+        {
+            var toggle = new Button
+            {
+                Content = header, HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left, MinHeight = 26,
+                Background = none, BorderThickness = new Thickness(0), Padding = new Thickness(0)
+            };
+            void Apply(bool folded)
+            {
+                body.Visibility = folded ? Visibility.Collapsed : Visibility.Visible;
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle,
+                    (folded ? "Expand " : "Collapse ") + ((TextBlock)header).Text);
+            }
+            Apply(IsFolded(key));
+            toggle.Click += (_, _) =>
+            {
+                var folded = body.Visibility == Visibility.Visible;
+                SetFolded(key, folded);
+                Apply(folded);
+                DispatcherQueue.TryEnqueue(() => FitSidebar(true));
+            };
+            sec.Children.Add(toggle);
+            sec.Children.Add(body);
+            return;
+        }
         var ex = new Expander
         {
             Header = header, Content = body, IsExpanded = !IsFolded(key),
@@ -255,12 +281,6 @@ public sealed partial class LibraryPage : Page
             MakeCollapsible(sec, key);
         Current = this;
         KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
-        foreach (var section in new[] { SecSources, QuickColours })
-        {
-            var expander = (Expander)section.Children[0];
-            expander.Expanding += (_, _) => DispatcherQueue.TryEnqueue(() => FitSidebar(true));
-            expander.Collapsed += (_, _) => DispatcherQueue.TryEnqueue(() => FitSidebar(true));
-        }
         SideScroll.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(() => FitSidebar(true));
         BuildFiltersFlyout();
         ApplySections();
@@ -1164,14 +1184,14 @@ public sealed partial class LibraryPage : Page
     }
 
     private int _sideRows = 3;
-    private int _extraPage = -1;
-    private (List<SourceEntry> Sources, string? Selected, int Rows, int Page)? _sourceView;
+    private bool _expandedSources;
+    private (List<SourceEntry> Sources, string? Selected, int Rows, bool Expanded)? _sourceView;
 
     /// <summary>The Sources chips: the sources in view, the active one first, six at first.</summary>
     private void BuildSourceChips()
     {
-        if (_sourceView == (_sources, _q.Source, _sideRows, _extraPage)) return;
-        _sourceView = (_sources, _q.Source, _sideRows, _extraPage);
+        if (_sourceView == (_sources, _q.Source, _sideRows, _expandedSources)) return;
+        _sourceView = (_sources, _q.Source, _sideRows, _expandedSources);
         SourceExtra.Children.Clear();
         SourceExtra.Visibility = Visibility.Collapsed;
         var srcAll = _sources.Where(x => x.Count > 0 || _q.Source == x.Key).OrderByDescending(x => x.Key == _q.Source).ThenByDescending(x => x.Count).ToList();
@@ -1180,41 +1200,28 @@ public sealed partial class LibraryPage : Page
             Chip(x.Label, _q.Source == x.Key, () => GoAsync(() => { _q.Source = _q.Source == x.Key ? null : x.Key; _q.Pattern = null; _title = ""; }), x.Color, x.Count, x.Label, compact: true)).ToList();
         if (srcAll.Count > srcShown.Count)
         {
-            var more = new HyperlinkButton { Content = _extraPage < 0 ? $"Show {srcAll.Count - srcShown.Count} more" : "Show less", FontSize = 12, Padding = new Thickness(4) };
-            void Expand(int page)
+            var more = new HyperlinkButton { Content = !_expandedSources ? $"Show {srcAll.Count - srcShown.Count} more" : "Show less", FontSize = 12, Padding = new Thickness(4) };
+            void Expand(bool expanded)
             {
-                _extraPage = page;
+                _expandedSources = expanded;
                 NameRows.Visibility = Visibility.Collapsed;
                 BuildSourceChips();
                 FitSidebar(true);
             }
-            more.Click += (_, _) => Expand(_extraPage < 0 ? 0 : -1);
-            if (_extraPage >= 0)
+            more.Click += (_, _) => Expand(!_expandedSources);
+            if (_expandedSources)
             {
-                int start = srcShown.Count + 6 * _extraPage;
-                if (start >= srcAll.Count) { _extraPage = 0; start = srcShown.Count; }
                 var extra = new WrapPanel { Columns = 2, Spacing = 6 };
-                foreach (var source in srcAll.Skip(start).Take(6))
+                foreach (var source in srcAll.Skip(srcShown.Count))
                     extra.Children.Add(Chip(source.Label, false, () => GoAsync(() =>
                     {
-                        _extraPage = -1;
+                        _expandedSources = false;
                         _q.Source = source.Key;
                         _q.Pattern = null;
                         _title = "";
                     }), source.Color, source.Count, source.Label, compact: true));
                 SourceExtra.Children.Add(extra);
                 SourceExtra.Visibility = Visibility.Visible;
-                if (srcAll.Count > srcShown.Count + 6)
-                {
-                    var row = new StackPanel { Orientation = Orientation.Horizontal };
-                    var prev = new HyperlinkButton { Content = "Previous", IsEnabled = _extraPage > 0 };
-                    var next = new HyperlinkButton { Content = "Next", IsEnabled = start + 6 < srcAll.Count };
-                    prev.Click += (_, _) => Expand(_extraPage - 1);
-                    next.Click += (_, _) => Expand(_extraPage + 1);
-                    row.Children.Add(prev);
-                    row.Children.Add(next);
-                    SourceExtra.Children.Add(row);
-                }
             }
             srcChips.Add(more);
         }
@@ -1230,6 +1237,13 @@ public sealed partial class LibraryPage : Page
         // Filters always retains the full palette, even on short displays.
         if (reset && _sideRows < 3) { _sideRows = 3; BuildSourceChips(); }
         QuickColours.Visibility = Visibility.Visible;
+        if (_expandedSources || NameRows.Visibility == Visibility.Visible)
+        {
+            // Only the overflow list can pan on short displays. Keep navigation fixed.
+            SectionStack.UpdateLayout();
+            var fixedHeight = SectionStack.ActualHeight - ExtraViewport.ActualHeight;
+            ExtraViewport.MaxHeight = Math.Max(64, SideScroll.ActualHeight - fixedHeight - 2);
+        }
         SectionStack.UpdateLayout();
         if (SectionStack.ActualHeight > SideScroll.ViewportHeight + 1)
             QuickColours.Visibility = Visibility.Collapsed;
@@ -1312,8 +1326,9 @@ public sealed partial class LibraryPage : Page
     private static readonly (string Key, string Hex)[] QuickHues =
     [
         ("red", "#E34D54"), ("orange", "#F48B41"), ("yellow", "#EBC342"),
-        ("green", "#43AF79"), ("blue", "#418AEA"), ("purple", "#9165DB"),
-        ("black", "#161719"), ("white", "#F7F7F4")
+        ("green", "#43AF79"), ("teal", "#1B9F97"), ("cyan", "#40C3E0"), ("blue", "#418AEA"), ("navy", "#243665"),
+        ("purple", "#9165DB"), ("magenta", "#CF3AAE"), ("pink", "#EF85AD"), ("brown", "#925939"),
+        ("white", "#F7F7F4"), ("grey", "#9A9FA9"), ("black", "#161719")
     ];
     private (string? Color, string? Near)? _lastPalette;
     private void BuildQuickColours()
@@ -1330,13 +1345,6 @@ public sealed partial class LibraryPage : Page
             buttons.Add(button);
         }
         buttons.Add((Button)CustomColourSwatch());
-        foreach (var b in buttons)
-        {
-            b.Width = double.NaN;
-            b.Height = 27;
-            b.HorizontalAlignment = HorizontalAlignment.Stretch;
-            b.CornerRadius = new CornerRadius(7);
-        }
         QuickDots.ItemsSource = buttons;
     }
 
@@ -1520,37 +1528,22 @@ public sealed partial class LibraryPage : Page
             FitSidebar(true);
             return;
         }
-        if (_extraPage >= 0) { _extraPage = -1; BuildSourceChips(); }
+        if (_expandedSources) { _expandedSources = false; BuildSourceChips(); }
         List<NameGroup> groups;
         try { groups = await Api.GetNameGroupsAsync(); }
         catch (Exception ex) { ShowToast(ex.Message); return; }
         if (groups.Count == 0) { ShowToast("No repeated file names found"); return; }
 
-        void Page(int start)
-        {
-            NameRows.Children.Clear();
-            foreach (var g in groups.Skip(start).Take(3))
+        NameRows.Children.Clear();
+        foreach (var g in groups)
                 NameRows.Children.Add(Chip(g.Pattern, _q.Pattern == g.Pattern, () => GoAsync(() =>
                 {
                     _q.Pattern = _q.Pattern == g.Pattern ? null : g.Pattern;
                     _q.Source = null;
                     _title = "";
                 }), count: g.Count, tooltip: string.Join(", ", g.Names), compact: true));
-            if (groups.Count > 3)
-            {
-                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-                var prev = new HyperlinkButton { Content = "Previous", IsEnabled = start > 0 };
-                var next = new HyperlinkButton { Content = "Next", IsEnabled = start + 3 < groups.Count };
-                prev.Click += (_, _) => Page(start - 3);
-                next.Click += (_, _) => Page(start + 3);
-                row.Children.Add(prev);
-                row.Children.Add(next);
-                NameRows.Children.Add(row);
-            }
-            NameRows.Visibility = Visibility.Visible;
-            FitSidebar(true);
-        }
-        Page(0);
+        NameRows.Visibility = Visibility.Visible;
+        FitSidebar(true);
     }
 
     // ------------------------------------------------------------------ refine

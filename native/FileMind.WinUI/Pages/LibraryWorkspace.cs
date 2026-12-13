@@ -57,7 +57,7 @@ public sealed partial class LibraryPage
         {
             await Task.Delay(2600);
             if (!IsLoaded) return;
-            if (page == "sources-open") { _extraPage = 0; BuildSourceChips(); FitSidebar(true); }
+            if (page == "sources-open") { _expandedSources = true; BuildSourceChips(); FitSidebar(true); }
             if (page == "name-groups") NameGroups_Click(this, new RoutedEventArgs());
             if (page == "documents") await GoAsync(() => _q.Kind = "doc");
             if (page == "history") await HistoryAsync();

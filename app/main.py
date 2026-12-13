@@ -1444,6 +1444,31 @@ def open_file(fid: int):
     return FileResponse(r["path"])
 
 
+def _mov_path(fid: int) -> Path:
+    row = db.conn().execute("SELECT path FROM files WHERE id=? AND kind='video'", (fid,)).fetchone()
+    if not row or Path(row["path"]).suffix.lower() != ".mov" or not os.path.isfile(row["path"]):
+        raise HTTPException(404, "Movie unavailable")
+    return Path(row["path"])
+
+
+@app.post("/api/mov/{fid}/preview")
+def prepare_mov(fid: int):
+    path = _mov_path(fid)
+    try:
+        sequences_mod.build_mov_preview(path)
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        raise HTTPException(422, "Could not prepare movie preview") from None
+    return {"ready": True}
+
+
+@app.get("/api/mov/{fid}/preview.mp4")
+def play_mov(fid: int):
+    preview = sequences_mod.mov_preview_path(_mov_path(fid))
+    if not preview.is_file():
+        raise HTTPException(404, "Movie preview unavailable")
+    return FileResponse(preview, media_type="video/mp4")
+
+
 @app.post("/api/sequence/{fid}/proxy")
 def sequence_proxy(fid: int):
     """Makes the preview video of a sequence (a minute at most for a long one) so it can be played."""
