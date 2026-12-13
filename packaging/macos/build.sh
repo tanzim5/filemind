@@ -14,7 +14,7 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$out/FileMind.iconset" -o "$app/Contents/Resources/FileMind.icns"
 uv python install 3.12 --install-dir "$out/runtime" --no-bin
-cp -R "$out"/runtime/cpython-3.12.*-macos-aarch64-none "$engine/python"
+cp -R "$out"/runtime/cpython-3.12.*-macos-aarch64-* "$engine/python"
 py="$engine/python/bin/python3.12"
 uv pip install --target "$engine/python/lib/python3.12/site-packages" --python "$py" -r packaging/macos/requirements.txt
 cp -R app "$engine/"
@@ -23,7 +23,7 @@ npm install --ignore-scripts --prefix "$out/media" @ffmpeg-installer/darwin-arm6
 for tool in ffmpeg ffprobe; do
   cp "$out/media/node_modules/@$tool-installer/darwin-arm64/$tool" "$engine/bin/"
   chmod +x "$engine/bin/$tool"
-  "$engine/bin/$tool" -version | head -1
+  "$engine/bin/$tool" -version | sed -n '1p'
 done
 export PYTHONDONTWRITEBYTECODE=1
 "$py" -I -B -c 'import mlx_vlm.models.embedding_gemma2, faster_whisper, fastapi, mlx.core as mx; print(mx.metal.is_available())'

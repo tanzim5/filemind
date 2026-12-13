@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   apple-silicon:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
@@ -24,6 +24,7 @@ jobs:
       - name: Test local MLX search and transcription
         run: |
           py="$ENGINE/python/bin/python3.12"
+          "$py" -B packaging/macos/check_startup.py "$ENGINE"
           "$py" -B packaging/smoke_test.py "$py" "$ENGINE/engine.py" --ffmpeg "$ENGINE/bin" --video-frames 2
       - uses: actions/upload-artifact@v4
         with:

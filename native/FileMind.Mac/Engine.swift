@@ -65,6 +65,7 @@ final class Engine {
         process.standardError = try FileHandle(forWritingTo: log)
         try process.run()
         child = process
+        try? pipe.fileHandleForWriting.close()
         for try await line in pipe.fileHandleForReading.bytes.lines {
             guard let number = Int(line), (1...65535).contains(number) else { continue }
             port = number
