@@ -31,8 +31,11 @@ class MoviePreviewTests(unittest.TestCase):
             self.assertEqual(original, movie.read_bytes())
             codec = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
                                              "stream=codec_name,pix_fmt", str(preview)])
-            self.assertIn(b"h264", codec)
-            self.assertIn(b"yuv420p", codec)
+            self.assertIn(b"codec_name=h264", codec.splitlines())
+            # FFprobe may report full-range MJPEG conversions with a j suffix.
+            self.assertRegex(codec, rb"(?m)^pix_fmt=yuvj?420p\r?$")
+            subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", str(preview),
+                            "-frames:v", "1", "-f", "null", "-"], check=True)
             with patch.object(subprocess, "run", side_effect=AssertionError("cache miss")):
                 self.assertEqual(sequences.build_mov_preview(movie), preview)
             movie.write_bytes(b"broken movie")
