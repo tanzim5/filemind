@@ -24,7 +24,9 @@ and sounds using Google's [EmbeddingGemma 2](https://huggingface.co/google/embed
 that runs on your own machine. Type what you remember ("red logo on black", "a man running at night") and it finds it.
 
 <p align="center"><img src="docs/library.png" alt="File Mind for Windows in Dark with the gallery and compact sidebar" width="100%"></p>
-*Windows development preview. Screenshots use a demo library of original illustrations. The downloadable release may differ.*
+**[Download File Mind 0.95.0 for Windows](https://github.com/tanzim5/filemind/releases/tag/v0.95.0)** · [What changed and how to update](docs/RELEASE-0.95.md)
+
+*Screenshots use a demo library of original illustrations.*
 
 ## Features
 
@@ -93,7 +95,9 @@ Press **Space** to preview a selected or hovered file and again to return. Hover
 
 Python and FFmpeg are bundled. Initial setup downloads the model and runtime. Local search works offline after setup.
 
-![Welcome screen with theme previews and a folder picker](docs/setup.png)
+| Light | Dark |
+|---|---|
+| ![Light welcome screen and folder picker](docs/setup.png) | ![Dark welcome screen and theme choices](docs/welcome-dark.png) |
 
 1. Choose a theme on the welcome screen. You can change it later in **Settings → Appearance**.
 2. Select **Choose a folder** and pick a folder you want to search. File Mind includes its subfolders. Your originals stay in place.
@@ -113,12 +117,12 @@ Python and FFmpeg are bundled. Initial setup downloads the model and runtime. Lo
 <summary><b>Windows steps</b></summary>
 
 1. Run `FileMind-x64.msi` (or unzip the portable zip anywhere and double-click **`FileMind.exe`**).
-2. Windows may show "Windows protected your PC" because the app isn't code-signed: click **More info → Run anyway**.
+2. The builds are unsigned. Compare the download with its published SHA-256 before running it. See [verification and updates](docs/RELEASE-0.95.md).
 3. While it reads your files, the banner shows what it runs on (for example *on NVIDIA GeForce RTX 3060 (CUDA)* or *on CPU*). To watch the card work, open Task Manager → Performance → your NVIDIA GPU and switch a graph from *3D* to *Cuda*.
 
 **Requirements:** Windows 10/11 (64-bit), about 8 GB RAM. No graphics card needed. Searching is instant; reading a new library is a one-time job of a few seconds per photo (more for videos), you can keep using the app meanwhile, and it resumes where it left off.
 
-**Uninstall:** quit File Mind from its notification-area icon and delete the folder. If your NVIDIA card can't be used, it quietly runs on the CPU.
+**Uninstall:** Quit File Mind. For the MSI, use Windows Settings → Apps. For a portable copy, remove the extracted application folder after saving any personal files there.
 
 
 </details>

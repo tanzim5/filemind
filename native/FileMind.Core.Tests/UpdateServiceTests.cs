@@ -94,4 +94,45 @@ public class UpdateServiceTests
         Assert.Contains("param($ProcId, $Msi, $Launch, $Exe)", UpdateService.MsiScript);
         Assert.Contains("if ($Launch -eq '1')", UpdateService.MsiScript);
     }
+
+    private sealed class AssetHandler : HttpMessageHandler
+    {
+        public static readonly string Digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("asset"u8));
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+            Task.FromResult(new HttpResponseMessage { Content = new StringContent(
+                request.RequestUri!.AbsolutePath.EndsWith(".sha256") ? Digest + "\n" : "asset") });
+    }
+
+    [Fact]
+    public async Task StableAssetsVerifyBothFormatsAndRejectCorruption()
+    {
+        var release = JsonSerializer.SerializeToElement(new {
+            tag_name = "v0.95.0", assets = new object[] {
+                new { name = "FileMind-x64.msi", browser_download_url = "https://example.test/msi" },
+                new { name = "FileMind-x64.msi.sha256", browser_download_url = "https://example.test/msi.sha256" },
+                new { name = "FileMind-Windows.zip", browser_download_url = "https://example.test/zip", digest = "sha256:" + AssetHandler.Digest }
+            }
+        });
+        Assert.Null(UpdateService.Parse(release, "0.95.0"));
+        var info = Assert.IsType<UpdateInfo>(UpdateService.Parse(release, "0.9.0"));
+        using var http = new HttpClient(new AssetHandler());
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var msi = await UpdateService.DownloadMsiAsync(http, info, dir.FullName, null, default);
+            var zip = await UpdateService.DownloadAsync(http, info, dir.FullName, null, default);
+            Assert.NotEqual(Path.GetDirectoryName(msi), Path.GetDirectoryName(zip));
+            await Assert.ThrowsAsync<InvalidDataException>(() => UpdateService.DownloadAsync(http,
+                info with { Sha256 = new string('0', 64) }, dir.FullName, null, default));
+            Assert.Equal("asset", File.ReadAllText(zip));
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData("v0.95.0", true, false)]
+    [InlineData("v0.95.0", false, true)]
+    [InlineData("v0.95.0-rc", false, false)]
+    public void IgnoreUnpublishedVersions(string tag, bool draft, bool prerelease) =>
+        Assert.Null(UpdateService.Parse(JsonSerializer.SerializeToElement(new { tag_name = tag, draft, prerelease }), "0.18.0"));
 }
