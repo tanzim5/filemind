@@ -26,7 +26,7 @@ struct Scope: Hashable {
     @Published var roots: [Root] = []
     @Published var assets: [Asset] = []
     @Published var folders: [Folder] = []
-    @Published var groups: [Group] = []
+    @Published var groups: [DiscoveryGroup] = []
     @Published var spaces: [Space] = []
     @Published var matches: Matches?
     @Published var query = ""

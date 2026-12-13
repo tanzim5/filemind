@@ -19,13 +19,13 @@ struct Folder: Decodable, Identifiable {
 struct Root: Decodable, Identifiable { let id, indexed, errors: Int; let path: String }
 struct Sample: Decodable { let id: Int }
 struct Space: Decodable, Identifiable { let id, count: Int; let name: String; let smart: Bool; let cover: [Sample] }
-struct Group: Decodable, Identifiable {
+struct DiscoveryGroup: Decodable, Identifiable {
     let key, title: String
     let count: Int
     let sample: [Sample]
     var id: String { key }
 }
-struct Discover: Decodable { let groups: [Group]; let building: Bool }
+struct Discover: Decodable { let groups: [DiscoveryGroup]; let building: Bool }
 struct Matches: Decodable { let exact, visual: [[Asset]] }
 struct Model: Decodable { let ready, running: Bool; let done, total: Double; let error, device: String? }
 struct Status: Decodable { let running: Bool; let done, total, errors: Int; let phase, message: String }
