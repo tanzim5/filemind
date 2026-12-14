@@ -299,7 +299,7 @@ public sealed partial class SettingsPage : Page
             col.Children.Add(Label(p.Name, selected));
             var btn = new Button { Content = col, Padding = new Thickness(0), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
             AutomationProperties.SetName(btn, p.Name + " theme");
-            btn.Click += (_, _) => { St.Theme = p.Key; if (p.Key == "amoled") GlassSwitch.IsOn = false; Save(); App.Window?.ApplyGlass(); BuildThemes(); BuildSurfaces(); BuildAccents(); };
+            btn.Click += (_, _) => { St.Theme = p.Key; Save(); App.Window?.ApplyGlass(); BuildThemes(); BuildSurfaces(); BuildAccents(); };
             ThemeChips.Children.Add(btn);
         }
     }
@@ -490,10 +490,12 @@ public sealed partial class SettingsPage : Page
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
         var d = new AppSettings();
+        St.Glass = d.Glass;
         St.Theme = d.Theme; St.Surface = d.Surface; St.Accent = d.Accent; St.Transparency = d.Transparency;
         St.Layout = d.Layout; St.TileSize = d.TileSize; St.TileGap = d.TileGap; St.ShowNames = d.ShowNames; St.Volume = d.Volume; St.SimilarFiles = d.SimilarFiles;
         Save();
         _ready = false;
+        GlassSwitch.IsOn = St.Glass;
         CacheBudget.SelectedIndex = St.ThumbnailMB switch { 64 => 0, 256 => 2, 512 => 3, _ => 1 };
         GlassSlider.Value = St.Transparency * 100;
         SizeSlider.Value = St.TileSize; GapSlider.Value = St.TileGap; NamesSwitch.IsOn = St.ShowNames; VolumeSlider.Value = St.Volume * 100;
