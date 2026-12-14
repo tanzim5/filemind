@@ -37,6 +37,7 @@ public static class Updater
     /// closed; there is one small toast per version and no dialog.</summary>
     public static void StartBackground()
     {
+        if (Mode == InstallMode.Store) return;
         _ = RunOnceAsync(TimeSpan.FromSeconds(20));
         _timer = new DispatcherTimer { Interval = TimeSpan.FromHours(12) };
         _timer.Tick += (_, _) => _ = RunOnceAsync(TimeSpan.Zero);

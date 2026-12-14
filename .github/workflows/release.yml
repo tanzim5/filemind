@@ -59,6 +59,18 @@ jobs:
           Copy-Item -Recurse dist/engine/FileMind dist/app/FileMind/engine
           Compress-Archive -Path dist/app/FileMind -DestinationPath dist/FileMind-Windows.zip
 
+      - name: Validate test MSIX (manual builds only)
+        if: github.event_name == 'workflow_dispatch' && inputs.release_tag == ''
+        run: python packaging/build_store.py --test
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.release_tag == ''
+        with:
+          name: FileMind-Store-unsigned-test
+          path: dist/FileMind-test.msix
+          if-no-files-found: error
+          compression-level: 0
+
       - name: Build the installer (x64 MSI, per-user, updates itself)
         shell: pwsh
         run: |

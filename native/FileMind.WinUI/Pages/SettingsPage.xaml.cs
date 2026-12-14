@@ -139,15 +139,15 @@ public sealed partial class SettingsPage : Page
 
     private static readonly (string Head, string Text)[] PrivacyParts =
     [
-        ("", "File Mind runs on your PC. Your files, their previews, the search index, your searches and what you say to voice search stay on this computer. They are never uploaded."),
-        ("", "There are no accounts, no analytics, no telemetry and no ads. File Mind does not collect or send information about you or about how you use it."),
+        ("", "File Mind indexes and searches your files on this PC. Whisper processes voice locally. Optional Windows speech may send audio to Microsoft."),
+        ("", "There are no accounts, no analytics, no telemetry and no ads. File paths and searches can remain in local settings and their backup. Use the search bar history menu to clear recent activity."),
         ("When File Mind uses the internet", ""),
         ("AI models, once.", "On first run File Mind downloads the AI model it searches with from Hugging Face (huggingface.co). The first time you use voice search with Whisper, or ask what is said in a video or sound, it downloads that model from Hugging Face too. The Windows build also downloads the PyTorch runtime from PyTorch's download server (download.pytorch.org); choosing the NVIDIA engine downloads the GPU version. These are file downloads: nothing about your files is sent."),
-        ("Updates.", "File Mind asks GitHub (api.github.com) for the latest release shortly after start-up and then every 12 hours, and downloads new versions from GitHub Releases. You can turn this off in Settings > Updates; \"Check for updates\" then only runs when you press it. If File Mind was installed with winget, updating runs winget."),
+        ("Updates.", "MSI and portable copies can check GitHub for updates every 12 hours. Turn this off in Settings > Updates to check manually. WindowsApps copies use the Store. WinGet-managed portable copies can use WinGet."),
         ("Windows speech, only if you choose it.", "Voice search uses Whisper, on this PC, unless you pick Windows speech in Settings. With Windows speech, Windows' own speech service handles your voice and may send the audio to Microsoft, under Microsoft's privacy statement."),
         ("", "Each download sends what any web request sends (such as your IP address) to that service, under its own privacy policy."),
         ("Contact", "Open an issue on GitHub: https://github.com/tanzim5/filemind/issues"),
-        ("", "Last updated: 6 December 2026"),
+        ("", "Last updated: 14 December 2026"),
     ];
 
     private void BuildPrivacy()
