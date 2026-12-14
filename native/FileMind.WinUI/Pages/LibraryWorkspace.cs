@@ -286,19 +286,111 @@ public sealed partial class LibraryPage
         catch (Exception ex) { App.Log("history", ex, ex.Message); ShowToast(ex.Message); }
     }
 
+    private Border? _historyList;
+    private UIElement? _historyRoot;
+
+    private void CloseHistory()
+    {
+        if (_historyList == null) return;
+        Host.Children.Remove(_historyList);
+        _historyList = null;
+        _historyRoot?.RemoveHandler(UIElement.PointerPressedEvent, new PointerEventHandler(HistoryOutside));
+        _historyRoot = null;
+        SearchPill.SizeChanged -= PositionHistory;
+        Host.SizeChanged -= PositionHistory;
+    }
+
+    private void HistoryOutside(object sender, PointerRoutedEventArgs e)
+    {
+        for (var node = e.OriginalSource as DependencyObject; node != null; node = VisualTreeHelper.GetParent(node))
+            if (node == _historyList || node == SearchPill) return;
+        CloseHistory();
+    }
+
+    private void PositionHistory(object? sender, object? args)
+    {
+        if (_historyList is not { } panel || !SearchPill.IsLoaded) return;
+        var pos = SearchPill.TransformToVisual(Host).TransformPoint(new Windows.Foundation.Point(0, SearchPill.ActualHeight));
+        var top = Math.Max(54, pos.Y + 5);
+        panel.Margin = new Thickness(Math.Max(0, pos.X), top, 0, 0);
+        panel.Width = Math.Max(0, SearchPill.ActualWidth);
+        panel.MaxHeight = Math.Clamp(Host.ActualHeight - top - 16, 0, 380);
+    }
+
     private async Task ShowHistoryAsync()
     {
-        var root = App.Window!.Content.XamlRoot;
-        var recent = _recentFiles.Count == 0 ? new List<FileItem>() : (await Api.ResolvePathsAsync(_recentFiles)).Files.ToList();
-        var list = new StackPanel { Spacing = 6 };
-        string? query = null;
-        FileItem? file = null;
-        Action close = () => { };
+        if (_historyList != null) { CloseHistory(); return; }
+        if (!IsLoaded || !SearchPill.IsLoaded) return;
+        var recent = new List<FileItem>();
+        var list = new StackPanel { Spacing = 2 };
+        var panel = new Border
+        {
+            Background = Ui.Brush(ThemeEngine.Liquid ? "OverlayBrush" : "SurfaceBrush"),
+            BorderBrush = Ui.Brush("DividerBrush"), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8), HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top, Padding = new Thickness(6),
+            Child = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }
+        };
+        _historyList = panel;
+        Canvas.SetZIndex(panel, 500);
+        Host.Children.Add(panel);
+        _historyRoot = (UIElement)XamlRoot.Content;
+        _historyRoot.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(HistoryOutside), true);
+        SearchPill.SizeChanged += PositionHistory;
+        Host.SizeChanged += PositionHistory;
+        PositionHistory(null, null);
+
+        Button Entry(string text, Action action)
+        {
+            var button = RowButton(text, action);
+            button.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            button.BorderThickness = new Thickness(0);
+            button.Padding = new Thickness(10, 4, 10, 4);
+            button.Height = 32;
+            return button;
+        }
+        void Heading(string text) => list.Children.Add(new TextBlock
+        {
+            Text = text, FontSize = 12, Foreground = Ui.Brush("GlassTextSecondaryBrush"),
+            Margin = new Thickness(10, 6, 0, 3)
+        });
         void Refresh()
         {
             list.Children.Clear();
-            if (recent.Count + _recentQueries.Count + Settings.FolderVisits.Count > 0)
-                list.Children.Add(RowButton("Clear history and folder counts", () =>
+            Heading("Search history");
+            var pinned = Settings.PinnedQueries;
+            foreach (var text in pinned.Concat(_recentQueries).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var row = new Grid { ColumnSpacing = 4 };
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.Children.Add(Entry(text, () =>
+                {
+                    CloseHistory();
+                    SearchBox.Text = "";
+                    App.Window?.GoLibrary(new LibraryState(new FileQuery { Sort = _q.Sort }, [(text, text)], 0, "", null, ""));
+                }));
+                bool saved = pinned.Contains(text);
+                var pin = Entry(saved ? "Unpin" : "Pin", () =>
+                {
+                    if (saved) pinned.Remove(text); else pinned.Add(text);
+                    FlushHistory(null, EventArgs.Empty);
+                    Refresh();
+                });
+                Grid.SetColumn(pin, 1);
+                row.Children.Add(pin);
+                list.Children.Add(row);
+            }
+            if (_recentQueries.Count + pinned.Count == 0) Heading("Your searches will appear here.");
+            if (recent.Count > 0) Heading("Recently opened");
+            foreach (var file in recent)
+            {
+                var row = Entry(file.Name, () => _ = OpenRecentAsync(file));
+                ToolTipService.SetToolTip(row, file.Path);
+                list.Children.Add(row);
+            }
+            if (_recentFiles.Count + _recentQueries.Count + Settings.FolderVisits.Count > 0)
+                list.Children.Add(Entry("Clear history and folder counts", () =>
                 {
                     recent.Clear();
                     _recentFiles.Clear();
@@ -307,43 +399,26 @@ public sealed partial class LibraryPage
                     FlushHistory(null, EventArgs.Empty);
                     Refresh();
                 }));
-            list.Children.Add(Dialogs.Text("Recent searches · pinned first"));
-            foreach (var text in Settings.PinnedQueries.Concat(_recentQueries).Distinct(StringComparer.OrdinalIgnoreCase))
-            {
-                var row = new Grid { ColumnSpacing = 8 };
-                row.ColumnDefinitions.Add(new ColumnDefinition());
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.Children.Add(RowButton(text, () => { query = text; close(); }));
-                bool pinned = Settings.PinnedQueries.Contains(text);
-                var pin = RowButton(pinned ? "Unpin" : "Pin", () =>
-                {
-                    if (pinned) Settings.PinnedQueries.Remove(text); else Settings.PinnedQueries.Add(text);
-                    Settings.Save(AppRuntime.Current.Paths);
-                    Refresh();
-                });
-                Grid.SetColumn(pin, 1);
-                row.Children.Add(pin);
-                list.Children.Add(row);
-            }
-            list.Children.Add(Dialogs.Text("Recently opened"));
-            if (_recentQueries.Count + Settings.PinnedQueries.Count == 0) list.Children.Insert(list.Children.Count - 1, Dialogs.Text("Search the Library to see queries here."));
-            if (recent.Count == 0) list.Children.Add(Dialogs.Text("Open a file to see it here."));
-            foreach (var f in recent)
-            {
-                var row = RowButton(f.Name, () => { file = f; close(); });
-                ToolTipService.SetToolTip(row, f.Path);
-                list.Children.Add(row);
-            }
-
         }
         Refresh();
-        await Dialogs.ShowAsync(root, "History", list, null, "Done", width: 560, gotClose: c => close = c);
-        if (query != null)
+        if (_recentFiles.Count == 0) return;
+        async Task OpenRecentAsync(FileItem file)
         {
-            App.Window?.GoLibrary(new LibraryState(new FileQuery { Sort = _q.Sort }, [(query, query)], 0, "", null, ""));
+            CloseHistory();
+            try
+            {
+                var result = await Api.ResolveAsync([file.Id]);
+                if (!IsLoaded) return;
+                if (result.Files.FirstOrDefault() is { } current && current.Path == file.Path)
+                    App.Window?.OpenViewer(new ViewerRequest(current, [current]));
+                else ShowToast("This file is no longer indexed.");
+            }
+            catch (Exception ex) { if (IsLoaded) ShowToast(ex.Message); }
         }
-        if (file != null && (await Api.ResolveAsync([file.Id])).Files.FirstOrDefault() is { } current && current.Path == file.Path)
-            App.Window?.OpenViewer(new ViewerRequest(current, [current]));
+        var files = await Api.ResolvePathsAsync(_recentFiles.ToList());
+        if (_historyList != panel || _recentFiles.Count == 0) return;
+        recent.AddRange(files.Files);
+        Refresh();
     }
 
     private async Task TranscriptsAsync()

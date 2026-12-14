@@ -24,7 +24,7 @@ and sounds using Google's [EmbeddingGemma 2](https://huggingface.co/google/embed
 that runs on your own machine. Type what you remember ("red logo on black", "a man running at night") and it finds it.
 
 <p align="center"><img src="docs/library.png" alt="File Mind for Windows in Dark with the gallery and compact sidebar" width="100%"></p>
-**[Download File Mind 0.95.0 for Windows](https://github.com/tanzim5/filemind/releases/tag/v0.95.0)** · [What changed and how to update](docs/RELEASE-0.95.md)
+**[Download File Mind 0.96.0 for Windows](https://github.com/tanzim5/filemind/releases/tag/v0.96.0)** · [What changed and how to update](docs/RELEASE-0.96.md)
 
 *Screenshots use a demo library of original illustrations.*
 
@@ -93,6 +93,11 @@ Press **Space** to preview a selected or hovered file and again to return. Hover
 
 ## Get started
 
+**Apple Silicon preview** · [Download the macOS 15+ DMG](https://github.com/tanzim5/filemind/releases/download/v0.96.0/FileMind-AppleSilicon.dmg) · [Setup and limitations](https://github.com/tanzim5/filemind/blob/feature/macos-native/native/FileMind.Mac/README.md)
+
+The native Mac preview uses MLX on M-series chips. It is ad hoc signed and not notarized. Gatekeeper may prevent launch.
+
+
 Python and FFmpeg are bundled. Initial setup downloads the model and runtime. Local search works offline after setup.
 
 | Light | Dark |
@@ -117,7 +122,7 @@ Python and FFmpeg are bundled. Initial setup downloads the model and runtime. Lo
 <summary><b>Windows steps</b></summary>
 
 1. Run `FileMind-x64.msi` (or unzip the portable zip anywhere and double-click **`FileMind.exe`**).
-2. The builds are unsigned. Compare the download with its published SHA-256 before running it. See [verification and updates](docs/RELEASE-0.95.md).
+2. The builds are unsigned. Compare the download with its published SHA-256 before running it. See [verification and updates](docs/RELEASE-0.96.md).
 3. While it reads your files, the banner shows what it runs on (for example *on NVIDIA GeForce RTX 3060 (CUDA)* or *on CPU*). To watch the card work, open Task Manager → Performance → your NVIDIA GPU and switch a graph from *3D* to *Cuda*.
 
 **Requirements:** Windows 10/11 (64-bit), about 8 GB RAM. No graphics card needed. Searching is instant; reading a new library is a one-time job of a few seconds per photo (more for videos), you can keep using the app meanwhile, and it resumes where it left off.
