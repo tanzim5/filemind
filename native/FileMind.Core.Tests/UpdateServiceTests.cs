@@ -46,6 +46,17 @@ public class UpdateServiceTests
     [InlineData(@"D:\Tools\FileMind", InstallMode.Zip)]
     public void KnowsHowItWasInstalled(string dir, InstallMode mode) => Assert.Equal(mode, UpdateService.DetectMode(dir));
 
+    [Fact] public void StoreMarkerDisablesExternalUpdatesOutsideWindowsApps()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            File.WriteAllText(Path.Combine(dir.FullName, "store-channel.txt"), "Store");
+            Assert.Equal(InstallMode.Store, UpdateService.DetectMode(dir.FullName));
+        }
+        finally { dir.Delete(true); }
+    }
+
     [Fact] public void ReadsTheLatestReleaseAndItsChecksum()
     {
         var json = """

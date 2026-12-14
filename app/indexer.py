@@ -101,16 +101,16 @@ def _register_sequence(c, root_id: int, info: dict, seen: set) -> bool:
                 width, height = im.size
         except Exception:
             pass
-    row = c.execute("SELECT id, seq_json FROM files WHERE path=?", (first,)).fetchone()
+    row = c.execute("SELECT id, seq_json, fps FROM files WHERE path=?", (first,)).fetchone()
     if row is None:
         c.execute("INSERT INTO files(root_id,path,name,ext,kind,size,mtime,status,width,height,duration,fps,codec,seq_json) "
                   "VALUES(?,?,?,?,'video',?,?,'pending',?,?,?,?,'sequence',?)",
                   (root_id, first, name, info["ext"].lower(), size, mtime, width, height,
-                   info["count"] / sequences.DEFAULT_FPS, sequences.DEFAULT_FPS, text))
+                   sequences.span(info) / sequences.DEFAULT_FPS, sequences.DEFAULT_FPS, text))
     elif row["seq_json"] != text:
         c.execute("UPDATE files SET kind='video', name=?, ext=?, size=?, mtime=?, status='pending', vec=NULL, width=?, height=?, "
                   "duration=?, fps=COALESCE(NULLIF(fps, 0), ?), codec='sequence', seq_json=? WHERE id=?",
-                  (name, info["ext"].lower(), size, mtime, width, height, info["count"] / sequences.DEFAULT_FPS,
+                  (name, info["ext"].lower(), size, mtime, width, height, sequences.span(info) / (row["fps"] or sequences.DEFAULT_FPS),
                    sequences.DEFAULT_FPS, text, row["id"]))
     seen.add(first)
     return True

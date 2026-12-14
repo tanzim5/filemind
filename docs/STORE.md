@@ -6,8 +6,16 @@
 
 - The [versioned MSI](https://github.com/tanzim5/filemind/releases/download/v0.95.0/FileMind-x64.msi) and ZIP matched their GitHub digests. Windows reported the MSI as NotSigned. Both FileMind.exe files lack embedded signatures. Across the matching portable payload, 347 of 674 inspected EXE, DLL and PYD files lacked an embedded certificate. Presence alone does not establish trust.
 - The WiX project embeds its payload and targets a per-user install. Silent installation, upgrades and removal still need clean-machine tests.
-- The WinUI project currently targets unpackaged Windows x64. There is no Store MSIX to certify. Confirm the actual minimum Windows build with all bundled runtimes before advertising it.
+- The WinUI project currently targets unpackaged Windows x64. A separate local test MSIX can be generated. No production identity or certification result is included. Confirm the actual minimum Windows build with all bundled runtimes before advertising it.
 - Four PNG files in docs (library, selection, setup and welcome-dark) measure 1386 × 893. They clear the [MSIX desktop screenshot minimum](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/screenshots-and-images). Review final screenshots for rights, legibility, private paths and accurate UI. Export separate logo assets for the selected route.
+
+## Build and verify the Windows package
+
+After the Windows workflow stages the native publish and its engine under `dist/app/FileMind`, run `python packaging/build_store.py --test` from the repository root on Windows with Pillow and the Windows 10/11 SDK installed. This creates `dist/FileMind-test.msix` with a disposable identity. MakeAppx validates the manifest and the script checks required payload files and ZIP integrity. It leaves the MSI and portable builds unchanged.
+
+For a submission candidate replace `--test` with `--name "IDENTITY_NAME" --publisher "CN=PUBLISHER_ID" --display "PUBLISHER_DISPLAY_NAME"`. Use exact Partner Center identity values. The output is `dist/FileMind-store.msix`. Both outputs are unsigned. Never submit the test identity. Use a matching development certificate only for local installation on a test machine.
+
+The [Store package version](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/package-version-numbering?pivots=store-installer-msix) adds one to the product major and reserves the fourth component for Microsoft. Product 0.95.0 maps to 1.95.0.0. Increment the product version for each new submission. The package includes a Store channel marker that disables external update checks independently of installation path.
 
 ## Recommended route — Store MSIX
 

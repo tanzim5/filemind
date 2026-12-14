@@ -41,7 +41,7 @@ public static class UpdateService
     public static InstallMode DetectMode(string appDir)
     {
         var p = appDir.Replace('/', '\\');
-        if (p.Contains("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase)) return InstallMode.Store;
+        if (File.Exists(Path.Combine(appDir, "store-channel.txt")) || p.Contains("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase)) return InstallMode.Store;
         if (p.Contains("\\Microsoft\\WinGet\\", StringComparison.OrdinalIgnoreCase)) return InstallMode.Winget;
         if (File.Exists(Path.Combine(appDir, MsiMarker))) return InstallMode.Msi;
         return InstallMode.Zip;

@@ -94,7 +94,8 @@ def main():
         "File Mind bundles:\n"
         "- FFmpeg (ffmpeg.exe, ffprobe.exe), https://ffmpeg.org — licensed under the GNU LGPL/GPL (run `ffmpeg -L` for this build); source at https://ffmpeg.org/download.html\n"
         "- Python and the open-source packages listed in the File Mind repository (Transformers Apache-2.0, ...)\n"
-        "The EmbeddingGemma 2 model, downloaded on first run, is Apache-2.0.\n"
+        "- PyMuPDF (AGPL-3.0 or commercial licence), https://pymupdf.readthedocs.io/en/latest/about.html\n"
+        "The downloaded model is subject to the terms at https://huggingface.co/google/embeddinggemma-2.\n"
         "PyTorch, downloaded on first run from pytorch.org, is BSD-licensed; its CUDA build includes NVIDIA CUDA "
         "libraries under the NVIDIA CUDA EULA.\n", encoding="utf-8")
     if not a.no_zip:
