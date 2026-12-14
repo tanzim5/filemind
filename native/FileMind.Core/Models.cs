@@ -115,7 +115,18 @@ public sealed class SequenceInfo
     [JsonPropertyName("pattern")] public string Pattern { get; set; } = "";
     [JsonPropertyName("fps")] public double Fps { get; set; } = 24;
     [JsonPropertyName("dir")] public string Dir { get; set; } = "";
-    public string Summary => $"{Pattern} · frames {First}–{Last}" + (Missing > 0 ? $" ({Missing:N0} missing)" : "");
+    [JsonPropertyName("missing_frames")] public int[] MissingFrames { get; set; } = [];
+    public int Span => Last - First + 1;
+    public string Summary => $"{Pattern} · frames {First}–{Last}" + (Missing > 0 ? $" ({Missing:N0} missing)" : "")
+        + (MissingFrames.Length == 0 ? "" : $" · Missing frames {string.Join(", ", MissingFrames)}" + (Missing > MissingFrames.Length ? "…" : ""));
+
+    public static string DeleteWarning(IEnumerable<FileItem> items)
+    {
+        var sequences = items.Where(x => x.Seq != null).ToList();
+        if (sequences.Count == 0) return "The selected files will go to the Recycle Bin.";
+        var frames = sequences.Sum(x => (long)x.Seq!.Count);
+        return $"This sends every original frame of the selected sequences to the Recycle Bin ({frames:N0} frames across {sequences.Count:N0} sequences), along with any other selected files.";
+    }
 }
 
 /// <summary>The seven colour labels, as macOS has them.</summary>

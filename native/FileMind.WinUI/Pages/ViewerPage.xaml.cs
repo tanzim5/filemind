@@ -114,7 +114,7 @@ public sealed partial class ViewerPage : Page
                     var m = new ToggleMenuFlyoutItem { Text = $"{fps:0.###} fps", IsChecked = Math.Abs((_item.Fps ?? 24) - fps) < 0.01 };
                     m.Click += async (_, _) =>
                     {
-                        try { await Api.SetSequenceFpsAsync(id, fps); _item.Fps = fps; _item.Duration = _item.Seq.Count / fps; Teardown(); MediaHost.Children.Clear(); _ = BuildSequenceAsync(); }
+                        try { await Api.SetSequenceFpsAsync(id, fps); _item.Fps = fps; _item.Duration = _item.Seq.Span / fps; Teardown(); MediaHost.Children.Clear(); _ = BuildSequenceAsync(); }
                         catch (Exception ex) { App.Log("viewer-sequence", ex, ex.Message); }
                     };
                     speed.Items.Add(m);
@@ -1858,9 +1858,9 @@ public sealed partial class ViewerPage : Page
             menu.Items.Add(sub);
         }
         menu.Items.Add(new MenuFlyoutSeparator());
-        Item(many ? $"Delete {picked.Count:N0} files" : "Delete", "\uE74D", async () =>
+        Item(many ? $"Delete {picked.Count:N0} items" : "Delete", "\uE74D", async () =>
         {
-            if (!await Dialogs.ShowAsync(XamlRoot, $"Delete {picked.Count:N0} file{(picked.Count == 1 ? "" : "s")}?", Dialogs.Text("They go to the Recycle Bin, so you can still get them back."), "Delete", "Cancel", enterConfirms: false)) return;
+            if (!await Dialogs.ShowAsync(XamlRoot, $"Delete {picked.Count:N0} item{(picked.Count == 1 ? "" : "s")}?", Dialogs.Text(SequenceInfo.DeleteWarning(picked)), "Delete", "Cancel", enterConfirms: false)) return;
             try
             {
                 await Api.FileActionAsync("delete", ids);

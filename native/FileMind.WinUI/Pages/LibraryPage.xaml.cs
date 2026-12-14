@@ -2365,7 +2365,8 @@ public sealed partial class LibraryPage : Page
     private async Task DeleteIdsAsync(List<int> ids)
     {
         if (ids.Count == 0) return;
-        if (!await AskAsync($"Delete {ids.Count:N0} file{(ids.Count == 1 ? "" : "s")}?", "They go to the Recycle Bin, so you can still get them back.", "Delete")) return;
+        var targets = ids.ToHashSet();
+        if (!await AskAsync($"Delete {ids.Count:N0} item{(ids.Count == 1 ? "" : "s")}?", SequenceInfo.DeleteWarning(_tiles.Where(t => targets.Contains(t.Item.Id)).Select(t => t.Item)), "Delete")) return;
         try
         {
             await Api.FileActionAsync("delete", ids);

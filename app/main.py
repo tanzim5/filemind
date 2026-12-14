@@ -129,6 +129,7 @@ def _file_dict(r, score=None):
     d["label"] = _file_labels().get(r["id"])
     if "seq_json" in r.keys() and r["seq_json"] and (info := sequences_mod.load(r["seq_json"])):
         d["seq"] = sequences_mod.brief(info, r["fps"] if "fps" in r.keys() else None)
+        d["duration"] = sequences_mod.span(info) / d["seq"]["fps"]
     if score is not None:
         d["score"] = round(float(score), 4)
     return d
@@ -1548,7 +1549,7 @@ def sequence_fps(fid: int, body: dict = Body(...)):
     info = sequences_mod.load(r["seq_json"]) if r else None
     if not info:
         raise HTTPException(404, "That is not an image sequence.")
-    c.execute("UPDATE files SET fps=?, duration=? WHERE id=?", (fps, info["count"] / fps, fid))
+    c.execute("UPDATE files SET fps=?, duration=? WHERE id=?", (fps, sequences_mod.span(info) / fps, fid))
     c.commit()
     return {"fps": fps}
 
