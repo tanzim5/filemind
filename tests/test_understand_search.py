@@ -64,6 +64,47 @@ class SoftHintSearchTests(unittest.TestCase):
         patch.object(main.embedder, "embed_query", lambda text: vec).start()
         self.addCleanup(patch.stopall)
 
+    def test_rare_kind_and_root_outside_global_shortlist(self):
+        import numpy as np
+        from unittest.mock import patch
+        c = db.conn()
+        c.executemany("INSERT INTO files(id,root_id,path,name,kind,status) VALUES(?,1,?,?,'image','done')",
+                      [(i, f"/test/{i}.jpg", f"{i}.jpg") for i in range(5, 710)])
+        c.execute("UPDATE files SET kind='audio' WHERE id=3")
+        c.commit()
+        ids = np.arange(1, 710)
+        scores = np.ones((len(ids), 1))
+        scores[2] = 0
+        with patch.object(main.indexer, "matrix", return_value=(ids, scores)):
+            for root, kinds in ((None, ["audio"]), (2, None), (2, ["audio"])):
+                hits = main._rank(np.ones(1), root, kinds, 1)
+                self.assertEqual([x["id"] for x in hits], [3])
+
+    def test_ocr_search_only_returns_ready_files(self):
+        c = db.conn()
+        c.execute("UPDATE files SET ocr='unusual phrase' WHERE id=1")
+        self.assertEqual(main._ocr_matches(["unusual"]), [1])
+        c.execute("UPDATE files SET status='pending' WHERE id=1")
+        self.assertEqual(main._ocr_matches(["unusual"]), [])
+        c.rollback()
+
+    def test_navigation_cache_refreshes_on_library_changes(self):
+        from unittest.mock import patch
+        c = db.conn()
+        with (patch.object(main, "_scan_sources", wraps=main._scan_sources) as sources,
+              patch.object(main, "_scan_directories", wraps=main._scan_directories) as folders):
+            for _ in range(2):
+                main.sources()
+                main.directories()
+            self.assertEqual((sources.call_count, folders.call_count), (1, 1))
+            c.execute("UPDATE files SET name='hf_test.jpg' WHERE id=1")
+            c.commit()
+            self.assertIn("huggingface", [s["key"] for s in main.sources()["sources"]])
+            c.execute("DELETE FROM files WHERE id=1")
+            c.commit()
+            self.assertEqual(sum(f["files"] for f in main.directories()), 3)
+            self.assertNotIn("huggingface", [s["key"] for s in main.sources()["sources"]])
+
     def test_folder_gallery_and_exact_scope(self):
         c = db.conn()
         folder = "C:/Users/me/Pictures/100%_A"

@@ -12,3 +12,6 @@ dist/
 .venv_backup/
 core/target/
 tests/tmp*/
+
+# Local development notes may contain workstation paths.
+/HANDOFF.md

@@ -1,6 +1,8 @@
 import json
 import os
 import tempfile
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -25,6 +27,32 @@ class DetectTests(unittest.TestCase):
         self.assertEqual((g["prefix"], g["sep"], g["pad"], g["first"], g["last"], g["count"]), ("render", "_", 4, 1, 100, 98))
         self.assertEqual(g["missing"], [40, 41])
         self.assertEqual(sequences.pattern(g), "render_####.png")
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
+    def test_preview_holds_gaps_without_adding_frames(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sequences, "PROXY_DIR", Path(tmp)):
+            files = names("shot", 1, 120, skip=(7, 8, 10, 40, 90))
+            for name in files:
+                Image.new("RGB", (64, 48), "red").save(Path(tmp) / name)
+            seq, = sequences.detect(files)
+            seq["dir"] = tmp
+            for fps in (23.976, 24, 25, 30, 60):
+                with self.subTest(fps=fps):
+                    proxy = sequences.build_proxy(seq, fps)
+                    data = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
+                                                    "stream=nb_frames,duration", "-of", "json", str(proxy)])
+                    stream = json.loads(data)["streams"][0]
+                    self.assertEqual(int(stream["nb_frames"]), 120)
+                    self.assertAlmostEqual(float(stream["duration"]), 120 / fps, delta=0.001)
+
+    def test_large_render_keeps_every_gap_and_limits_summary(self):
+        files = names("pass", 1, 4000, skip=set(range(100, 701)))
+        seq, = sequences.detect(files)
+        seq["dir"] = "renders"
+        self.assertEqual(len(sequences.frame_paths(seq)), len(files))
+        self.assertEqual(sequences.brief(seq, 25)["missing_frames"], list(range(100, 112)))
+        self.assertEqual(sequences.span(seq), 4000)
+        self.assertNotEqual(sequences.proxy_path(seq, 25), sequences.proxy_path(dict(seq, sep="."), 25))
 
     def test_unpadded_and_two_passes_in_one_folder(self):
         files = [f"beauty.{i}.exr" for i in range(100, 130)] + names("depth", 1, 50, pad=3)
@@ -68,6 +96,28 @@ class ScanTests(unittest.TestCase):
         indexer.scan(1, str(self.dir))
         self.assertEqual(self.c.execute("SELECT status FROM files WHERE id=?", (seq["id"],)).fetchone()[0], "pending")
         self.assertEqual(json.loads(self.c.execute("SELECT seq_json FROM files WHERE id=?", (seq["id"],)).fetchone()[0])["count"], 31)
+
+    def test_backfill_never_uses_first_png_as_video_metadata(self):
+        from app import media_meta
+        indexer.scan(1, str(self.dir))
+        self.c.execute("UPDATE files SET status='done',fps=24,taken=NULL WHERE seq_json IS NOT NULL")
+        self.c.commit()
+        with patch.object(media_meta, "probe") as probe:
+            media_meta.backfill()
+            probe.assert_not_called()
+        self.assertEqual(self.c.execute("SELECT fps FROM files WHERE seq_json IS NOT NULL").fetchone()[0], 24)
+
+    def test_render_growth_preserves_rate_and_gap_timing(self):
+        (self.dir / "shot_0012.png").unlink()
+        indexer.scan(1, str(self.dir))
+        row = self.c.execute("SELECT * FROM files WHERE seq_json IS NOT NULL").fetchone()
+        self.assertAlmostEqual(row["duration"], 30 / 24)
+        main.sequence_fps(row["id"], {"fps": 25})
+        Image.new("RGB", (64, 48)).save(self.dir / "shot_0031.png")
+        indexer.scan(1, str(self.dir))
+        row = self.c.execute("SELECT * FROM files WHERE seq_json IS NOT NULL").fetchone()
+        self.assertEqual(row["fps"], 25)
+        self.assertAlmostEqual(row["duration"], 31 / 25)
 
     def test_deleting_a_sequence_trashes_every_frame(self):
         indexer.scan(1, str(self.dir))

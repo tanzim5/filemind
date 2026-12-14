@@ -1,12 +1,18 @@
 # File Mind privacy policy
 
-Last updated: 12 December 2026
+Last updated: 14 December 2026
 
 File Mind processes your files, previews, search index and searches on your PC. Whisper processes voice locally. Optional Windows speech has separate privacy implications described below.
 
 History keeps the most recent 20 Library searches and 20 opened file paths in local settings, along with folder visit counts. Use the clock in the Library search bar to clear those records. Pinned phrases and folders remain until unpinned. The drag tray lasts for the session. Indexing preferences are saved in indexing.json. Exclusions skip future scans and retain existing index entries. File Mind trims cached video previews periodically and searches transcripts locally.
 
-There are no accounts, no analytics, no telemetry and no ads. File Mind does not collect or send information about you or about how you use it.
+There are no accounts, no analytics, no telemetry and no ads. File Mind does not send usage analytics.
+
+## Local records
+
+The Windows app normally stores data under %LOCALAPPDATA%\File Mind. The search database, previews, extracted text, transcripts, logs and settings can contain private information. File Mind relies on your Windows account permissions and does not separately encrypt its SQLite database or settings. Protect your Windows account and backups accordingly.
+
+Clearing recent activity removes it from the current history. A previous copy of settings can remain in settings.json.bak until another save replaces it. Clearing history does not erase the search index. To remove all local app data at the default location, quit File Mind including the notification area and remove only the File Mind data directory after checking its contents. This also removes downloaded components stored there and local organisation data. Keep your original files and any backups separate.
 
 ## When File Mind uses the internet
 

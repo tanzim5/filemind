@@ -117,7 +117,7 @@ def detect(filenames) -> list[dict]:
         if names.source_of(frame_name(info, first)) in _NOT_SEQUENCES:
             continue
         gaps = set(range(first, last + 1)) - set(have)
-        info.update(first=first, last=last, count=len(have), missing=sorted(gaps)[:500], missing_count=len(gaps))
+        info.update(first=first, last=last, count=len(have), missing=sorted(gaps), missing_count=len(gaps))
         found.append(info)
     return found
 
@@ -193,18 +193,24 @@ def load(text: str | None) -> dict | None:
         return None
 
 
+def span(info: dict) -> int:
+    """Preview playback holds missing frames until the next available frame."""
+    return info["last"] - info["first"] + 1
+
+
 def brief(info: dict, fps: float | None) -> dict:
     """What the apps need to show a sequence."""
     return {"count": info["count"], "first": info["first"], "last": info["last"], "missing": info.get("missing_count", 0),
-            "pattern": pattern(info), "fps": fps or DEFAULT_FPS, "dir": info["dir"]}
+            "missing_frames": info.get("missing", [])[:12], "pattern": pattern(info), "fps": fps or DEFAULT_FPS, "dir": info["dir"]}
 
 
 # ---- the preview video ----
-_locks: dict[str, threading.Lock] = {}
+# Bound lock memory even after browsing many distinct renders.
+_locks = tuple(threading.Lock() for _ in range(64))
 
 
 def proxy_path(info: dict, fps: float) -> Path:
-    key = f"{info['dir']}|{info['prefix']}|{info['ext']}|{info['first']}|{info['last']}|{info['count']}|{info.get('stamp', '')}|{fps:.3f}"
+    key = f"v2|{info['dir']}|{pattern(info)}|{info['first']}|{info['last']}|{info['count']}|{info.get('stamp', '')}|{fps:.3f}"
     return PROXY_DIR / (hashlib.sha1(key.encode("utf-8", "ignore")).hexdigest()[:16] + ".mp4")
 
 
@@ -215,7 +221,7 @@ def build_proxy(info: dict, fps: float | None = None) -> Path:
     out = proxy_path(info, fps)
     if out.exists():
         return out
-    lock = _locks.setdefault(str(out), threading.Lock())
+    lock = _locks[hash(out) % len(_locks)]
     with lock:
         if out.exists():
             return out
@@ -227,7 +233,7 @@ def build_proxy(info: dict, fps: float | None = None) -> Path:
         for i, n in enumerate(have):
             nxt = have[i + 1] if i + 1 < len(have) else n + 1
             path = os.path.join(info["dir"], frame_name(info, n)).replace("\\", "/").replace("'", "'\\''")
-            lines += [f"file '{path}'", f"duration {(nxt - n) / fps:.6f}"]
+            lines += [f"file '{path}'", f"option framerate {fps:g}", f"duration {(nxt - n) / fps:.9f}"]
         listing.write_text("\n".join(lines), encoding="utf-8")
         tmp = out.with_suffix(".part.mp4")
         try:

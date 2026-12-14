@@ -79,7 +79,7 @@ def backfill():
     """Warm old-library metadata after startup, yielding to the primary indexer."""
     from . import indexer
     c = db.conn()
-    rows = c.execute("SELECT id,path,kind,size,mtime FROM files WHERE status='done' AND "
+    rows = c.execute("SELECT id,path,kind,size,mtime FROM files WHERE status='done' AND seq_json IS NULL AND "
                      "((kind='image' AND width IS NULL) OR (kind IN ('video','audio') AND duration IS NULL) "
                      "OR (taken IS NULL AND kind IN ('image','video','audio')))").fetchall()
     for row in rows:
@@ -91,7 +91,7 @@ def backfill():
         facts = probe(path, row["kind"])
         # taken = 0 means "looked, nothing there", so it is not probed again on every start
         c.execute("UPDATE files SET width=COALESCE(?,width),height=COALESCE(?,height),duration=COALESCE(?,duration),"
-                  "fps=COALESCE(?,fps),codec=COALESCE(?,codec),taken=? WHERE id=? AND size=? AND mtime=?",
+                  "fps=COALESCE(?,fps),codec=COALESCE(?,codec),taken=? WHERE id=? AND size=? AND mtime=? AND seq_json IS NULL",
                   (facts["width"], facts["height"], facts["duration"], facts["fps"], facts["codec"], facts["taken"] or 0,
                    row["id"], row["size"], row["mtime"]))
         c.commit()
