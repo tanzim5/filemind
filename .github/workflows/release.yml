@@ -129,7 +129,7 @@ jobs:
           body: |
             ## File Mind ${{ inputs.release_tag || github.ref_name }}
 
-            Search history now drops down from the Windows search bar. This release improves rapid image switching, keeps render sequence timing consistent and fixes rare file type searches.
+            New Windows profiles start in AMOLED with Glass. Switching themes keeps your Glass preference. Existing profiles retain their saved appearance.
 
             **Apple Silicon preview** · FileMind-AppleSilicon.dmg requires macOS 15 or later. The native app uses MLX. It is ad hoc signed and has no Apple notarization. Gatekeeper may block launch. [Mac setup and limitations](https://github.com/tanzim5/filemind/blob/feature/macos-native/native/FileMind.Mac/README.md)
 

@@ -1,32 +1,35 @@
-<p align="center"><img src="docs/banner.png" alt="File Mind — search your own photos, videos and sounds by what's in them, fully offline" width="100%"></p>
-
-<h3 align="center">Find any photo, video or sound by describing it.<br>Runs entirely on your computer. No account, no cloud, no uploads.</h3>
+<h1 align="center">File Mind</h1>
+<p align="center"><strong>Find a file by what you remember.</strong><br>
+Search photos, videos, sounds and documents on your computer. No account or uploads required.</p>
 
 <p align="center">
-  <a href="https://github.com/tanzim5/filemind/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/tanzim5/filemind?style=for-the-badge&color=ff5a1f&labelColor=111114"></a>
-  <img alt="Platforms" src="https://img.shields.io/badge/Windows-111114?style=for-the-badge">
-  <img alt="Offline" src="https://img.shields.io/badge/100%25-offline-111114?style=for-the-badge">
-  <a href="https://github.com/tanzim5/filemind/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/tanzim5/filemind?style=for-the-badge&color=ff5a1f&labelColor=111114"></a>
+  <a href="https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-24s.mp4"><img src="docs/preview.gif" width="720" alt="File Mind finds an astronaut clip from a description. Download the 24-second film with audio."></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/tanzim5/filemind/releases/latest"><b>⬇ Download</b></a> &nbsp;·&nbsp;
-  <a href="#features">Features</a> &nbsp;·&nbsp;
-  <a href="#get-started">Get started</a> &nbsp;·&nbsp;
-  <a href="#privacy">Privacy</a> &nbsp;·&nbsp;
-  <a href="#build-and-run-from-source">Build from source</a> &nbsp;·&nbsp;
-  <a href="https://x.com/tanzim31">@tanzim31</a>
+  <a href="https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-24s.mp4"><strong>▶ Full film with sound · 24s</strong></a> &nbsp; · &nbsp;
+  <a href="docs/RELEASE-0.97.md">What’s new in 0.97.0</a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-x64.msi"><strong>Windows x64 · MSI</strong></a> &nbsp; · &nbsp;
+  <a href="https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-Windows.zip">Portable ZIP</a> &nbsp; · &nbsp;
+  <a href="https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-AppleSilicon.dmg"><strong>Apple Silicon · Preview</strong></a>
+</p>
 
-File Mind reads a folder — Downloads, Pictures, a project drive — and understands **what is in** your photos, videos
-and sounds using Google's [EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2), a multimodal AI model
-that runs on your own machine. Type what you remember ("red logo on black", "a man running at night") and it finds it.
+<p align="center">
+  <a href="#features">Features</a> &nbsp; · &nbsp; <a href="#get-started">Setup</a> &nbsp; · &nbsp;
+  <a href="#privacy">Privacy</a> &nbsp; · &nbsp; <a href="#build-and-run-from-source">Build from source</a> &nbsp; · &nbsp;
+  <a href="https://github.com/tanzim5/filemind/releases/tag/v0.97.0">Checksums</a>
+</p>
 
-<p align="center"><img src="docs/library.png" alt="File Mind for Windows in Dark with the gallery and compact sidebar" width="100%"></p>
-**[Download File Mind 0.96.0 for Windows](https://github.com/tanzim5/filemind/releases/tag/v0.96.0)** · [What changed and how to update](docs/RELEASE-0.96.md)
+## Search your library
 
-*Screenshots use a demo library of original illustrations.*
+Choose a folder and describe a detail you remember, like *a red logo on black* or *an astronaut in space*. File Mind uses Google’s [EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2) locally. Once setup downloads the model, you can search offline.
+
+![The Windows Library in AMOLED with Glass, showing a collection of original illustrations](docs/amoled.png)
+
+The features below describe the Windows app. See the [Mac preview guide](https://github.com/tanzim5/filemind/blob/feature/macos-native/native/FileMind.Mac/README.md) for the features available on Apple Silicon.
 
 ## Features
 
@@ -73,7 +76,7 @@ that runs on your own machine. Type what you remember ("red logo on black", "a m
 - **Preview renames** before anything on disk changes; commits can be undone.
 
 ### 🎨 Make it yours
-- Choose Dark, Light, Full Dark, AMOLED, Pure White or Match Windows. AMOLED turns glass off for a black background. Match Windows follows the Windows app colour mode.
+- Choose Dark, Light, Full Dark, AMOLED, Pure White or Match Windows. New installations start in AMOLED with Glass. Turn Glass off for solid black. Match Windows follows the Windows app colour mode.
 - Choose from 16 accent colours or follow the system accent. Adjust transparency and optional pointer lighting. Switch between Masonry, Rows, Contact sheet and Story, then tune tile size and spacing.
 - File Mind stays in the notification area after you close the window so the quick-search shortcut keeps working. You can turn that off in Settings.
 
@@ -89,14 +92,16 @@ Open **…** next to search or press **Ctrl+J** in the Library.
 - **Version stacks** uses filename endings like v2, rev3 and final within a folder. **Suggested projects** looks for mixed media and related production subfolders. Both leave files in place.
 - **Indexing and exclusions** lets you skip folder names on subsequent scans and pause embedding batches during high CPU use. Already indexed items remain searchable.
 
-Press **Space** to preview a selected or hovered file and again to return. Hover across a video to sample up to 12 positions. In Settings, choose Full Dark, AMOLED or Pure White, or enable Glass in any theme. Selecting AMOLED switches to solid black. Enabling Glass lets the desktop show through. The thumbnail budget estimates cached image memory. Visible media, model weights and other process memory are separate.
+Press **Space** to preview a selected or hovered file and again to return. Hover across a video to sample up to 12 positions. In Settings, choose Full Dark, AMOLED or Pure White, or enable Glass in any theme. Changing themes preserves your Glass preference. The thumbnail budget estimates cached image memory. Visible media, model weights and other process memory are separate.
 
 ## Get started
 
-**Apple Silicon preview** · [Download the macOS 15+ DMG](https://github.com/tanzim5/filemind/releases/download/v0.96.0/FileMind-AppleSilicon.dmg) · [Setup and limitations](https://github.com/tanzim5/filemind/blob/feature/macos-native/native/FileMind.Mac/README.md)
+**Apple Silicon preview** · [Download the macOS 15+ DMG](https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-AppleSilicon.dmg) · [Setup and limitations](https://github.com/tanzim5/filemind/blob/feature/macos-native/native/FileMind.Mac/README.md)
 
 The native Mac preview uses MLX on M-series chips. It is ad hoc signed and not notarized. Gatekeeper may prevent launch.
 
+
+### Windows x64
 
 Python and FFmpeg are bundled. Initial setup downloads the model and runtime. Local search works offline after setup.
 
@@ -122,7 +127,7 @@ Python and FFmpeg are bundled. Initial setup downloads the model and runtime. Lo
 <summary><b>Windows steps</b></summary>
 
 1. Run `FileMind-x64.msi` (or unzip the portable zip anywhere and double-click **`FileMind.exe`**).
-2. The builds are unsigned. Compare the download with its published SHA-256 before running it. See [verification and updates](docs/RELEASE-0.96.md).
+2. The builds are unsigned. Compare the download with its published SHA-256 before running it. See [verification and updates](docs/RELEASE-0.97.md).
 3. While it reads your files, the banner shows what it runs on (for example *on NVIDIA GeForce RTX 3060 (CUDA)* or *on CPU*). To watch the card work, open Task Manager → Performance → your NVIDIA GPU and switch a graph from *3D* to *Cuda*.
 
 **Requirements:** Windows 10/11 (64-bit), about 8 GB RAM. No graphics card needed. Searching is instant; reading a new library is a one-time job of a few seconds per photo (more for videos), you can keep using the app meanwhile, and it resumes where it left off.
