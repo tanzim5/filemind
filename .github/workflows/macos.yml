@@ -12,6 +12,8 @@ jobs:
   apple-silicon:
     runs-on: macos-26
     timeout-minutes: 55
+    outputs:
+      tag: ${{ steps.tested.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -26,9 +28,46 @@ jobs:
           py="$ENGINE/python/bin/python3.12"
           "$py" -B packaging/macos/check_startup.py "$ENGINE"
           "$py" -B packaging/smoke_test.py "$py" "$ENGINE/engine.py" --ffmpeg "$ENGINE/bin" --video-frames 2
+      - name: Record tested version and checksum
+        id: tested
+        run: |
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' packaging/macos/Info.plist)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          shasum -a 256 dist/FileMind-AppleSilicon.dmg | cut -d' ' -f1 > dist/FileMind-AppleSilicon.dmg.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: FileMind-AppleSilicon
-          path: dist/FileMind-AppleSilicon.dmg
+          path: dist/FileMind-AppleSilicon.dmg*
           compression-level: 0
           if-no-files-found: error
+
+  attach-preview:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/macos-native' && startsWith(github.event.head_commit.message, 'Publish Mac preview ')
+    needs: apple-silicon
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FileMind-AppleSilicon
+      - name: Attach only to an existing matching GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.apple-silicon.outputs.tag }}
+          SUBJECT: ${{ github.event.head_commit.message }}
+        run: |
+          [[ "${SUBJECT%%$'\n'*}" == "Publish Mac preview $TAG" ]]
+          file=FileMind-AppleSilicon.dmg
+          echo "$(cat "$file.sha256")  $file" | sha256sum --check
+          for attempt in {1..40}; do
+            if [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" == "false" ]]; then
+              gh release upload "$TAG" "$file" "$file.sha256"
+              exit 0
+            fi
+            sleep 30
+          done
+          exit 1
