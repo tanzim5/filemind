@@ -1,10 +1,10 @@
 # File Mind for Apple Silicon
 
-Development preview for M-series Macs on macOS 15 or newer. This branch does not publish releases or change the Windows download.
+Development preview for M-series Macs on macOS 15 or newer. The Mac disk image is built and tested separately from the Windows installers.
 
 ## Try the preview
 
-1. Get the **FileMind-AppleSilicon** artifact from the branch's successful Mac Studio preview workflow. Extract the ZIP and open the disk image.
+1. Download [FileMind-AppleSilicon.dmg](https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-AppleSilicon.dmg) and open the disk image. Compare its SHA-256 with the checksum on the [release page](https://github.com/tanzim5/filemind/releases/tag/v0.97.0).
 2. Drag File Mind to Applications. Preview builds are ad hoc signed and have no Apple notarization. Gatekeeper may prevent launch. Use a development build from a trusted checkout if needed.
 3. On first launch, choose an appearance, download the [6-bit MLX model](https://huggingface.co/mlx-community/embeddinggemma-2-6bit), then pick a small folder with a mix of photos, short clips, documents and audio. File Mind works locally after model setup.
 4. Search with descriptions. Click a thumbnail for Quick Look. Control-click to reveal an original in Finder or add it to a Space. Create Spaces under Discover.

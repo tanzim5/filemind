@@ -66,6 +66,15 @@ public sealed partial class LibraryPage : Page
         else if (force) { _pendingScroll = wanted.Scroll; await ReloadAsync(); }
         else
         {
+            // The cached grid normally retains its offset. Restore before the first
+            // visible frame instead of posting a second jump to the idle queue.
+            if (Math.Abs(TileScroll.VerticalOffset - wanted.Scroll) < 0.5) { _pendingScroll = -1; return; }
+            if (wanted.Scroll <= TileScroll.ScrollableHeight)
+            {
+                _pendingScroll = -1;
+                ScrollTo(wanted.Scroll);
+                return;
+            }
             _pendingScroll = wanted.Scroll;
             RestoreScroll();
         }
@@ -99,8 +108,7 @@ public sealed partial class LibraryPage : Page
 
     private int _offset, _total, _lastChecked = -1;
     private bool _more, _loading, _wasIndexing, _syncing;
-    private TileVm? _focused, _lastTapTile;
-    private long _lastTapAt;
+    private TileVm? _focused;
 
     private LibraryStats _stats = new();
     private List<ColorSwatch> _colors = [];
@@ -315,7 +323,7 @@ public sealed partial class LibraryPage : Page
             }, false);
         }
         AddAccelerator(VirtualKey.F, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => { FiltersBtn.Flyout?.ShowAt(FiltersBtn); return Task.CompletedTask; }, true);
-        AddAccelerator(VirtualKey.Escape, VirtualKeyModifiers.None, () => { if (_listening) CancelVoice(); else ClearSelection(); return Task.CompletedTask; }, true);
+        AddAccelerator(VirtualKey.Escape, VirtualKeyModifiers.None, () => { if (_historyList != null) CloseHistory(); else if (_listening) CancelVoice(); else ClearSelection(); return Task.CompletedTask; }, true);
         AddAccelerator(VirtualKey.V, VirtualKeyModifiers.Menu, () => { ToggleVoice(); return Task.CompletedTask; }, true);
         AddAccelerator(VirtualKey.Delete, VirtualKeyModifiers.None, async () => await DeleteSelectedAsync(), false);
         AddAccelerator(VirtualKey.C, VirtualKeyModifiers.Control, async () => await CopySelectedAsync(false), false);
@@ -353,6 +361,7 @@ public sealed partial class LibraryPage : Page
         };
         Unloaded += (_, _) =>
         {
+            CloseHistory();
             _timer.Stop();
             // A cancelled next page can resume at the current offset. Keep the already loaded grid.
             if (_loading && _offset == 0) _shownKey = "";
@@ -745,7 +754,7 @@ public sealed partial class LibraryPage : Page
             button.Click += (_, _) =>
             {
                 Settings.Theme = p.Key;
-                if (p.Key == "amoled") Settings.Glass = false;
+
                 Settings.Save(AppRuntime.Current.Paths);
                 App.Window?.ApplyGlass();
                 ShowFirstRun();
@@ -911,6 +920,9 @@ public sealed partial class LibraryPage : Page
     // ------------------------------------------------------------------ search
     private async void SearchBox_KeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (e.Key == VirtualKey.Escape && _historyList != null) { CloseHistory(); e.Handled = true; return; }
+        if (e.Key == VirtualKey.Down && _historyList == null) { e.Handled = true; await HistoryAsync(); return; }
+        CloseHistory();
         var text = SearchBox.Text.Trim();
         if (e.Key == VirtualKey.Enter && text.Length > 0)
         {
@@ -2007,10 +2019,8 @@ public sealed partial class LibraryPage : Page
     private void Tile_Tapped(object sender, TappedRoutedEventArgs e)
     {
         if (Vm(sender) is not { } tile) return;
-        // Two quick taps on the same tile open the original (DoubleTapped is swallowed by drag-out on some inputs).
-        var now = Environment.TickCount64;
-        var again = ReferenceEquals(tile, _lastTapTile) && now - _lastTapAt < 450 && !Held(VirtualKey.Shift) && !Held(VirtualKey.Control);
-        _lastTapTile = tile; _lastTapAt = now;
+        if (!IsLoaded || App.Window?.Content is null) return;
+        e.Handled = true;
         var index = _tiles.IndexOf(tile);
         if (Held(VirtualKey.Shift) && _lastChecked >= 0)
         {
