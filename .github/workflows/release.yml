@@ -127,6 +127,12 @@ jobs:
             dist/FileMind-Windows.zip
             dist/FileMind-Windows.zip.sha256
           body: |
+            ## File Mind ${{ inputs.release_tag || github.ref_name }}
+
+            Search history now drops down from the Windows search bar. This release improves rapid image switching, keeps render sequence timing consistent and fixes rare file type searches.
+
+            **Apple Silicon preview** · FileMind-AppleSilicon.dmg requires macOS 15 or later. The native app uses MLX. It is ad hoc signed and has no Apple notarization. Gatekeeper may block launch. [Mac setup and limitations](https://github.com/tanzim5/filemind/blob/feature/macos-native/native/FileMind.Mac/README.md)
+
             ## Download `FileMind-x64.msi` (64-bit Windows 10/11)
 
             Choose the per-user MSI for automatic updates. File Mind checks GitHub every 12 hours, verifies the download and installs on quit. Manage checks in Settings → Updates.
@@ -142,7 +148,7 @@ jobs:
             | NVIDIA card (GTX 16 / RTX 20 series or newer, current driver) | The GPU, many times faster | PyTorch with CUDA (~2.8 GB) + the AI model (~1.5 GB) |
             | AMD, Intel or no dedicated graphics | The CPU | PyTorch for CPU (~0.12 GB) + the AI model (~1.5 GB) |
 
-            You can force CPU or NVIDIA in Settings. After that File Mind works fully offline. Older releases (macOS, separate NVIDIA build) remain available on the Releases page.
+            You can force CPU or NVIDIA in Settings. Search runs locally after setup. Optional features can require additional downloads.
 
             Made by [Tanzim](https://x.com/tanzim31).
 

@@ -114,7 +114,7 @@ public sealed partial class ViewerPage : Page
                     var m = new ToggleMenuFlyoutItem { Text = $"{fps:0.###} fps", IsChecked = Math.Abs((_item.Fps ?? 24) - fps) < 0.01 };
                     m.Click += async (_, _) =>
                     {
-                        try { await Api.SetSequenceFpsAsync(id, fps); _item.Fps = fps; _item.Duration = _item.Seq.Span / fps; Teardown(); MediaHost.Children.Clear(); _ = BuildSequenceAsync(); }
+                        try { await Api.SetSequenceFpsAsync(id, fps); if (_item.Id != id || !IsLoaded) return; _item.Fps = fps; _item.Duration = _item.Seq.Span / fps; Teardown(); MediaHost.Children.Clear(); _ = BuildSequenceAsync(); }
                         catch (Exception ex) { App.Log("viewer-sequence", ex, ex.Message); }
                     };
                     speed.Items.Add(m);
@@ -423,8 +423,13 @@ public sealed partial class ViewerPage : Page
     internal async Task DevStepAsync()
     {
         if (_siblings.Count < 2) return;
-        Show(1);
-        Show(0);
+        for (int round = 0; round < 10; round++)
+        {
+            Show(1);
+            Show(0);
+            await Task.Delay(20);
+            if (!IsLoaded) return;
+        }
         await Task.Delay(550);
         if (IsLoaded) App.Log("viewer-step", null, $"stage children {MediaHost.Children.Count}, pending {_pendingImage != null}");
     }
@@ -496,8 +501,22 @@ public sealed partial class ViewerPage : Page
         // Keep only the last decoded image during rapid next/previous navigation.
         if (_pendingImage != null) MediaHost.Children.Remove(_pendingImage);
         _pendingImage = null;
-        _stale = _imageScroller is not null && (_siblings[index].Kind == "image" || (_siblings[index].Kind == "video" && _siblings[index].Seq is null)) && MediaHost.Children.Count > 0
+        var next = _siblings[index];
+        if (_player != null && next.Kind is "video" or "image")
+        {
+            // Keep a still over the player handoff, never a second playing surface.
+            var cover = _videoCover?.Source ?? new TileVm(_item, Api).Thumb;
+            try
+            {
+                foreach (var video in MediaHost.Children.OfType<MediaPlayerElement>()) video.SetMediaPlayer(null);
+            }
+            catch (Exception ex) { App.Log("viewer-detach", ex, ex.Message); }
+            MediaHost.Children.Clear();
+            if (cover != null) MediaHost.Children.Add(new Image { Source = cover, Stretch = Stretch.Uniform, IsHitTestVisible = false });
+        }
+        _stale = (_imageScroller != null || _player != null) && next.Kind is ("image" or "video") && MediaHost.Children.Count > 0
             ? [.. MediaHost.Children] : null;
+        if (_stale != null) foreach (var old in _stale) old.IsHitTestVisible = false;
         Teardown(keepStage: _stale is not null);
         _cts.Cancel();
         _cts = new CancellationTokenSource();
@@ -506,8 +525,8 @@ public sealed partial class ViewerPage : Page
         App.Window?.ViewerMoved(new ViewerRequest(_item, _siblings));
         _info = null;
         _zoom = 1; ZoomText.Text = "100%"; ZoomTransform.ScaleX = ZoomTransform.ScaleY = 1;
-        SimilarScroll.ChangeView(null, 0, null, true);
-        Scroll.ChangeView(null, 0, null, true);
+        if (SimilarScroll.VerticalOffset > 0) SimilarScroll.ChangeView(null, 0, null, true);
+        if (Scroll.VerticalOffset > 0) Scroll.ChangeView(null, 0, null, true);
 
         if (IsLoaded) PushTitle();
         PrevZone.Visibility = index > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -575,6 +594,7 @@ public sealed partial class ViewerPage : Page
     private void Teardown(bool keepStage = false)
     {
         _videoCover = null;
+        _revealVideo = null;
         if (!keepStage) _stale = null;
         _scrubbing = false;
         _tick.Stop();
@@ -783,7 +803,11 @@ public sealed partial class ViewerPage : Page
     private void BuildImage()
     {
         var img = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        var frame = new Grid { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var frame = new Grid
+        {
+            Width = MediaHost.ActualWidth, Height = MediaHost.ActualHeight,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+        };
         frame.Children.Add(img);
         var sv = new ScrollViewer
         {
@@ -796,7 +820,7 @@ public sealed partial class ViewerPage : Page
         };
         sv.SizeChanged += (_, a) => { frame.Width = a.NewSize.Width; frame.Height = a.NewSize.Height; };
         // Zoomed out the picture can be dragged out to other apps; zoomed in, dragging moves the picture instead.
-        sv.ViewChanged += (_, _) => { _zoom = sv.ZoomFactor; ZoomText.Text = $"{Math.Round(_zoom * 100)}%"; StageHost.CanDrag = _zoom <= 1.01; };
+        sv.ViewChanged += (_, _) => { if (_imageScroller != sv) return; _zoom = sv.ZoomFactor; ZoomText.Text = $"{Math.Round(_zoom * 100)}%"; StageHost.CanDrag = _zoom <= 1.01; };
         long clickAt = 0; Windows.Foundation.Point clickPoint = default, panFrom = default; var panning = false;
         sv.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
         {
@@ -833,15 +857,21 @@ public sealed partial class ViewerPage : Page
             stale = [preview];
         }
         var token = _cts.Token;
-        img.ImageOpened += (_, _) =>
+        // A cached image may finish decoding before the zoom host has a viewport.
+        // Reveal only after both the bitmap and its final fit rectangle are ready.
+        bool decoded = false;
+        void Reveal()
         {
-            if (token.IsCancellationRequested) return;
+            if (!decoded || token.IsCancellationRequested || _pendingImage != sv ||
+                frame.ActualWidth < 1 || frame.ActualHeight < 1) return;
             _pendingImage = null;
             sv.Opacity = 1;
             if (stale is null) return;
             foreach (var old in stale) MediaHost.Children.Remove(old);
             stale = null;
-        };
+        }
+        frame.SizeChanged += (_, _) => Reveal();
+        img.ImageOpened += (_, _) => { decoded = true; Reveal(); };
         img.ImageFailed += (_, _) =>
         {
             if (!token.IsCancellationRequested) ShowStageMessage("This picture could not be opened.");
@@ -953,13 +983,14 @@ public sealed partial class ViewerPage : Page
             foreach (var old in previousImage) MediaHost.Children.Remove(old);
             previousImage = null;
         }
-        MediaHost.Children.Add(element);
-        if (previousImage != null)
-            player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(RevealVideo);
+        if (previousImage != null) MediaHost.Children.Insert(0, element);
+        else MediaHost.Children.Add(element);
+        if (previousImage != null) _revealVideo = RevealVideo;
         if (element.PosterSource is { } poster)
         {
             _videoCover = new Image { Source = poster, Stretch = Stretch.Uniform, IsHitTestVisible = false };
             _videoCover.ImageOpened += (_, _) => RevealVideo();
+
             MediaHost.Children.Add(_videoCover);
         }
         VolumeSlider.Value = _volume * 100;
@@ -1103,6 +1134,7 @@ public sealed partial class ViewerPage : Page
 
     private bool _scrubbing;
     private Image? _videoCover;
+    private Action? _revealVideo;
     private void UpdateProgress()
     {
         try
@@ -1111,11 +1143,13 @@ public sealed partial class ViewerPage : Page
             var d = _player.PlaybackSession.NaturalDuration.TotalSeconds;
             if (d <= 0) d = _duration;
             var p = _player.PlaybackSession.Position.TotalSeconds;
-            if (_videoCover is not null && (p > 0 || _player.PlaybackSession.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Paused))
+            if ((_videoCover != null || _revealVideo != null) && (p > 0 || _player.PlaybackSession.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Paused))
             {
                 if (Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") == "viewer-mov")
                     App.Log("dev-mov", null, $"Playback position {p:F3}s");
-                MediaHost.Children.Remove(_videoCover);
+                _revealVideo?.Invoke();
+                _revealVideo = null;
+                if (_videoCover != null) MediaHost.Children.Remove(_videoCover);
                 _videoCover = null;
             }
             if (_scrubbing) return;
@@ -1680,20 +1714,23 @@ public sealed partial class ViewerPage : Page
 
     private async Task LoadSimilarAsync(CancellationToken ct)
     {
-        More.Children.Clear();
-        _moreSel.Clear(); _moreRing.Clear(); _moreTile.Clear();
-        _similar = []; _shown = 0;
-        MoreNote.Text = SideNote.Text = "";
+        void ResetSimilar()
+        {
+            More.Children.Clear();
+            _moreSel.Clear(); _moreRing.Clear(); _moreTile.Clear();
+            _similar = []; _shown = 0;
+        }
         try
         {
             var list = await Api.SimilarAsync(_item.Id, new FileQuery(), 240, ct: ct);
             if (ct.IsCancellationRequested) return;
+            ResetSimilar();
             _similar = list.Where(f => f.Id != _item.Id).ToList();
             MoreNote.Text = SideNote.Text = _similar.Count == 0 ? "Nothing similar has been indexed yet." : "Closest first, by what is in them. Click any to follow it.";
             AddMore();
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { App.Log("viewer-similar", ex, ex.Message); MoreNote.Text = SideNote.Text = "Couldn't find similar files just now."; }
+        catch (Exception ex) { if (ct.IsCancellationRequested) return; ResetSimilar(); App.Log("viewer-similar", ex, ex.Message); MoreNote.Text = SideNote.Text = "Couldn't find similar files just now."; }
     }
 
     private void Scroll_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
