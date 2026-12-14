@@ -25,7 +25,7 @@ public sealed class AppSettings
     public bool WinMax { get; set; }
     public double Transparency { get; set; } = 0.6;   // 0 solid … 1 most glass
     /// <summary>Colour theme key (see ThemeEngine) and the accent colour as #RRGGBB.</summary>
-    public string Theme { get; set; } = "system";
+    public string Theme { get; set; } = "amoled";
     public string Accent { get; set; } = "#D97757";
     /// <summary>Surface style: "frosted" (frosted glass, the default) or "liquid" (clearer, brighter glass with bright edges).</summary>
     public string Surface { get; set; } = "frosted";

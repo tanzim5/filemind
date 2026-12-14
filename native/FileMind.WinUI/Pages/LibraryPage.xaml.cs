@@ -754,7 +754,7 @@ public sealed partial class LibraryPage : Page
             button.Click += (_, _) =>
             {
                 Settings.Theme = p.Key;
-                if (p.Key == "amoled") Settings.Glass = false;
+
                 Settings.Save(AppRuntime.Current.Paths);
                 App.Window?.ApplyGlass();
                 ShowFirstRun();
