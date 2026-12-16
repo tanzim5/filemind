@@ -375,6 +375,7 @@ public sealed partial class MainWindow : Window
     private void Show(Place place)
     {
         HideLight();
+        FrameWatch.Mark(place.Page);
         switch (place.Page)
         {
             case "library":
@@ -477,6 +478,13 @@ public sealed partial class MainWindow : Window
             if (_firstBoot && Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") is not "opening")
                 snap = await Task.Run(() => FileMind.Core.LibrarySnapshot.Load(AppRuntime.Current.Paths));
             _firstBoot = false;
+            FrameWatch.Start();          // FILEMIND_DEV_FPS=1: write frame timings, so "smooth" can be checked
+            if (Environment.GetEnvironmentVariable("FILEMIND_DEV_FPS") == "scroll")
+            {
+                var warm = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
+                warm.Tick += (_, _) => { warm.Stop(); Pages.LibraryPage.Current?.DevScrollExercise(); };
+                warm.Start();
+            }
             SetupFrame.Navigate(typeof(Pages.SetupPage));
             var setup = (Pages.SetupPage)SetupFrame.Content;
             if (snap is not null)

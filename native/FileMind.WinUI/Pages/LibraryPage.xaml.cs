@@ -43,6 +43,26 @@ public sealed partial class LibraryPage : Page
     private string _shownKey = "";
     private double _pendingScroll = -1;
     public void DevScroll() => ScrollTo(1800);
+
+    /// <summary>Development aid: scrolls the gallery the way a person would, so FrameWatch has something
+    /// real to measure. Walks down the library in screen-sized steps and back up again.</summary>
+    public void DevScrollExercise()
+    {
+        var step = 0;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+        timer.Tick += (_, _) =>
+        {
+            var reach = Math.Max(0, TileScroll.ScrollableHeight);
+            if (reach < 200) return;                       // tiles are not in yet
+            var stops = 16;
+            if (step >= stops * 2) { timer.Stop(); FrameWatch.Mark("scroll done"); return; }
+            var at = step < stops ? step : stops * 2 - step;
+            FrameWatch.Mark($"scroll {at}/{stops}");
+            TileScroll.ChangeView(null, reach * at / stops, null, false);
+            step++;
+        };
+        timer.Start();
+    }
     public double ScrollOffset => TileScroll.VerticalOffset;
     public string CurrentSort => _q.Sort;
 
@@ -1993,8 +2013,21 @@ public sealed partial class LibraryPage : Page
         return null;
     }
 
-    private void Tile_PointerEntered(object sender, PointerRoutedEventArgs e) { if (Vm(sender) is { } t) { if (_hovered != t) StopScrub(); t.Hover = true; _hovered = t; } }
-    private void Tile_PointerExited(object sender, PointerRoutedEventArgs e) { if (Vm(sender) is { } t) { t.Hover = false; if (_hovered == t) StopScrub(); } }
+    private void Tile_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (Vm(sender) is not { } t) return;
+        if (_hovered != t) StopScrub();
+        t.Hover = true; _hovered = t;
+        Anim.Lift(sender as UIElement, up: true);
+    }
+
+    private void Tile_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (Vm(sender) is not { } t) return;
+        t.Hover = false;
+        if (_hovered == t) StopScrub();
+        Anim.Lift(sender as UIElement, up: false);
+    }
 
     /// <summary>Right-click a tile: the usual things to do with it. Over a ticked tile the menu acts on every ticked file.</summary>
     /// <summary>Puts the words in a picture on the clipboard, read by Windows' own text recognition.</summary>
