@@ -48,6 +48,7 @@ public sealed partial class ViewerPage : Page
     private readonly Button RevealButton, ExportBar, MoreBar;
     private readonly StackPanel _actions;
     private readonly MenuFlyoutItem _copyFrameItem;
+    private readonly MenuFlyoutItem _copyTextItem;
     // The volume slider lives in a flyout built here, because XAML names inside a flyout are not reachable from code.
     private readonly Slider VolumeSlider = new() { Minimum = 0, Maximum = 100, Value = 50, Width = 150, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock VolumeText = new() { Text = "50%", FontSize = 12, Width = 36, VerticalAlignment = VerticalAlignment.Center };
@@ -83,7 +84,8 @@ public sealed partial class ViewerPage : Page
         var copyFile = new MenuFlyoutItem { Text = "Copy file" }; copyFile.Click += async (_, _) => await CopyFileAsync();
         var copyPath = new MenuFlyoutItem { Text = "Copy path" }; copyPath.Click += (_, _) => CopyPath();
         _copyFrameItem = new MenuFlyoutItem { Text = "Copy frame" }; _copyFrameItem.Click += CopyFrame_Click;
-        menu.Items.Add(copyFile); menu.Items.Add(copyPath); menu.Items.Add(_copyFrameItem);
+        _copyTextItem = new MenuFlyoutItem { Text = "Copy text" }; _copyTextItem.Click += CopyText_Click;
+        menu.Items.Add(copyFile); menu.Items.Add(copyPath); menu.Items.Add(_copyFrameItem); menu.Items.Add(_copyTextItem);
         menu.Closed += (_, _) => Focus(FocusState.Programmatic);
         MoreBar.Flyout = menu;
         StageCard.RightTapped += (_, e) =>
@@ -95,6 +97,7 @@ public sealed partial class ViewerPage : Page
                 var m = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
                 if (keys is not null) m.KeyboardAcceleratorTextOverride = keys;
                 m.Click += (_, _) => run();
+                IconMotion.Follow(m);
                 ctx.Items.Add(m);
                 return m;
             }
@@ -538,6 +541,8 @@ public sealed partial class ViewerPage : Page
         TransportPill.Visibility = timed ? Visibility.Visible : Visibility.Collapsed;
         StageHost.Margin = new Thickness(24, 24, 24, 88);            // the same for every kind, so stepping through files never shifts the stage
         _copyFrameItem.Visibility = visual ? Visibility.Visible : Visibility.Collapsed;
+        // Reading text needs a picture to read and a language pack Windows may not have.
+        _copyTextItem.Visibility = visual && TextInImage.Available ? Visibility.Visible : Visibility.Collapsed;
         ToolsPill.Visibility = visual || timed ? Visibility.Visible : Visibility.Collapsed;
         var isVideo = _item.Kind == "video";
         CopyFrameBtn.Visibility = visual ? Visibility.Visible : Visibility.Collapsed;
@@ -1234,6 +1239,28 @@ public sealed partial class ViewerPage : Page
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { App.Log("viewer-copyframe", ex, ex.Message); await Toast("Couldn't copy that."); }
+    }
+
+    /// <summary>Reads the words in the picture (or the video frame on screen) and puts them on the clipboard,
+    /// using the text recognition built into Windows.</summary>
+    private async void CopyText_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var file = await GetFrameFileAsync();
+            if (file is null) return;
+            var text = await TextInImage.ReadAsync(file);
+            if (text.Length == 0) { await Toast("No text to read here."); return; }
+            var data = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
+            data.SetText(text);
+            Clipboard.SetContent(data);
+            try { Clipboard.Flush(); } catch (Exception fx) { App.Log("viewer-copytext", fx, "flush: " + fx.Message); }
+            var lines = text.Split('\n').Length;
+            await Toast(lines == 1 ? "Text copied" : $"{lines} lines of text copied");
+        }
+        catch (OperationCanceledException) { }
+        catch (InvalidOperationException ex) { await Toast(ex.Message); }
+        catch (Exception ex) { App.Log("viewer-copytext", ex, ex.Message); await Toast("Couldn't read the text."); }
     }
 
     private async void SaveFrame_Click(object sender, RoutedEventArgs e)

@@ -123,7 +123,8 @@ public sealed class LineIcon : UserControl
         _path.SetBinding(Shape.StrokeProperty, new Binding { Source = this, Path = new PropertyPath(nameof(Foreground)) });
         _glyph.SetBinding(FontIcon.ForegroundProperty, new Binding { Source = this, Path = new PropertyPath(nameof(Foreground)) });
         Size = 16;
-        Loaded += (_, _) => FollowTheme();
+        PointerEntered += Nudge;
+        Loaded += (_, _) => { FollowTheme(); FollowHover(); };
         ActualThemeChanged += (_, _) => FollowTheme();
     }
 
@@ -175,6 +176,27 @@ public sealed class LineIcon : UserControl
     private double _stroke = 1.5;
     public double Stroke { get => _stroke; set { _stroke = value; Restroke(); } }
     private void Restroke() => _path.StrokeThickness = _filled ? 0 : _stroke * 24 / Math.Max(1, _box.Width);
+
+    /// <summary>The icon moves a little when the pointer reaches it, unless Icon motion is off.</summary>
+    private void Nudge(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) => IconMotion.Play(this, _kind);
+
+    // An icon usually sits inside a button that is larger than it is, and the pointer can land on the
+    // button without ever crossing the icon. Watch whichever button holds us, so the icon still answers.
+    private void FollowHover()
+    {
+        if (_hover is not null) return;
+        DependencyObject? node = this;
+        for (var i = 0; i < 6 && node is not null; i++)
+        {
+            node = VisualTreeHelper.GetParent(node);
+            if (node is not Microsoft.UI.Xaml.Controls.Primitives.ButtonBase b) continue;
+            _hover = b;
+            b.PointerEntered += Nudge;
+            Unloaded += (_, _) => { if (_hover is not null) { _hover.PointerEntered -= Nudge; _hover = null; } };
+            return;
+        }
+    }
+    private Microsoft.UI.Xaml.Controls.Primitives.ButtonBase? _hover;
 
     public double Size { get => _box.Width; set { _box.Width = value; _box.Height = value; _glyph.FontSize = value * 0.95; Restroke(); } }
 }
