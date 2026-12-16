@@ -40,6 +40,9 @@ class ScanTests(unittest.TestCase):
         write(self.root / "env" / "Lib" / "site-packages" / "icon.png")
         write(self.root / ".cache" / "icon.png")
         write(self.root / "renders" / "out" / "frame.png")       # a person's own output folder stays
+        write(self.root / "app" / "_internal" / "logo.png")      # what a packaged app ships with
+        write(self.root / "lib" / "numpy-2.5.3.dist-info" / "sample.png")
+        write(self.root / "proj" / "obj" / "Release" / "icon.png")
         write(self.root / "notes.zip")
         write(self.root / "tiny.jpg", 10)
         indexer.scan(self.rid, str(self.root))

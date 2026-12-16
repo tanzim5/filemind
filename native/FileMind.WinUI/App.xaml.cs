@@ -94,7 +94,7 @@ public partial class App : Application
             // Development aid: FILEMIND_DEV_LAUNCHER=<text> opens the launcher with that query once the engine is up.
             if (Environment.GetEnvironmentVariable("FILEMIND_DEV_LAUNCHER") is { Length: > 0 } dev)
             {
-                var t = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+                var t = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
                 t.Tick += (_, _) => { t.Stop(); Launcher.Toggle(); Launcher.DevQuery(dev); };
                 t.Start();
             }

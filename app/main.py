@@ -362,13 +362,19 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
           min_duration: float | None = None, max_duration: float | None = None,
           min_fps: float | None = None, aspect: str | None = None,
           codec: str | None = None, ids_only: bool = False, tag: str | None = None, label: str | None = None,
-          media: bool = False, directory: str | None = None):
+          media: bool = False, directory: str | None = None, name: str | None = None):
     where, args = ["f.status='done'"], []      # only fully read files; never half-processed cards
     if media:                                   # the All page can show just pictures and videos
         where.append("f.kind IN ('image','video')")
     hide = _min_side_sql()
     if hide:
         where.append(hide)
+    if name:
+        # Every word has to appear somewhere in the path, in any order: "contact mobile" finds
+        # shots/contact.mobile.png. This is what the launcher answers with while the model is still loading.
+        for word in str(name).split()[:6]:
+            where.append("f.path LIKE ? ESCAPE '\\'")
+            args.append("%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
     if directory:
         wanted_dir = os.path.normcase(directory)
         if _parents_ready(_library_generation()):
