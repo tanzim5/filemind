@@ -1,3 +1,4 @@
 # File Mind privacy policy
 
-See the [current privacy policy](../PRIVACY.md) for local storage, downloads, speech recognition and update checks.
+The policy lives at [PRIVACY.md](../PRIVACY.md) in the repository root, and is the same text the
+app shows in Settings > Privacy. A test keeps the two identical.

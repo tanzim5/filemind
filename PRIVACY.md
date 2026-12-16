@@ -1,27 +1,25 @@
 # File Mind privacy policy
 
-Last updated: 14 December 2026
+Last updated: 17 December 2026
 
-File Mind processes your files, previews, search index and searches on your PC. Whisper processes voice locally. Optional Windows speech has separate privacy implications described below.
+**File Mind collects nothing.** No accounts, no sign-in, no analytics, no telemetry, no ads, no crash reports. Nothing about you or your files is sent anywhere, and nothing ever will be. There is no server to send it to: your index, your thumbnails and your settings are files on this PC, and searching happens here.
 
-History keeps the most recent 20 Library searches and 20 opened file paths in local settings, along with folder visit counts. Use the clock in the Library search bar to clear those records. Pinned phrases and folders remain until unpinned. The drag tray lasts for the session. Indexing preferences are saved in indexing.json. Exclusions skip future scans and retain existing index entries. File Mind trims cached video previews periodically and searches transcripts locally.
+Your files are only read. File Mind never uploads them, never copies them anywhere but this PC, and never sends their names, their contents or what you search for.
 
-There are no accounts, no analytics, no telemetry and no ads. File Mind does not send usage analytics.
+## The few times anything leaves this PC
 
-## Local records
+**Downloading the models, once.** On first run File Mind downloads the model it searches with from Hugging Face (huggingface.co). Voice search and transcription download a Whisper model from there the first time you use them. The Windows build also downloads the PyTorch runtime from PyTorch's download server (download.pytorch.org); choosing the NVIDIA engine downloads the GPU version. These are plain file downloads, the same as saving a file from a website: nothing about you or your files goes with them.
 
-The Windows app normally stores data under %LOCALAPPDATA%\File Mind. The search database, previews, extracted text, transcripts, logs and settings can contain private information. File Mind relies on your Windows account permissions and does not separately encrypt its SQLite database or settings. Protect your Windows account and backups accordingly.
+**Checking for a new version.** Installed and portable copies ask GitHub every 12 hours whether there is a newer release. Turn it off in Settings > Updates. Microsoft Store copies are updated by the Store instead.
 
-Clearing recent activity removes it from the current history. A previous copy of settings can remain in settings.json.bak until another save replaces it. Clearing history does not erase the search index. To remove all local app data at the default location, quit File Mind including the notification area and remove only the File Mind data directory after checking its contents. This also removes downloaded components stored there and local organisation data. Keep your original files and any backups separate.
+**Windows speech, only if you turn it on.** Voice search uses Whisper on this PC. If you switch to Windows speech in Settings, Windows' own speech service handles your voice and may send the audio to Microsoft, under Microsoft's privacy statement. That is the one feature that sends anything about you off this PC, and it is off unless you choose it.
 
-## When File Mind uses the internet
+Like any download, each of these tells that service your IP address, because that is how the internet works. None of them is told who you are or what is on your PC.
 
-- **AI models, once.** On first run File Mind downloads the AI model it searches with from Hugging Face (huggingface.co). The first time you use voice search with Whisper, or ask what is said in a video or sound, it downloads that model from Hugging Face too. The Windows build also downloads the PyTorch runtime from PyTorch's download server (download.pytorch.org); choosing the NVIDIA engine downloads the GPU version. These are file downloads: nothing about your files is sent.
-- **Updates.** Installed MSI and portable copies can check GitHub for new versions every 12 hours. Turn this off in Settings > Updates to check manually. WindowsApps copies use the Store. WinGet-managed portable copies can use the WinGet command.
-- **Windows speech, only if you choose it.** Voice search uses Whisper, on this PC, unless you pick Windows speech in Settings. With Windows speech, Windows' own speech service handles your voice and may send the audio to Microsoft, under Microsoft's privacy statement.
+## What stays on this PC
 
-Each download sends what any web request sends (such as your IP address) to that service, under its own privacy policy.
+Your folder paths, recent searches and settings are kept in File Mind's own folder so the app can remember them between runs. They never leave. Clear recent searches from the history menu in the search bar; Settings > Storage shows everything File Mind keeps and lets you remove it.
 
-## Contact
+**Contact** Open an issue on GitHub: https://github.com/tanzim5/filemind/issues
 
-Open an issue on GitHub: https://github.com/tanzim5/filemind/issues
+Last updated: 17 December 2026

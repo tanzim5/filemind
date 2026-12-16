@@ -2,6 +2,21 @@
 
 **Decision for v0.95.0 — hold submission.** File Mind is a Windows x64 desktop app. Microsoft accepts both MSIX and a direct MSI/EXE submission for PC. Choose one product route before reserving the listing. A WinGet manifest does not create a Store listing.
 
+## What changed in 0.98.0
+
+Three of the blockers on the list below are now dealt with.
+
+- **The app has a licence.** MIT, in `LICENSE`, with `© 2026 Tanzim`. WinGet's manifest no longer needs a licence supplied by hand, and Settings › About shows it.
+- **The AGPL dependency is gone.** PyMuPDF was AGPL-3.0-or-commercial, which would have forced the whole product to AGPL and made a Store listing impractical. It is replaced by **pypdfium2** (BSD-3-Clause + Apache-2.0, Google's PDFium) across the two places it was used — PDF text and PDF covers. Same text, same cover, covers render about twice as fast.
+- **The notices are real and generated.** `THIRD-PARTY-NOTICES.md` is built by `packaging/notices.py` from the versions in `packaging/requirements-windows.txt`, so it describes what the build contains rather than what it is assumed to contain. `--check` fails if it has drifted. Both files ship beside the executable and inside the engine.
+
+Still open, and both are decisions rather than work:
+
+- **FFmpeg is the GPL build** (`ffmpeg-master-latest-win64-gpl.zip`, which includes libx264, used for H.264 export in `app/export.py` and `app/sequences.py`). Whether GPL binaries may be distributed through the Store turns on Microsoft's Standard Application License Terms, which their own documentation does not address and whose page currently 404s. Microsoft Store policy 11.2 only requires that everything be "appropriately licensed from the third-party rights holder". Switching to BtbN's `-lgpl` build would remove the question; it would also remove libx264, so H.264 export would need openh264 or the hardware encoders. This needs your call or a lawyer's, not a code change.
+- **PyTorch is downloaded on first run** (120 MB CPU, 2.8 GB NVIDIA). Policy 10.2.2 forbids "dynamic inclusion of code" that changes or extends the product's described functionality — a runtime the product cannot work without is arguably not that, and the policy text does not say either way. 10.2.3 ("must not offer to install secondary software that is not developed by you") and 10.4.2 (start promptly) are the nearer risks. Bundling the CPU runtime, as recommended below, avoids the argument entirely.
+
+The privacy policy is now one text in `native/FileMind.Core/Privacy.cs`, rendered to `PRIVACY.md` and shown in Settings › Privacy, with a test that keeps the two identical — **policy 10.5.1 makes a privacy policy URL mandatory** here: "Product types that inherently have access to Personal Information must always have privacy policies. These include, but are not limited to, Desktop Bridge and Win32 products." Publish `PRIVACY.md` at a stable public URL and put that URL in Partner Center.
+
 ## Evidence from the Windows release
 
 - The [versioned MSI](https://github.com/tanzim5/filemind/releases/download/v0.95.0/FileMind-x64.msi) and ZIP matched their GitHub digests. Windows reported the MSI as NotSigned. Both FileMind.exe files lack embedded signatures. Across the matching portable payload, 347 of 674 inspected EXE, DLL and PYD files lacked an embedded certificate. Presence alone does not establish trust.

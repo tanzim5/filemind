@@ -181,7 +181,9 @@ Set `FILEMIND_MODELS` to put the model elsewhere and `FILEMIND_DATA` for the ind
 
 ## Licence
 
-The EmbeddingGemma 2 weights are Google's, under the licence on their Hugging Face model card. The Windows app bundles [FFmpeg](https://ffmpeg.org) (LGPL/GPL). Interface fonts: Geist, Inter and Instrument Serif (SIL OFL). Sidebar icons: [Phosphor Icons](https://phosphoricons.com) (MIT).
+File Mind is MIT licensed — see [LICENSE](LICENSE). © 2026 Tanzim.
+
+The Windows download also carries other people's work under their own terms. [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists every one of them, generated from the versions the build actually ships. The part worth knowing: **FFmpeg is the GPL build** (it includes libx264), so the download as a whole carries GPL obligations even though File Mind's own code is MIT, and the notices say where to get that FFmpeg's source. The EmbeddingGemma 2 weights are Google's, under the licence on their model card.
 
 ---
 
