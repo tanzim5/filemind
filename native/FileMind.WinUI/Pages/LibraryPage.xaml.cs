@@ -95,6 +95,19 @@ public sealed partial class LibraryPage : Page
         });
     }
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(1200) };
+    // While a folder is being read the app follows it closely; when nothing is happening it steps back
+    // so an idle File Mind is not waking the engine every second all day.
+    private static readonly TimeSpan PollBusy = TimeSpan.FromMilliseconds(1200), PollIdle = TimeSpan.FromSeconds(6);
+    /// <summary>Folders that have gained a file we could index, and when the last one arrived.</summary>
+    private readonly HashSet<string> _newIn = new(StringComparer.OrdinalIgnoreCase);
+    private long _newFilesAt;
+    private static readonly HashSet<string> MediaExt = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".heif", ".avif", ".jfif",
+        ".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".wmv", ".mpg", ".mpeg",
+        ".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma",
+        ".pdf", ".docx", ".txt", ".md", ".rtf",
+    };
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(2.6) };
     private readonly DispatcherTimer _detailDebounce = new() { Interval = TimeSpan.FromMilliseconds(450) };
     private CancellationTokenSource _cts = new();
@@ -811,9 +824,21 @@ public sealed partial class LibraryPage : Page
                 watcher = new FileSystemWatcher(path)
                 {
                     NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName,
-                    IncludeSubdirectories = true
+                    IncludeSubdirectories = true,
+                    // A busy tree (a build, a big copy) overruns the default 8 KB and the watcher gives up.
+                    InternalBufferSize = 64 * 1024,
                 };
                 void Dirty(object sender, FileSystemEventArgs args) => queue.TryEnqueue(() => _checkMissing = true);
+                void Added(object sender, FileSystemEventArgs args) => queue.TryEnqueue(() =>
+                {
+                    // Files arrive in bursts (a camera import, a download). Wait for the folder to go
+                    // quiet, then read it again, so new files show up without restarting the app.
+                    if (!MediaExt.Contains(Path.GetExtension(args.FullPath))) return;
+                    _newIn.Add(path);
+                    _newFilesAt = Environment.TickCount64;
+                });
+                watcher.Created += Added;
+                watcher.Renamed += Added;
                 watcher.Deleted += Dirty;
                 watcher.Renamed += Dirty;
                 watcher.Error += (_, _) => queue.TryEnqueue(() =>
@@ -872,6 +897,18 @@ public sealed partial class LibraryPage : Page
                 _pendingScroll = ScrollOffset;
                 await ReloadAsync();
                 _wasIndexing = s.Running;
+            }
+            _timer.Interval = s.Running ? PollBusy : PollIdle;
+            if (_newFilesAt > 0 && !s.Running && Environment.TickCount64 - _newFilesAt > 4000)
+            {
+                _newFilesAt = 0;
+                var folders = _roots.Where(r => _newIn.Contains(r.Path)).ToList();
+                _newIn.Clear();
+                foreach (var root in folders)
+                {
+                    try { await Api.ReindexAsync(root.Id); }
+                    catch (Exception ex) { App.Log("watch-reindex", ex, ex.Message); }
+                }
             }
             IndexStrip.Visibility = s.Running ? Visibility.Visible : Visibility.Collapsed;
             if (s.Running)

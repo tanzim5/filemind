@@ -103,8 +103,8 @@ def run(plan_ops: list[dict], mode: str = "move") -> dict:
                 shutil.copy2(old, new)
             else:
                 shutil.move(old, new)
-                c.execute("UPDATE files SET path=?, name=? WHERE id=?",
-                          (new, os.path.basename(new), o["file_id"]))
+                c.execute("UPDATE files SET path=?, name=?, parent=? WHERE id=?",
+                          (new, os.path.basename(new), os.path.normcase(os.path.dirname(new)), o["file_id"]))
                 c.execute("DELETE FROM proposed_names WHERE file_id=?", (o["file_id"],))
             c.execute("INSERT INTO commit_ops(commit_id,file_id,old_path,new_path) VALUES(?,?,?,?)",
                       (commit_id, o["file_id"], old, new))
@@ -138,8 +138,9 @@ def undo(commit_id: int) -> dict:
                 os.makedirs(os.path.dirname(op["old_path"]), exist_ok=True)
                 shutil.move(op["new_path"], op["old_path"])
                 if op["file_id"]:
-                    c.execute("UPDATE files SET path=?, name=? WHERE id=?",
-                              (op["old_path"], os.path.basename(op["old_path"]), op["file_id"]))
+                    c.execute("UPDATE files SET path=?, name=?, parent=? WHERE id=?",
+                              (op["old_path"], os.path.basename(op["old_path"]),
+                               os.path.normcase(os.path.dirname(op["old_path"])), op["file_id"]))
             ok += 1
         except Exception as e:
             bad += 1

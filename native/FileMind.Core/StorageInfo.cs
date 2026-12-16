@@ -50,10 +50,11 @@ public static class StorageInfo
         try
         {
             if (Directory.Exists(data))
-                foreach (var dir in Directory.EnumerateDirectories(data))
+                // Older versions left one of these behind per launch, as a folder and later as a file.
+                foreach (var entry in Directory.EnumerateFileSystemEntries(data))
                 {
-                    var name = System.IO.Path.GetFileName(dir);
-                    if (name.StartsWith("desktop-session-", StringComparison.OrdinalIgnoreCase) || name == "webview") found.Add(dir);
+                    var name = System.IO.Path.GetFileName(entry);
+                    if (name.StartsWith("desktop-session-", StringComparison.OrdinalIgnoreCase) || name == "webview") found.Add(entry);
                 }
         }
         catch (Exception) { }
