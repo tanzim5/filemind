@@ -81,14 +81,18 @@ public sealed partial class DiscoverPage : Page
                 _at = 0;
                 DrawSuggestions();
             }
-            for (var tries = 0; tries < 72 && !ct.IsCancellationRequested; tries++)
+            // Themes are rebuilt behind the scenes while a folder is being read. Ask again with a growing
+            // wait — quickly at first, then every half minute — instead of poking the engine all day.
+            var wait = 2500;
+            for (var tries = 0; tries < 40 && !ct.IsCancellationRequested; tries++)
             {
                 var d = await Api.GetDiscoverAsync(ct);
                 ct.ThrowIfCancellationRequested();
                 DrawThemes(d.Groups);
                 if (!d.Building) break;
                 Note.Text = "Updating themes in the background…";
-                await Task.Delay(2500, ct);
+                await Task.Delay(wait, ct);
+                wait = Math.Min(30_000, (int)(wait * 1.6));
             }
             Note.Text = "";
             if (_ideas.Count == 0 && ThemesBox.Visibility == Visibility.Collapsed)
@@ -110,14 +114,37 @@ public sealed partial class DiscoverPage : Page
     private void DrawThemes(List<DiscoverGroup> groups)
     {
         var next = groups.Where(g => g.Key.StartsWith("theme:") && g.Count > 0).ToList();
-        if (_themes.Count > 0 && next.Count == _themes.Count && next.Zip(_themes).All(p =>
-            p.First.Key == p.Second.Key && p.First.Title == p.Second.Title && p.First.Count == p.Second.Count &&
-            p.First.Sample.FirstOrDefault()?.Id == p.Second.Sample.FirstOrDefault()?.Id)) return;
+        // While a folder is being read the counts move every few seconds. Rebuilding the grid for that
+        // threw away every picture and drew it again, which is the flicker — so when the same themes come
+        // back in the same order, only the numbers and any changed cover are touched.
+        if (next.Select(g => g.Key).SequenceEqual(_themes.Select(g => g.Key)))
+        {
+            for (var i = 0; i < next.Count && i < Themes.Children.Count; i++)
+            {
+                if (Themes.Children[i] is not StackPanel card) continue;
+                UpdateThemeCard(card, _themes[i], next[i]);
+            }
+            _themes = next;
+            return;
+        }
         _themes = next;
         Themes.Children.Clear();
         foreach (var g in _themes) Themes.Children.Add(ThemeCard(g));
         ThemesBox.Visibility = _themes.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         Themes.Columns = ColumnsFor(Themes.ActualWidth);
+    }
+
+    /// <summary>Changes only what moved on a card that is already on screen.</summary>
+    private void UpdateThemeCard(StackPanel card, DiscoverGroup was, DiscoverGroup now)
+    {
+        if (was.Count != now.Count && card.Children.ElementAtOrDefault(1) is StackPanel text
+            && text.Children.ElementAtOrDefault(1) is TextBlock count)
+            count.Text = $"{now.Count:N0}";
+        var wasCover = was.Sample.FirstOrDefault()?.Id;
+        var nowCover = now.Sample.FirstOrDefault()?.Id;
+        if (wasCover == nowCover || nowCover is null || card.Children.ElementAtOrDefault(0) is not Grid pic) return;
+        if (pic.Children.FirstOrDefault() is Image image) image.Source = new BitmapImage(Api.ThumbUri(nowCover.Value)) { DecodePixelWidth = 480 };
+        else pic.Children.Insert(0, new Image { Source = new BitmapImage(Api.ThumbUri(nowCover.Value)) { DecodePixelWidth = 480 }, Stretch = Stretch.UniformToFill });
     }
 
     /// <summary>Equal columns that follow the width, so the grid fills the page with no ragged edge.</summary>

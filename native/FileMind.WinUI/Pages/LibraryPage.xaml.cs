@@ -2002,7 +2002,7 @@ public sealed partial class LibraryPage : Page
     {
         try
         {
-            var text = await TextInImage.ReadAsync(await Windows.Storage.StorageFile.GetFileFromPathAsync(item.Path));
+            var text = (await TextInImage.ReadAsync(await Windows.Storage.StorageFile.GetFileFromPathAsync(item.Path))).Text;
             if (text.Length == 0) { ShowToast("No text to read here."); return; }
             var data = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
             data.SetText(text);
@@ -2029,7 +2029,6 @@ public sealed partial class LibraryPage : Page
             var m = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
             if (keys is not null) m.KeyboardAcceleratorTextOverride = keys;
             m.Click += (_, _) => run();
-            IconMotion.Follow(m);
             menu.Items.Add(m);
             return m;
         }

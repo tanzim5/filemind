@@ -106,6 +106,7 @@
                       Background="{StaticResource ToolbarGlassBrush}" BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1">
                 <Border.Shadow><ThemeShadow/></Border.Shadow>
                 <StackPanel Orientation="Horizontal" Spacing="2">
+                  <Button x:Name="TextBtn" Style="{StaticResource BarButton}" Click="TextLayer_Click" ToolTipService.ToolTip="Read the text in this picture" AutomationProperties.Name="Read text"><local:LineIcon Kind="text" Size="15"/></Button>
                   <Button x:Name="CopyFrameBtn" Style="{StaticResource BarButton}" Click="CopyFrame_Click" ToolTipService.ToolTip="Copy frame" AutomationProperties.Name="Copy frame"><local:LineIcon Kind="copy" Size="15"/></Button>
                   <Button x:Name="SaveFrameBtn" Style="{StaticResource BarButton}" Click="SaveFrame_Click" ToolTipService.ToolTip="Save frame as a picture" AutomationProperties.Name="Save frame"><local:LineIcon Kind="download" Size="15"/></Button>
                   <Button x:Name="ExportToolBtn" Style="{StaticResource BarButton}" Click="Export_Click" ToolTipService.ToolTip="Export: convert, shrink or resize into a new file" AutomationProperties.Name="Export"><local:LineIcon Kind="export" Size="15"/></Button>

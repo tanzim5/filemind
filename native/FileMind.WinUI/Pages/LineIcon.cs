@@ -184,7 +184,7 @@ public sealed class LineIcon : UserControl
     // button without ever crossing the icon. Watch whichever button holds us, so the icon still answers.
     private void FollowHover()
     {
-        if (_hover is not null) return;
+        if (_hover is not null || !IconMotion.Moves_(_kind)) return;
         DependencyObject? node = this;
         for (var i = 0; i < 6 && node is not null; i++)
         {

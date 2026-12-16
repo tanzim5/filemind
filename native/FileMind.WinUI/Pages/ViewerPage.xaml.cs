@@ -97,7 +97,6 @@ public sealed partial class ViewerPage : Page
                 var m = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
                 if (keys is not null) m.KeyboardAcceleratorTextOverride = keys;
                 m.Click += (_, _) => run();
-                IconMotion.Follow(m);
                 ctx.Items.Add(m);
                 return m;
             }
@@ -210,6 +209,15 @@ public sealed partial class ViewerPage : Page
     {
         if (FocusManager.GetFocusedElement(XamlRoot) is TextBox or PasswordBox or AutoSuggestBox or NumberBox or RichEditBox) return;
         var ctrl = Down(Windows.System.VirtualKey.Control);
+        if (TextLayerOpen)
+        {
+            switch (e.Key)
+            {
+                case Windows.System.VirtualKey.Escape: CloseTextLayer(); e.Handled = true; return;
+                case Windows.System.VirtualKey.A when ctrl: SelectAllText(); e.Handled = true; return;
+                case Windows.System.VirtualKey.C when ctrl: CopyScan(all: false); e.Handled = true; return;
+            }
+        }
         if (Down(Windows.System.VirtualKey.Menu)) return;                 // Alt+Left/Right stay Back and Forward
         var media = _player is not null;
         var handled = true;
@@ -501,14 +509,18 @@ public sealed partial class ViewerPage : Page
     // ------------------------------------------------------------------ one file
     private void Show(int index)
     {
+        CloseTextLayer();
+        _stageImage = null;
         // Keep only the last decoded image during rapid next/previous navigation.
         if (_pendingImage != null) MediaHost.Children.Remove(_pendingImage);
         _pendingImage = null;
         var next = _siblings[index];
         if (_player != null && next.Kind is "video" or "image")
         {
-            // Keep a still over the player handoff, never a second playing surface.
-            var cover = _videoCover?.Source ?? new TileVm(_item, Api).Thumb;
+            // Keep a still over the player handoff, never a second playing surface. Without a still the
+            // stage goes black for as long as the next file takes to open, which reads as a flash.
+            var cover = _videoCover?.Source ?? new TileVm(_item, Api).Thumb
+                        ?? (_item.HasThumb ? new BitmapImage(Api.ThumbUri(_item.Id)) : null);
             try
             {
                 foreach (var video in MediaHost.Children.OfType<MediaPlayerElement>()) video.SetMediaPlayer(null);
@@ -543,6 +555,7 @@ public sealed partial class ViewerPage : Page
         _copyFrameItem.Visibility = visual ? Visibility.Visible : Visibility.Collapsed;
         // Reading text needs a picture to read and a language pack Windows may not have.
         _copyTextItem.Visibility = visual && TextInImage.Available ? Visibility.Visible : Visibility.Collapsed;
+        TextBtn.Visibility = _item.Kind == "image" && TextInImage.Available ? Visibility.Visible : Visibility.Collapsed;
         ToolsPill.Visibility = visual || timed ? Visibility.Visible : Visibility.Collapsed;
         var isVideo = _item.Kind == "video";
         CopyFrameBtn.Visibility = visual ? Visibility.Visible : Visibility.Collapsed;
@@ -596,6 +609,23 @@ public sealed partial class ViewerPage : Page
 
     private ScrollViewer? _pendingImage;
     private List<UIElement>? _stale;
+
+    /// <summary>Takes the previous file's picture off the stage over a few frames. Removing it the instant
+    /// the next one decodes is a visible cut; this lets the two overlap.</summary>
+    private void FadeAway(IEnumerable<UIElement> old)
+    {
+        foreach (var e in old)
+        {
+            if (e is not FrameworkElement f) { MediaHost.Children.Remove(e); continue; }
+            f.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(140) };
+            f.Opacity = 0;
+            var timer = DispatcherQueue.CreateTimer();
+            timer.Interval = TimeSpan.FromMilliseconds(170);
+            timer.IsRepeating = false;
+            timer.Tick += (t, _) => { t.Stop(); MediaHost.Children.Remove(f); };
+            timer.Start();
+        }
+    }
     private void Teardown(bool keepStage = false)
     {
         _videoCover = null;
@@ -808,6 +838,7 @@ public sealed partial class ViewerPage : Page
     private void BuildImage()
     {
         var img = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        _stageImage = img;
         var frame = new Grid
         {
             Width = MediaHost.ActualWidth, Height = MediaHost.ActualHeight,
@@ -872,7 +903,7 @@ public sealed partial class ViewerPage : Page
             _pendingImage = null;
             sv.Opacity = 1;
             if (stale is null) return;
-            foreach (var old in stale) MediaHost.Children.Remove(old);
+            FadeAway(stale);
             stale = null;
         }
         frame.SizeChanged += (_, _) => Reveal();
@@ -883,6 +914,7 @@ public sealed partial class ViewerPage : Page
         };
         _pendingImage = sv;
         sv.Opacity = 0;
+        sv.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(140) };
         MediaHost.Children.Add(sv);
         img.Source = new BitmapImage(Api.FileUri(_item.Id));
     }
@@ -985,7 +1017,7 @@ public sealed partial class ViewerPage : Page
         void RevealVideo()
         {
             if (previousImage is null || _player != player) return;
-            foreach (var old in previousImage) MediaHost.Children.Remove(old);
+            FadeAway(previousImage);
             previousImage = null;
         }
         if (previousImage != null) MediaHost.Children.Insert(0, element);
@@ -1249,7 +1281,7 @@ public sealed partial class ViewerPage : Page
         {
             var file = await GetFrameFileAsync();
             if (file is null) return;
-            var text = await TextInImage.ReadAsync(file);
+            var text = (await TextInImage.ReadAsync(file)).Text;
             if (text.Length == 0) { await Toast("No text to read here."); return; }
             var data = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
             data.SetText(text);
@@ -1743,6 +1775,9 @@ public sealed partial class ViewerPage : Page
     {
         void ResetSimilar()
         {
+            // Emptying the row collapses the page and everything under the stage jumps up. Hold the height
+            // it had until the replacements are in, then let it find its own again.
+            if (More.Children.Count > 0 && MoreBelowHost.ActualHeight > 1) MoreBelowHost.MinHeight = MoreBelowHost.ActualHeight;
             More.Children.Clear();
             _moreSel.Clear(); _moreRing.Clear(); _moreTile.Clear();
             _similar = []; _shown = 0;
@@ -1755,6 +1790,7 @@ public sealed partial class ViewerPage : Page
             _similar = list.Where(f => f.Id != _item.Id).ToList();
             MoreNote.Text = SideNote.Text = _similar.Count == 0 ? "Nothing similar has been indexed yet." : "Closest first, by what is in them. Click any to follow it.";
             AddMore();
+            DispatcherQueue.TryEnqueue(() => MoreBelowHost.MinHeight = 0);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { if (ct.IsCancellationRequested) return; ResetSimilar(); App.Log("viewer-similar", ex, ex.Message); MoreNote.Text = SideNote.Text = "Couldn't find similar files just now."; }
