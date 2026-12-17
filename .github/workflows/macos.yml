@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   apple-silicon:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 55
     outputs:
       tag: ${{ steps.tested.outputs.tag }}
