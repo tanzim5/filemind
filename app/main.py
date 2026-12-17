@@ -54,6 +54,10 @@ def _startup():
     """Only opens the database, so the app answers at once; everything else settles in the background."""
     db.init()
     import threading
+    # The model is what a search waits on, so start loading it now rather than from inside _settle,
+    # which sleeps and then does housekeeping on the whole database first. On this machine that moved
+    # the first search from about 8 seconds down to the time it takes to type one.
+    threading.Thread(target=_load_search_model, daemon=True).start()
     threading.Thread(target=_settle, daemon=True).start()
 
 
@@ -74,13 +78,15 @@ def _settle():
         _drop_files(c, "root_id NOT IN (SELECT id FROM roots)")     # left behind by a folder that was forgotten long ago
         indexer.invalidate()
         import threading
-        threading.Thread(target=_load_search_model, daemon=True).start()   # loaded once, kept for good; never in front of a request
         threading.Thread(target=_warm_ideas, daemon=True).start()   # search ideas, once the first screen is up
         time.sleep(3)
         indexer.backfill_colors()
+        indexer.backfill_thumb_sizes()
+        _backfill_parents(c)
         media_meta.backfill()
         time.sleep(20)
         _sweep_thumbs(c)
+        db.checkpoint()
         # pick up anything new in the folders you added (cheap when nothing changed)
         for r in c.execute("SELECT id, path FROM roots ORDER BY id").fetchall():
             if os.path.isdir(r["path"]):
@@ -118,8 +124,17 @@ def _thumb_dims(name):
     return _dims[name]
 
 
+def _thumb_wh(r):
+    """Preview size: straight off the row where it was stored, and only measured here for rows
+    written before that column existed (indexer.backfill_thumb_sizes fills those in)."""
+    keys = r.keys()
+    if "tw" in keys and r["tw"] is not None:
+        return (r["tw"], r["th"]) if r["tw"] and r["th"] else None
+    return _thumb_dims(r["thumb"])
+
+
 def _file_dict(r, score=None):
-    dm = _thumb_dims(r["thumb"])
+    dm = _thumb_wh(r)
     d = {"tw": dm[0] if dm else None, "th": dm[1] if dm else None, "id": r["id"], "name": r["name"], "path": r["path"], "ext": r["ext"], "kind": r["kind"],
          "size": r["size"], "mtime": r["mtime"], "has_thumb": bool(r["thumb"]), "thumb": r["thumb"] or None,
          "status": r["status"], "mode": r["embed_mode"], "snippet": r["snippet"],
@@ -206,6 +221,28 @@ def _library_generation():
             raise
         return None
     return (db.DB_PATH, row[0]) if row else None
+
+
+@lru_cache(maxsize=1)
+def _parents_ready(generation) -> bool:
+    """True once every row carries its parent folder, so the folder filter can use the index."""
+    try:
+        return db.conn().execute("SELECT 1 FROM files WHERE parent IS NULL LIMIT 1").fetchone() is None
+    except sqlite3.OperationalError:
+        return False
+
+
+def _backfill_parents(c, batch: int = 2000) -> int:
+    """Fills in the parent folder of rows written before that column existed."""
+    done = 0
+    while True:
+        rows = c.execute("SELECT id, path FROM files WHERE parent IS NULL LIMIT ?", (batch,)).fetchall()
+        if not rows:
+            return done
+        c.executemany("UPDATE files SET parent=? WHERE id=?",
+                      [(os.path.normcase(os.path.dirname(r["path"])), r["id"]) for r in rows])
+        c.commit()
+        done += len(rows)
 
 
 @lru_cache(maxsize=1)
@@ -310,6 +347,9 @@ def status():
     s = dict(indexer.state)
     s["removed"] = indexer.removal_epoch
     s["elapsed"] = round(time.time() - s["started"], 1) if s["running"] else 0
+    # Whether a search would have to wait for the model. Browsing and name matching never do.
+    s["model_loaded"] = embedder.loaded()
+    s["model_ready"] = embedder.ready()
     return s
 
 
@@ -328,17 +368,27 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
           min_duration: float | None = None, max_duration: float | None = None,
           min_fps: float | None = None, aspect: str | None = None,
           codec: str | None = None, ids_only: bool = False, tag: str | None = None, label: str | None = None,
-          media: bool = False, directory: str | None = None):
+          media: bool = False, directory: str | None = None, name: str | None = None):
     where, args = ["f.status='done'"], []      # only fully read files; never half-processed cards
     if media:                                   # the All page can show just pictures and videos
         where.append("f.kind IN ('image','video')")
     hide = _min_side_sql()
     if hide:
         where.append(hide)
+    if name:
+        # Every word has to appear somewhere in the path, in any order: "contact mobile" finds
+        # shots/contact.mobile.png. This is what the launcher answers with while the model is still loading.
+        for word in str(name).split()[:6]:
+            where.append("f.path LIKE ? ESCAPE '\\'")
+            args.append("%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
     if directory:
-        db.conn().create_function("parent_dir", 1, lambda p: os.path.normcase(os.path.dirname(p)), deterministic=True)
-        where.append("parent_dir(f.path)=?")
-        args.append(os.path.normcase(directory))
+        wanted_dir = os.path.normcase(directory)
+        if _parents_ready(_library_generation()):
+            where.append("f.parent=?")            # indexed; the fallback below calls into Python for every row
+        else:
+            db.conn().create_function("parent_dir", 1, lambda p: os.path.normcase(os.path.dirname(p)), deterministic=True)
+            where.append("parent_dir(f.path)=?")
+        args.append(wanted_dir)
     if root:
         where.append("f.root_id=?"); args.append(root)
     if kind and kind != "all":
@@ -419,7 +469,8 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
         ids.sort(key=lambda i: colors_mod.rainbow_key(meta[i]["dom"]))
     if ids_only:
         return {"ids": ids}
-    total, page = len(ids), ids[offset:offset + limit]
+    # A negative limit means "all of them"; ids[a:a-1] would quietly drop the last file.
+    total, page = len(ids), ids[offset:] if limit < 0 else ids[offset:offset + limit]
     rows = {}
     if page:
         rows = {r["id"]: r for r in c.execute(f"SELECT * FROM files WHERE id IN ({','.join(str(int(i)) for i in page)})")}
@@ -633,30 +684,37 @@ def facets(body: dict = Body(...)):
     if not total:
         return {"total": 0, "facets": []}
     c = db.conn()
-    rows = []
-    for start in range(0, total, 900):
-        chunk = ids[start:start + 900]
-        rows += c.execute(f"SELECT kind,width,height,duration,fps,size,mtime FROM files WHERE id IN ({','.join('?' * len(chunk))})", chunk).fetchall()
     now = time.time()
     day = 86400
+    w, h = "COALESCE(f.width,0)", "COALESCE(f.height,0)"
+    d, size, when = "COALESCE(f.duration,0)", "COALESCE(f.size,0)", "COALESCE(f.mtime,0)"
+    # (group, key, label, hint, SQL test). Counted by SQLite: in Python this was fourteen passes
+    # over every row on screen, about 220 ms on a library of 16,000 files.
     tests = [
-        ("Quality", "4k", "4K", "At least 3840 × 2160", lambda r: (r["width"] or 0) * (r["height"] or 0) >= 3840 * 2160),
-        ("Quality", "hd", "HD or better", "At least 1920 × 1080", lambda r: (r["width"] or 0) * (r["height"] or 0) >= 1920 * 1080),
-        ("Shape", "portrait", "Vertical", "Taller than wide", lambda r: r["width"] and r["height"] and r["width"] < r["height"]),
-        ("Shape", "square", "Square", "About as wide as tall", lambda r: r["width"] and r["height"] and r["width"] * 1.1 >= r["height"] and r["height"] * 1.1 >= r["width"]),
-        ("Shape", "wide", "Widescreen", "16:9 or wider", lambda r: r["width"] and r["height"] and r["width"] >= r["height"] * 1.7),
-        ("Length", "short", "Under 30 s", "Clips and short sounds", lambda r: r["duration"] and r["duration"] <= 30),
-        ("Length", "long", "Over 1 min", "Longer videos and audio", lambda r: r["duration"] and r["duration"] >= 60),
-        ("Motion", "60fps", "60 fps", "Smooth, high frame rate", lambda r: (r["fps"] or 0) >= 50),
-        ("File size", "big", "Over 20 MB", "Large files", lambda r: (r["size"] or 0) >= 20_000_000),
-        ("File size", "huge", "Over 500 MB", "Very large files", lambda r: (r["size"] or 0) >= 500_000_000),
-        ("Date", "today", "Today", "Changed in the last day", lambda r: (r["mtime"] or 0) >= now - day),
-        ("Date", "week", "This week", "Last 7 days", lambda r: (r["mtime"] or 0) >= now - 7 * day),
-        ("Date", "month", "This month", "Last 30 days", lambda r: (r["mtime"] or 0) >= now - 30 * day),
-        ("Date", "year", "This year", "Last 365 days", lambda r: (r["mtime"] or 0) >= now - 365 * day),
+        ("Quality", "4k", "4K", "At least 3840 × 2160", f"{w}*{h} >= 8294400"),
+        ("Quality", "hd", "HD or better", "At least 1920 × 1080", f"{w}*{h} >= 2073600"),
+        ("Shape", "portrait", "Vertical", "Taller than wide", f"{w}>0 AND {h}>0 AND f.width<f.height"),
+        ("Shape", "square", "Square", "About as wide as tall", f"{w}>0 AND {h}>0 AND f.width*1.1>=f.height AND f.height*1.1>=f.width"),
+        ("Shape", "wide", "Widescreen", "16:9 or wider", f"{w}>0 AND {h}>0 AND f.width>=f.height*1.7"),
+        ("Length", "short", "Under 30 s", "Clips and short sounds", f"{d}>0 AND f.duration<=30"),
+        ("Length", "long", "Over 1 min", "Longer videos and audio", f"{d}>0 AND f.duration>=60"),
+        ("Motion", "60fps", "60 fps", "Smooth, high frame rate", "COALESCE(f.fps,0) >= 50"),
+        ("File size", "big", "Over 20 MB", "Large files", f"{size} >= 20000000"),
+        ("File size", "huge", "Over 500 MB", "Very large files", f"{size} >= 500000000"),
+        ("Date", "today", "Today", "Changed in the last day", f"{when} >= {now - day}"),
+        ("Date", "week", "This week", "Last 7 days", f"{when} >= {now - 7 * day}"),
+        ("Date", "month", "This month", "Last 30 days", f"{when} >= {now - 30 * day}"),
+        ("Date", "year", "This year", "Last 365 days", f"{when} >= {now - 365 * day}"),
     ]
-    out = [{"group": g, "key": k, "label": lab, "hint": hint, "count": sum(1 for r in rows if t(r))}
-           for g, k, lab, hint, t in tests]
+    sums = ", ".join(f"SUM(CASE WHEN {sql} THEN 1 ELSE 0 END)" for *_, sql in tests)
+    counts = [0] * len(tests)
+    for start in range(0, total, 900):
+        chunk = ids[start:start + 900]
+        row = c.execute(f"SELECT {sums} FROM files f WHERE f.id IN ({','.join('?' * len(chunk))})", chunk).fetchone()
+        for i, value in enumerate(row):
+            counts[i] += value or 0
+    out = [{"group": g, "key": k, "label": lab, "hint": hint, "count": counts[i]}
+           for i, (g, k, lab, hint, _) in enumerate(tests)]
     return {"total": total, "facets": out}
 
 
@@ -731,7 +789,16 @@ def _scan_sources(ids, media):
 
 @app.get("/api/colors")
 def color_counts():
-    from collections import Counter
+    gen = _library_generation()
+    return _cached_colors(gen) if gen else _scan_colors()
+
+
+@lru_cache(maxsize=1)
+def _cached_colors(generation):
+    return _scan_colors()
+
+
+def _scan_colors():
     cnt = Counter()
     for r in db.conn().execute("SELECT pal FROM files WHERE status='done' AND pal IS NOT NULL"):
         for k, v in colors_mod.shares(r["pal"]).items():
@@ -796,6 +863,16 @@ def moods():
 @app.get("/api/name_groups")
 def name_groups(min_count: int = 4):
     """Files whose names share a shape (e.g. 'tea chai india', 'ty #', 'download') and that no known tool claims."""
+    gen = _library_generation()
+    return _cached_name_groups(gen, min_count) if gen else _scan_name_groups(min_count)
+
+
+@lru_cache(maxsize=2)
+def _cached_name_groups(generation, min_count):
+    return _scan_name_groups(min_count)
+
+
+def _scan_name_groups(min_count: int):
     from collections import defaultdict
     g = defaultdict(list)
     c = db.conn()

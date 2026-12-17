@@ -50,15 +50,21 @@ def extract_text(path: Path, kind: str) -> str:
     ext = path.suffix.lower()
     try:
         if ext == ".pdf":
-            import fitz  # pymupdf
+            import pypdfium2 as pdfium
             parts, total = [], 0
-            with fitz.open(path) as doc:
-                for page in doc:
-                    t = page.get_text()
+            doc = pdfium.PdfDocument(path)
+            try:
+                for number, page in enumerate(doc):
+                    textpage = page.get_textpage()
+                    t = textpage.get_text_bounded()
+                    textpage.close()
+                    page.close()
                     parts.append(t)
                     total += len(t)
-                    if total >= MAX_TEXT_CHARS or page.number >= 6:
+                    if total >= MAX_TEXT_CHARS or number >= 6:
                         break
+            finally:
+                doc.close()
             return " ".join("".join(parts).split())[:MAX_TEXT_CHARS]
         if ext == ".docx":
             import docx
@@ -76,6 +82,17 @@ def extract_text(path: Path, kind: str) -> str:
 def _thumb_path(path: Path) -> Path:
     h = hashlib.sha1((str(path) + "|480").encode("utf-8", "ignore")).hexdigest()
     return THUMB_DIR / f"{h}.jpg"
+
+
+def thumb_size(name: str | None) -> tuple[int, int] | None:
+    """The pixel size of a preview we made. Stored on the file row, so the gallery never opens it to measure."""
+    if not name:
+        return None
+    try:
+        with Image.open(THUMB_DIR / name) as im:
+            return im.size
+    except Exception:
+        return None
 
 
 def make_thumb(path: Path, kind: str) -> str | None:
@@ -102,12 +119,16 @@ def make_thumb(path: Path, kind: str) -> str | None:
                     capture_output=True, timeout=60)
             return out.name if out.exists() else None
         if path.suffix.lower() == ".pdf":
-            import fitz  # pymupdf
-            with fitz.open(path) as doc:
+            import pypdfium2 as pdfium
+            doc = pdfium.PdfDocument(path)
+            try:
                 page = doc[0]
-                zoom = 480 / max(page.rect.width, 1)
-                pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
-                pix.save(str(out), jpg_quality=82)
+                zoom = 480 / max(page.get_width(), 1)
+                cover = page.render(scale=zoom).to_pil().convert("RGB")
+                page.close()
+                cover.save(out, quality=82)
+            finally:
+                doc.close()
             return out.name
         if kind in ("text", "code", "doc"):
             return _text_card(path, kind, out)

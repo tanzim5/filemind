@@ -134,6 +134,10 @@ public sealed class FileQuery
     public bool IsNarrowed => Kind != "all" || Root is not null || DirectoryPath is not null || Project is not null || Unassigned
         || Color is not null || Near is not null || Source is not null || Discover is not null || Pattern is not null || Tag is not null || Label is not null || HasDetailFilters;
 
+    /// <summary>Every word has to appear somewhere in the file's path. Used by quick search for an answer
+    /// that needs no model, so results are on screen while the meaning search is still running.</summary>
+    public string? NameContains { get; set; }
+
     public string ToQueryString(int limit, int offset)
     {
         var parts = new List<string> { $"sort={Uri.EscapeDataString(Sort)}", $"limit={limit}", $"offset={offset}" };
@@ -148,6 +152,7 @@ public sealed class FileQuery
         Add("directory", DirectoryPath); Add("root", Root); Add("project", Project);
         if (Unassigned) Add("unassigned", "true");
         Add("color", Color); Add("near", Near); Add("source", Source); Add("discover", Discover); Add("pattern", Pattern); Add("tag", Tag); Add("label", Label);
+        Add("name", NameContains);
         foreach (var (k, v) in DetailFilters()) Add(k, v);
         return string.Join('&', parts);
     }

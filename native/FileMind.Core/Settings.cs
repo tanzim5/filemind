@@ -40,6 +40,9 @@ public sealed class AppSettings
     public string VoiceEngine { get; set; } = "whisper";
     /// <summary>The window is glass (the desktop shows through); off makes it solid.</summary>
     public bool GlassHover { get; set; } = true;
+
+    /// <summary>Icons move a little when the pointer reaches them.</summary>
+    public bool IconMotion { get; set; } = true;
     public bool Glass { get; set; } = true;
     /// <summary>Closing the window keeps File Mind in the notification area so the shortcut keeps working.</summary>
     public bool KeepRunning { get; set; } = true;

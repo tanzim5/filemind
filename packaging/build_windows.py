@@ -90,14 +90,10 @@ def main():
     app = OUT / "FileMind"
     (app / "_internal" / "runtime-windows.json").rename(app / "_internal" / "runtime.json")
     shutil.copy(ROOT / "README.md", app / "README.md")
-    (app / "LICENSES.txt").write_text(
-        "File Mind bundles:\n"
-        "- FFmpeg (ffmpeg.exe, ffprobe.exe), https://ffmpeg.org — licensed under the GNU LGPL/GPL (run `ffmpeg -L` for this build); source at https://ffmpeg.org/download.html\n"
-        "- Python and the open-source packages listed in the File Mind repository (Transformers Apache-2.0, ...)\n"
-        "- PyMuPDF (AGPL-3.0 or commercial licence), https://pymupdf.readthedocs.io/en/latest/about.html\n"
-        "The downloaded model is subject to the terms at https://huggingface.co/google/embeddinggemma-2.\n"
-        "PyTorch, downloaded on first run from pytorch.org, is BSD-licensed; its CUDA build includes NVIDIA CUDA "
-        "libraries under the NVIDIA CUDA EULA.\n", encoding="utf-8")
+    for name in ("LICENSE", "THIRD-PARTY-NOTICES.md"):
+        if not (ROOT / name).is_file():
+            raise SystemExit(f"{name} is missing: the build must ship it")
+        shutil.copy(ROOT / name, app / name)
     if not a.no_zip:
         zipped = shutil.make_archive(str(DIST / "FileMind-Engine"), "zip", OUT, "FileMind")
         print(f"\n{zipped}  {Path(zipped).stat().st_size / 2**20:.0f} MB")

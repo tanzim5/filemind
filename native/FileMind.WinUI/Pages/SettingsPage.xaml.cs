@@ -31,6 +31,7 @@ public sealed partial class SettingsPage : Page
         CacheBudget.SelectedIndex = St.ThumbnailMB switch { 64 => 0, 256 => 2, 512 => 3, _ => 1 };
         GlassSlider.Value = St.Transparency * 100;
         HoverSwitch.IsOn = St.GlassHover;
+        IconMotionSwitch.IsOn = St.IconMotion;
         GlassSwitch.IsOn = St.Glass; GlassSlider.IsEnabled = St.Glass;
         VoiceEngineBox.SelectedIndex = St.VoiceEngine == "windows" ? 1 : 0; ShowVoiceNote();
         MinSideBox.SelectedIndex = Math.Max(0, new[] { 0, 256, 300, 512, 720, 1080 }.ToList().IndexOf(St.MinSide));
@@ -137,22 +138,9 @@ public sealed partial class SettingsPage : Page
     private readonly List<(string Name, FrameworkElement Card, ToggleButton Chip)> _sections = [];
     private bool _jumping;
 
-    private static readonly (string Head, string Text)[] PrivacyParts =
-    [
-        ("", "File Mind indexes and searches your files on this PC. Whisper processes voice locally. Optional Windows speech may send audio to Microsoft."),
-        ("", "There are no accounts, no analytics, no telemetry and no ads. File paths and searches can remain in local settings and their backup. Use the search bar history menu to clear recent activity."),
-        ("When File Mind uses the internet", ""),
-        ("AI models, once.", "On first run File Mind downloads the AI model it searches with from Hugging Face (huggingface.co). The first time you use voice search with Whisper, or ask what is said in a video or sound, it downloads that model from Hugging Face too. The Windows build also downloads the PyTorch runtime from PyTorch's download server (download.pytorch.org); choosing the NVIDIA engine downloads the GPU version. These are file downloads: nothing about your files is sent."),
-        ("Updates.", "MSI and portable copies can check GitHub for updates every 12 hours. Turn this off in Settings > Updates to check manually. WindowsApps copies use the Store. WinGet-managed portable copies can use WinGet."),
-        ("Windows speech, only if you choose it.", "Voice search uses Whisper, on this PC, unless you pick Windows speech in Settings. With Windows speech, Windows' own speech service handles your voice and may send the audio to Microsoft, under Microsoft's privacy statement."),
-        ("", "Each download sends what any web request sends (such as your IP address) to that service, under its own privacy policy."),
-        ("Contact", "Open an issue on GitHub: https://github.com/tanzim5/filemind/issues"),
-        ("", "Last updated: 14 December 2026"),
-    ];
-
     private void BuildPrivacy()
     {
-        foreach (var (head, text) in PrivacyParts)
+        foreach (var (head, text) in Privacy.Parts.Select(p => (p.Head, p.Body)))
         {
             if (text.Length == 0) { PrivacyBody.Children.Add(new TextBlock { Text = head, Style = Ui.Style("SectionLabel"), Margin = new Thickness(0, 6, 0, 0) }); continue; }
             var t = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = (Style)Resources["Helper"], IsTextSelectionEnabled = true, FontSize = 13 };
@@ -165,22 +153,48 @@ public sealed partial class SettingsPage : Page
         }
     }
 
+    private async void Licence_Click(object s, RoutedEventArgs e) => await ShowLegalAsync("Licence", Legal.LicenceFile);
+
+    private async void Notices_Click(object s, RoutedEventArgs e) => await ShowLegalAsync("Third-party notices", Legal.NoticesFile);
+
+    private void Source_Click(object s, RoutedEventArgs e) => Legal.OpenSource();
+
+    /// <summary>Shows a shipped text file in a scrolling dialog, so the licence can be read without leaving the app.</summary>
+    private async Task ShowLegalAsync(string title, string file)
+    {
+        if (Legal.Read(file) is not { } text) return;
+        var body = new ScrollViewer
+        {
+            MaxHeight = 460,
+            Content = new TextBlock
+            {
+                Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
+                FontSize = 12.5, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas, Cascadia Mono, monospace"),
+                Foreground = Ui.Brush("GlassTextSecondaryBrush"),
+            },
+        };
+        await Dialogs.ShowMessageAsync(XamlRoot, title, body);
+    }
+
     private void BuildSections()
     {
         foreach (var (name, card) in new (string, FrameworkElement)[] { ("Appearance", SecAppearance), ("Library", SecLibrary), ("Search & voice", SecSearch), ("Updates", SecUpdates), ("Folders", SecFolders), ("Privacy", SecPrivacy), ("About", SecAbout) })
         {
             var chip = new ToggleButton { Style = Ui.Style("GlassChip"), Padding = new Thickness(12, 5, 12, 5), CornerRadius = new CornerRadius(6), Content = new TextBlock { Text = name, FontSize = 12.5 } };
             var c = card;
-            chip.Click += (_, _) =>
-            {
-                var y = c.TransformToVisual((UIElement)Scroller.Content).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
-                _jumping = true;
-                Scroller.ChangeView(null, Math.Max(0, y - 4), null, !Anim.On);
-                Highlight(c);
-            };
+            chip.Click += (_, _) => JumpTo(c);
             _sections.Add((name, card, chip)); SectionNav.Children.Add(chip);
         }
         Highlight(SecAppearance);
+    }
+
+    /// <summary>Scrolls a section's card to the top of the panel and marks its chip.</summary>
+    private void JumpTo(FrameworkElement card)
+    {
+        var y = card.TransformToVisual((UIElement)Scroller.Content).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+        _jumping = true;
+        Scroller.ChangeView(null, Math.Max(0, y - 4), null, !Anim.On);
+        Highlight(card);
     }
 
     private void Highlight(FrameworkElement current) { foreach (var s in _sections) s.Chip.IsChecked = ReferenceEquals(s.Card, current); }
@@ -372,6 +386,13 @@ public sealed partial class SettingsPage : Page
         Save(); App.Window?.ApplyGlass();
     }
 
+    private void IconMotion_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        St.IconMotion = IconMotionSwitch.IsOn;
+        Save();
+    }
+
     private void ShowVoiceNote() => VoiceEngineNote.Text = St.VoiceEngine == "windows"
         ? "Windows reads your voice, with no download. Windows may send the audio to Microsoft (needs Online speech recognition on)."
         : "Whisper reads your voice on this PC, so nothing is uploaded. One-time download of about 145 MB.";
@@ -537,6 +558,10 @@ public sealed partial class SettingsPage : Page
         catch (Exception ex) { FileMind.Core.Diag.Log("Settings.folders", ex); }
 
         About.Text = $"File Mind {Updater.CurrentVersion} (native)\nData: {rt.Paths.Root}\nInstalled as: {Updater.Mode switch { InstallMode.Store => "Microsoft Store (the Store updates it)", InstallMode.Winget => "winget", InstallMode.Msi => "installer (updates itself)", _ => "unzipped folder" }}";
+        AboutAuthor.Text = $"Made by {Legal.Author}.  {Legal.Copyright}";
+        AboutLicence.Text = Legal.Summary;
+        LicenceBtn.IsEnabled = Legal.Read(Legal.LicenceFile) is not null;
+        NoticesBtn.IsEnabled = Legal.Read(Legal.NoticesFile) is not null;
         UpdatesSwitch.IsOn = rt.Settings.CheckUpdates;
         MediaOnlySwitch.IsOn = rt.Settings.OnlyPicturesVideos;
         OcrChoice.SelectedIndex = rt.Settings.OcrMode switch { "all" => 1, "off" => 2, _ => 0 };

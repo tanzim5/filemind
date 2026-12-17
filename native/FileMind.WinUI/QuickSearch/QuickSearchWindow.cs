@@ -18,7 +18,7 @@ namespace FileMind.QuickSearch;
 /// the actions and their keys. Created once at startup and only hidden, so it appears instantly.</summary>
 public sealed class QuickSearchWindow : Window
 {
-    private const int Width_ = 840, CollapsedHeight = 62, ExpandedHeight = 500, Limit = 40;
+    private const int Width_ = 840, CollapsedHeight = 62, ExpandedHeight = 500, Limit = 40, NameLimit = 14;
 
     private readonly TextBox _box;
     private readonly Button _mic;
@@ -29,7 +29,8 @@ public sealed class QuickSearchWindow : Window
     private readonly Grid _body, _footer;
     private readonly Border _divider, _preview;
     private readonly StackPanel _info;
-    private readonly DispatcherTimer _debounce = new() { Interval = TimeSpan.FromMilliseconds(150) };
+    // Short: the name pass costs about 11 ms and needs no model, so there is little to gain by waiting.
+    private readonly DispatcherTimer _debounce = new() { Interval = TimeSpan.FromMilliseconds(90) };
     private readonly SpeechInput _speech = new();
     private readonly GlassBackdrop _glass = new();
     private CancellationTokenSource? _searchCts;
@@ -115,10 +116,16 @@ public sealed class QuickSearchWindow : Window
         _divider = new Border { Height = 1, Background = Res("DividerBrush"), Visibility = Visibility.Collapsed };
 
         // ---- body: results on the left, preview and details on the right
-        _list = new ListView { SelectionMode = ListViewSelectionMode.Single, IsItemClickEnabled = true, Padding = new Thickness(8, 6, 8, 8), ItemContainerStyle = Ui.Style("QuickRow") };
+        _list = new ListView { SelectionMode = ListViewSelectionMode.Single, IsItemClickEnabled = false, Padding = new Thickness(8, 6, 8, 8), ItemContainerStyle = Ui.Style("QuickRow") };
         ScrollViewer.SetVerticalScrollBarVisibility(_list, ScrollBarVisibility.Hidden);
-        _list.ItemClick += (_, e) => Open((e.ClickedItem as FrameworkElement)?.Tag as FileItem, reveal: false);
+        _list.DoubleTapped += (_, e) => { e.Handled = true; Open(Selected, reveal: false); };
         _list.SelectionChanged += (_, _) => ShowPreview(Selected);
+        _list.RightTapped += (_, e) =>
+        {
+            e.Handled = true;
+            if ((e.OriginalSource as FrameworkElement)?.DataContext is FrameworkElement { Tag: FileItem } hit) _list.SelectedItem = hit;
+            ShowActions(e.GetPosition(_list));
+        };
 
         _preview = new Border { Height = 220, CornerRadius = new CornerRadius(10), Background = Res("GlassFillBrush"), Margin = new Thickness(0, 0, 0, 16) };
         _info = new StackPanel();
@@ -147,7 +154,7 @@ public sealed class QuickSearchWindow : Window
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         actions.Children.Add(Key("Enter")); actions.Children.Add(Label("Open"));
         actions.Children.Add(Bar());
-        actions.Children.Add(Key("Ctrl+Shift+C")); actions.Children.Add(Label("Copy path"));
+        actions.Children.Add(Key("Ctrl+K")); actions.Children.Add(Label("Actions"));
         actions.Children.Add(Bar());
         actions.Children.Add(Key("Esc")); actions.Children.Add(Label("Close"));
         _footer = new Grid { Padding = new Thickness(16, 10, 14, 10), Visibility = Visibility.Collapsed, BorderBrush = Res("DividerBrush"), BorderThickness = new Thickness(0, 1, 0, 0) };
@@ -269,22 +276,57 @@ public sealed class QuickSearchWindow : Window
         var cts = _searchCts = new CancellationTokenSource();
         try
         {
-            var result = await api.SearchWithChipsAsync([text], new FileQuery { Kind = KindFilter }, Limit, 0, cts.Token);
+            // Two passes at once. Matching the name is a database scan — about 11 ms, no model — so it can
+            // be on screen while the meaning search is still thinking, or still loading the model the first
+            // time. Whatever the names found stays at the top when the meaning results arrive underneath.
+            var byName = api.GetFilesAsync(new FileQuery { Kind = KindFilter, NameContains = text, Sort = "mtime" }, NameLimit, 0, cts.Token);
+            var byMeaning = api.SearchWithChipsAsync([text], new FileQuery { Kind = KindFilter }, Limit, 0, cts.Token);
+
+            List<FileItem> names = [];
+            try { names = (await byName).Files; }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { App.Log("quick search names", ex, text); }
             if (cts.IsCancellationRequested) return;
-            var files = result.Files;
-            _list.ItemsSource = files.Select(BuildRow).ToList();
-            if (files.Count > 0) _list.SelectedIndex = 0; else ShowPreview(null);
-            Resize(true);
+            if (names.Count > 0)
+            {
+                Show(names, []);
+                _status.Text = "Looking deeper…";
+            }
+
+            var result = await byMeaning;
+            if (cts.IsCancellationRequested) return;
+            Show(names, result.Files);
             var understood = result.Understood.Count > 0 ? string.Join("  ·  ", result.Understood) : "";
-            _status.Text = files.Count == 0 ? "Nothing matches. Try describing it differently." + (understood.Length > 0 ? "  (" + understood + ")" : "") : understood;
+            _status.Text = _list.Items.Count == 0
+                ? "Nothing matches. Try describing it differently." + (understood.Length > 0 ? "  (" + understood + ")" : "")
+                : understood;
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             Resize(true);
-            _status.Text = ex is EngineException ee ? ee.Message : "The search didn't work. Is File Mind still loading its model?";
+            if (_list.Items.Count == 0)
+                _status.Text = ex is EngineException ee ? ee.Message : "The search didn't work. Is File Mind still loading its model?";
+            else _status.Text = "Showing name matches; the meaning search isn't ready yet.";
             App.Log("quick search", ex, text);
         }
+    }
+
+    /// <summary>Puts the two passes on screen as one list: the names first, then anything the meaning search
+    /// found that is not already up there. Keeps whatever row the user had chosen.</summary>
+    private void Show(List<FileItem> names, List<FileItem> meaning)
+    {
+        var seen = new HashSet<int>();
+        var all = new List<FileItem>();
+        foreach (var f in names.Concat(meaning))
+            if (seen.Add(f.Id)) all.Add(f);
+
+        var keep = Selected?.Id;
+        _list.ItemsSource = all.Select(BuildRow).ToList();
+        Resize(true);
+        if (all.Count == 0) { ShowPreview(null); return; }
+        var at = keep is { } id ? all.FindIndex(f => f.Id == id) : 0;
+        _list.SelectedIndex = at < 0 ? 0 : at;
     }
 
     // The right-hand pane: a large preview and the facts about the file, label left and value right.
@@ -309,6 +351,7 @@ public sealed class QuickSearchWindow : Window
             _info.Children.Add(g);
         }
         Row("Name", f.Name);
+        Row("Where", Path.GetDirectoryName(f.Path) ?? "");
         Row("Kind", f.Kind switch { "image" => "Image", "video" => "Video", "audio" => "Sound", "doc" => "Document", "text" => "Text", _ => "File" }
                     + (f.Ext.Length > 0 ? $" · {f.Ext.TrimStart('.').ToUpperInvariant()}" : ""));
         Row("Dimensions", f.DimensionsText);
@@ -316,7 +359,6 @@ public sealed class QuickSearchWindow : Window
         Row("Frame rate", f.Fps is > 0 ? $"{f.Fps:0.##} fps" : "");
         Row("Size", f.SizeText);
         Row("Modified", f.Modified.ToString("d MMM yyyy, HH:mm"));
-        Row("Where", Path.GetDirectoryName(f.Path) ?? "");
     }
 
     private static string KindIcon(FileItem f) => f.Kind switch { "image" => "photo", "video" => "video", "audio" => "audio", "text" => "text", _ => "file" };
@@ -430,18 +472,72 @@ public sealed class QuickSearchWindow : Window
                 if (_lastQuery != _box.Text.Trim()) await SearchAsync(_box.Text);
                 Open(Selected, reveal: ctrl);
                 break;
-            case VirtualKey.C when ctrl && shift && Selected is { } f:
+            case VirtualKey.C when ctrl && shift && Selected is { } p:
                 e.Handled = true;
-                var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage();
-                pkg.SetText(f.Path);
-                Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
-                _status.Text = "Path copied";
+                CopyPath(p);
+                break;
+            case VirtualKey.C when ctrl && !shift && Selected is { } cf && _box.SelectionLength == 0:
+                e.Handled = true;
+                CopyFile(cf);
+                break;
+            case VirtualKey.K when ctrl:
+                e.Handled = true;
+                ShowActions();
                 break;
             case VirtualKey.V when alt:
                 e.Handled = true;
                 await ToggleListenAsync();
                 break;
         }
+    }
+
+    /// <summary>What you can do with the chosen file. Right-click a row, or Ctrl+K.</summary>
+    private void ShowActions(Windows.Foundation.Point? at = null)
+    {
+        if (Selected is not { } f) return;
+        var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Right };
+        void Item(string text, string glyph, Action run, string? keys = null)
+        {
+            var m = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
+            if (keys is not null) m.KeyboardAcceleratorTextOverride = keys;
+            m.Click += (_, _) => run();
+            menu.Items.Add(m);
+        }
+        Item("Open", "\uE8E5", () => Open(f, reveal: false), "Enter");
+        Item("Show in folder", "\uE838", () => Open(f, reveal: true), "Ctrl+Enter");
+        Item("Open in File Mind", "\uE71E", () => OpenInApp(f));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Item("Copy file", "\uE8C8", () => CopyFile(f), "Ctrl+C");
+        Item("Copy path", "\uE71B", () => CopyPath(f), "Ctrl+Shift+C");
+        if (at is { } p) menu.ShowAt(_list, p);
+        else menu.ShowAt(_list);
+    }
+
+    private void CopyPath(FileItem f)
+    {
+        var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        pkg.SetText(f.Path);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
+        _status.Text = "Path copied";
+    }
+
+    private void CopyFile(FileItem f)
+    {
+        try
+        {
+            var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage { RequestedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy };
+            pkg.SetStorageItems([Windows.Storage.StorageFile.GetFileFromPathAsync(f.Path).GetAwaiter().GetResult()]);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
+            _status.Text = "File copied";
+        }
+        catch (Exception ex) { _status.Text = "Couldn't copy that file."; App.Log("quick search copy", ex, f.Path); }
+    }
+
+    /// <summary>Hands the file to the main window, which opens it in the viewer with its neighbours.</summary>
+    private void OpenInApp(FileItem f)
+    {
+        HideLauncher();
+        App.Window?.OpenFromQuickSearch(f);
     }
 
     private void Open(FileItem? item, bool reveal)
@@ -462,23 +558,42 @@ public sealed class QuickSearchWindow : Window
 
     private FileItem? Selected => (_list.SelectedItem as FrameworkElement)?.Tag as FileItem;
 
-    // One compact row, as in Raycast: a small thumbnail and the name; the details live in the preview pane.
+    /// <summary>The last two parts of the folder, which is what tells two files of the same name apart.</summary>
+    private static string Where(FileItem f)
+    {
+        var dir = Path.GetDirectoryName(f.Path);
+        if (string.IsNullOrEmpty(dir)) return "";
+        var parts = dir.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length <= 2 ? dir : "…" + Path.DirectorySeparatorChar + string.Join(Path.DirectorySeparatorChar, parts[^2..]);
+    }
+
+    // One row: a preview big enough to recognise a picture by, the name, and the folder it is in — without
+    // the folder two files called registry.txt are the same row twice.
     private static Grid BuildRow(FileItem f)
     {
-        var row = new Grid { ColumnSpacing = 10, Padding = new Thickness(2, 5, 2, 5), Tag = f };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
+        var row = new Grid { ColumnSpacing = 10, Padding = new Thickness(2, 4, 2, 4), Tag = f };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
         row.ColumnDefinitions.Add(new ColumnDefinition());
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var api = AppRuntime.Current.Api;
         row.Children.Add(new Border
         {
-            Width = 28, Height = 28, CornerRadius = new CornerRadius(4), Background = Res("GlassFillBrush"),
+            Width = 40, Height = 40, CornerRadius = new CornerRadius(5), Background = Res("GlassFillBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
             Child = f.HasThumb && api is not null
-                ? new Image { Stretch = Stretch.UniformToFill, Source = new BitmapImage(api.ThumbUri(f.Id)) { DecodePixelWidth = 56 } }
-                : new LineIcon { Kind = KindIcon(f), Size = 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+                ? new Image { Stretch = Stretch.UniformToFill, Source = new BitmapImage(api.ThumbUri(f.Id)) { DecodePixelWidth = 96 } }
+                : new LineIcon { Kind = KindIcon(f), Size = 17, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
         });
-        var name = new TextBlock { Text = f.Name, FontSize = 13.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(name, 1); row.Children.Add(name);
+        var lines = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        lines.Children.Add(new TextBlock { Text = f.Name, FontSize = 13.5, TextTrimming = TextTrimming.CharacterEllipsis });
+        var where = Where(f);
+        if (where.Length > 0)
+        {
+            var sub = new TextBlock { Text = where, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Res("GlassTextTertiaryBrush") };
+            ToolTipService.SetToolTip(sub, f.Path);
+            lines.Children.Add(sub);
+        }
+        Grid.SetColumn(lines, 1); row.Children.Add(lines);
         var meta = new TextBlock
         {
             Text = f.Kind is "video" or "audio" ? f.DurationText : f.DimensionsText,
