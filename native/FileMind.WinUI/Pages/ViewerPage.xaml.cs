@@ -48,6 +48,7 @@ public sealed partial class ViewerPage : Page
     private readonly Button RevealButton, ExportBar, MoreBar;
     private readonly StackPanel _actions;
     private readonly MenuFlyoutItem _copyFrameItem;
+    private readonly MenuFlyoutItem _copyTextItem;
     // The volume slider lives in a flyout built here, because XAML names inside a flyout are not reachable from code.
     private readonly Slider VolumeSlider = new() { Minimum = 0, Maximum = 100, Value = 50, Width = 150, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock VolumeText = new() { Text = "50%", FontSize = 12, Width = 36, VerticalAlignment = VerticalAlignment.Center };
@@ -83,7 +84,8 @@ public sealed partial class ViewerPage : Page
         var copyFile = new MenuFlyoutItem { Text = "Copy file" }; copyFile.Click += async (_, _) => await CopyFileAsync();
         var copyPath = new MenuFlyoutItem { Text = "Copy path" }; copyPath.Click += (_, _) => CopyPath();
         _copyFrameItem = new MenuFlyoutItem { Text = "Copy frame" }; _copyFrameItem.Click += CopyFrame_Click;
-        menu.Items.Add(copyFile); menu.Items.Add(copyPath); menu.Items.Add(_copyFrameItem);
+        _copyTextItem = new MenuFlyoutItem { Text = "Copy text" }; _copyTextItem.Click += CopyText_Click;
+        menu.Items.Add(copyFile); menu.Items.Add(copyPath); menu.Items.Add(_copyFrameItem); menu.Items.Add(_copyTextItem);
         menu.Closed += (_, _) => Focus(FocusState.Programmatic);
         MoreBar.Flyout = menu;
         StageCard.RightTapped += (_, e) =>
@@ -207,6 +209,15 @@ public sealed partial class ViewerPage : Page
     {
         if (FocusManager.GetFocusedElement(XamlRoot) is TextBox or PasswordBox or AutoSuggestBox or NumberBox or RichEditBox) return;
         var ctrl = Down(Windows.System.VirtualKey.Control);
+        if (TextLayerOpen)
+        {
+            switch (e.Key)
+            {
+                case Windows.System.VirtualKey.Escape: CloseTextLayer(); e.Handled = true; return;
+                case Windows.System.VirtualKey.A when ctrl: SelectAllText(); e.Handled = true; return;
+                case Windows.System.VirtualKey.C when ctrl: CopyScan(all: false); e.Handled = true; return;
+            }
+        }
         if (Down(Windows.System.VirtualKey.Menu)) return;                 // Alt+Left/Right stay Back and Forward
         var media = _player is not null;
         var handled = true;
@@ -498,14 +509,18 @@ public sealed partial class ViewerPage : Page
     // ------------------------------------------------------------------ one file
     private void Show(int index)
     {
+        CloseTextLayer();
+        _stageImage = null;
         // Keep only the last decoded image during rapid next/previous navigation.
         if (_pendingImage != null) MediaHost.Children.Remove(_pendingImage);
         _pendingImage = null;
         var next = _siblings[index];
         if (_player != null && next.Kind is "video" or "image")
         {
-            // Keep a still over the player handoff, never a second playing surface.
-            var cover = _videoCover?.Source ?? new TileVm(_item, Api).Thumb;
+            // Keep a still over the player handoff, never a second playing surface. Without a still the
+            // stage goes black for as long as the next file takes to open, which reads as a flash.
+            var cover = _videoCover?.Source ?? new TileVm(_item, Api).Thumb
+                        ?? (_item.HasThumb ? new BitmapImage(Api.ThumbUri(_item.Id)) : null);
             try
             {
                 foreach (var video in MediaHost.Children.OfType<MediaPlayerElement>()) video.SetMediaPlayer(null);
@@ -538,6 +553,9 @@ public sealed partial class ViewerPage : Page
         TransportPill.Visibility = timed ? Visibility.Visible : Visibility.Collapsed;
         StageHost.Margin = new Thickness(24, 24, 24, 88);            // the same for every kind, so stepping through files never shifts the stage
         _copyFrameItem.Visibility = visual ? Visibility.Visible : Visibility.Collapsed;
+        // Reading text needs a picture to read and a language pack Windows may not have.
+        _copyTextItem.Visibility = visual && TextInImage.Available ? Visibility.Visible : Visibility.Collapsed;
+        TextBtn.Visibility = _item.Kind == "image" && TextInImage.Available ? Visibility.Visible : Visibility.Collapsed;
         ToolsPill.Visibility = visual || timed ? Visibility.Visible : Visibility.Collapsed;
         var isVideo = _item.Kind == "video";
         CopyFrameBtn.Visibility = visual ? Visibility.Visible : Visibility.Collapsed;
@@ -591,6 +609,23 @@ public sealed partial class ViewerPage : Page
 
     private ScrollViewer? _pendingImage;
     private List<UIElement>? _stale;
+
+    /// <summary>Takes the previous file's picture off the stage over a few frames. Removing it the instant
+    /// the next one decodes is a visible cut; this lets the two overlap.</summary>
+    private void FadeAway(IEnumerable<UIElement> old)
+    {
+        foreach (var e in old)
+        {
+            if (e is not FrameworkElement f) { MediaHost.Children.Remove(e); continue; }
+            f.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(140) };
+            f.Opacity = 0;
+            var timer = DispatcherQueue.CreateTimer();
+            timer.Interval = TimeSpan.FromMilliseconds(170);
+            timer.IsRepeating = false;
+            timer.Tick += (t, _) => { t.Stop(); MediaHost.Children.Remove(f); };
+            timer.Start();
+        }
+    }
     private void Teardown(bool keepStage = false)
     {
         _videoCover = null;
@@ -803,6 +838,7 @@ public sealed partial class ViewerPage : Page
     private void BuildImage()
     {
         var img = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        _stageImage = img;
         var frame = new Grid
         {
             Width = MediaHost.ActualWidth, Height = MediaHost.ActualHeight,
@@ -867,7 +903,7 @@ public sealed partial class ViewerPage : Page
             _pendingImage = null;
             sv.Opacity = 1;
             if (stale is null) return;
-            foreach (var old in stale) MediaHost.Children.Remove(old);
+            FadeAway(stale);
             stale = null;
         }
         frame.SizeChanged += (_, _) => Reveal();
@@ -878,6 +914,7 @@ public sealed partial class ViewerPage : Page
         };
         _pendingImage = sv;
         sv.Opacity = 0;
+        sv.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(140) };
         MediaHost.Children.Add(sv);
         img.Source = new BitmapImage(Api.FileUri(_item.Id));
     }
@@ -980,7 +1017,7 @@ public sealed partial class ViewerPage : Page
         void RevealVideo()
         {
             if (previousImage is null || _player != player) return;
-            foreach (var old in previousImage) MediaHost.Children.Remove(old);
+            FadeAway(previousImage);
             previousImage = null;
         }
         if (previousImage != null) MediaHost.Children.Insert(0, element);
@@ -1234,6 +1271,28 @@ public sealed partial class ViewerPage : Page
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { App.Log("viewer-copyframe", ex, ex.Message); await Toast("Couldn't copy that."); }
+    }
+
+    /// <summary>Reads the words in the picture (or the video frame on screen) and puts them on the clipboard,
+    /// using the text recognition built into Windows.</summary>
+    private async void CopyText_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var file = await GetFrameFileAsync();
+            if (file is null) return;
+            var text = (await TextInImage.ReadAsync(file)).Text;
+            if (text.Length == 0) { await Toast("No text to read here."); return; }
+            var data = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
+            data.SetText(text);
+            Clipboard.SetContent(data);
+            try { Clipboard.Flush(); } catch (Exception fx) { App.Log("viewer-copytext", fx, "flush: " + fx.Message); }
+            var lines = text.Split('\n').Length;
+            await Toast(lines == 1 ? "Text copied" : $"{lines} lines of text copied");
+        }
+        catch (OperationCanceledException) { }
+        catch (InvalidOperationException ex) { await Toast(ex.Message); }
+        catch (Exception ex) { App.Log("viewer-copytext", ex, ex.Message); await Toast("Couldn't read the text."); }
     }
 
     private async void SaveFrame_Click(object sender, RoutedEventArgs e)
@@ -1716,6 +1775,9 @@ public sealed partial class ViewerPage : Page
     {
         void ResetSimilar()
         {
+            // Emptying the row collapses the page and everything under the stage jumps up. Hold the height
+            // it had until the replacements are in, then let it find its own again.
+            if (More.Children.Count > 0 && MoreBelowHost.ActualHeight > 1) MoreBelowHost.MinHeight = MoreBelowHost.ActualHeight;
             More.Children.Clear();
             _moreSel.Clear(); _moreRing.Clear(); _moreTile.Clear();
             _similar = []; _shown = 0;
@@ -1728,6 +1790,7 @@ public sealed partial class ViewerPage : Page
             _similar = list.Where(f => f.Id != _item.Id).ToList();
             MoreNote.Text = SideNote.Text = _similar.Count == 0 ? "Nothing similar has been indexed yet." : "Closest first, by what is in them. Click any to follow it.";
             AddMore();
+            DispatcherQueue.TryEnqueue(() => MoreBelowHost.MinHeight = 0);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { if (ct.IsCancellationRequested) return; ResetSimilar(); App.Log("viewer-similar", ex, ex.Message); MoreNote.Text = SideNote.Text = "Couldn't find similar files just now."; }

@@ -46,6 +46,14 @@
                 <ToggleSwitch x:Name="HoverSwitch" HorizontalAlignment="Right" AutomationProperties.Name="Hover highlight"
                               OnContent="" OffContent="" Toggled="HoverSwitch_Toggled"/>
               </Grid>
+              <Grid>
+                <StackPanel VerticalAlignment="Center">
+                  <TextBlock Text="Icon motion"/>
+                  <TextBlock Text="Icons move a little when you point at them" Style="{StaticResource SecondaryText}"/>
+                </StackPanel>
+                <ToggleSwitch x:Name="IconMotionSwitch" HorizontalAlignment="Right" AutomationProperties.Name="Icon motion"
+                              OnContent="" OffContent="" Toggled="IconMotion_Toggled"/>
+              </Grid>
           </StackPanel>
         </Border>
 

@@ -63,7 +63,9 @@ public sealed partial class FoldersPage : Page
     public FoldersPage()
     {
         InitializeComponent();
-        NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Enabled;
+        // Required, not Enabled: Enabled lets the page be thrown away, and rebuilding a thousand folder
+        // cards blanks the window for half a second every time you come back to it.
+        NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         Cards.SizeChanged += (_, _) => FitCards();
         Cards.Loaded += (_, _) => FitCards();
         Order.SelectedValue = Preferences.FolderSort;
@@ -97,7 +99,7 @@ public sealed partial class FoldersPage : Page
 
     private async Task LoadFoldersAsync()
     {
-        if (_groups.Count == 0) Note.Text = "Loading folders...";
+        if (_groups.Count == 0) Note.Text = "Loading folders...";      // only on the very first visit; after that the list stays up while it refreshes
         try
         {
             var api = AppRuntime.Current.Api!;

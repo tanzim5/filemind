@@ -778,6 +778,12 @@ public sealed partial class MainWindow : Window
                 _devPageDone = true;
                 _ = Pages.LibraryPage.Current?.DevWorkspaceAsync(dev);
             }
+            else if (!_devPageDone && dev == "text-layer")
+            {
+                // Screenshot helper: opens a picture and puts the words Windows found on top of it.
+                _devPageDone = true;
+                _ = CheckTextLayerAsync();
+            }
             else if (!_devPageDone && dev == "viewer-return")
             {
                 _devPageDone = true;
@@ -892,6 +898,25 @@ public sealed partial class MainWindow : Window
             App.Log("viewer-return", null, $"same page: {ReferenceEquals(ContentFrame.Content, library)}, offset: {before} -> {library.ScrollOffset}");
         }
         catch (Exception ex) { App.Log("viewer-return", ex, ex.Message); }
+    }
+
+    private async Task CheckTextLayerAsync()
+    {
+        try
+        {
+            await Task.Delay(3500);
+            var api = AppRuntime.Current.Api!;
+            var want = Environment.GetEnvironmentVariable("FILEMIND_DEV_TEXT_PATH");
+            var page = await api.GetFilesAsync(new Core.FileQuery { Kind = "image" }, 400, 0);
+            var pick = want is { Length: > 0 }
+                ? page.Files.FirstOrDefault(f => f.Path.Equals(want, StringComparison.OrdinalIgnoreCase))
+                : page.Files.FirstOrDefault();
+            if (pick is null) { App.Log("text-layer", null, "no picture to open"); return; }
+            OpenViewer(new Pages.ViewerRequest(pick, page.Files));
+            await Task.Delay(1500);
+            if (ContentFrame.Content is Pages.ViewerPage viewer) await viewer.DevReadTextAsync();
+        }
+        catch (Exception ex) { App.Log("text-layer", ex, ex.Message); }
     }
 
     /// <summary>Screenshot helper: opens the first library item (the first video with <paramref name="video"/>) in the viewer.</summary>

@@ -31,6 +31,7 @@ public sealed partial class SettingsPage : Page
         CacheBudget.SelectedIndex = St.ThumbnailMB switch { 64 => 0, 256 => 2, 512 => 3, _ => 1 };
         GlassSlider.Value = St.Transparency * 100;
         HoverSwitch.IsOn = St.GlassHover;
+        IconMotionSwitch.IsOn = St.IconMotion;
         GlassSwitch.IsOn = St.Glass; GlassSlider.IsEnabled = St.Glass;
         VoiceEngineBox.SelectedIndex = St.VoiceEngine == "windows" ? 1 : 0; ShowVoiceNote();
         MinSideBox.SelectedIndex = Math.Max(0, new[] { 0, 256, 300, 512, 720, 1080 }.ToList().IndexOf(St.MinSide));
@@ -370,6 +371,13 @@ public sealed partial class SettingsPage : Page
         if (!_ready) return;
         St.GlassHover = HoverSwitch.IsOn;
         Save(); App.Window?.ApplyGlass();
+    }
+
+    private void IconMotion_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        St.IconMotion = IconMotionSwitch.IsOn;
+        Save();
     }
 
     private void ShowVoiceNote() => VoiceEngineNote.Text = St.VoiceEngine == "windows"

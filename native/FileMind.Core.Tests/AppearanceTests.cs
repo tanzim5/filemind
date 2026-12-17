@@ -23,4 +23,21 @@ public class AppearanceTests
         }
         finally { folder.Delete(true); }
     }
+
+    [Fact]
+    public void IconMotionIsOnUntilItIsTurnedOff()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var paths = new AppPaths(folder.FullName);
+            Assert.True(AppSettings.Load(paths).IconMotion);
+
+            var settings = AppSettings.Load(paths);
+            settings.IconMotion = false;
+            settings.Save(paths);
+            Assert.False(AppSettings.Load(paths).IconMotion);
+        }
+        finally { folder.Delete(true); }
+    }
 }

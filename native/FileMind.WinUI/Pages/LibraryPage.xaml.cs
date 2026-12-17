@@ -1997,6 +1997,25 @@ public sealed partial class LibraryPage : Page
     private void Tile_PointerExited(object sender, PointerRoutedEventArgs e) { if (Vm(sender) is { } t) { t.Hover = false; if (_hovered == t) StopScrub(); } }
 
     /// <summary>Right-click a tile: the usual things to do with it. Over a ticked tile the menu acts on every ticked file.</summary>
+    /// <summary>Puts the words in a picture on the clipboard, read by Windows' own text recognition.</summary>
+    private async Task CopyTextAsync(FileItem item)
+    {
+        try
+        {
+            var text = (await TextInImage.ReadAsync(await Windows.Storage.StorageFile.GetFileFromPathAsync(item.Path))).Text;
+            if (text.Length == 0) { ShowToast("No text to read here."); return; }
+            var data = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
+            data.SetText(text);
+            Clipboard.SetContent(data);
+            try { Clipboard.Flush(); } catch (Exception fx) { App.Log("copy-text", fx, "flush: " + fx.Message); }
+            var lines = text.Split('\n').Length;
+            ShowToast(lines == 1 ? "Text copied" : $"{lines} lines of text copied");
+        }
+        catch (FileNotFoundException) { ShowToast("That file has moved."); }
+        catch (InvalidOperationException ex) { ShowToast(ex.Message); }
+        catch (Exception ex) { App.Log("copy-text", ex, ex.Message); ShowToast("Couldn't read the text."); }
+    }
+
     private void Tile_RightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         if (Vm(sender) is not { } tile) return;
