@@ -406,6 +406,25 @@ public sealed partial class MainWindow : Window
     {
         Go(new Place("viewer", Viewer: request));
     }
+
+    /// <summary>Quick search handing a file over: bring the window up and open the file in the viewer,
+    /// with the rest of its folder to step through.</summary>
+    public async void OpenFromQuickSearch(Core.FileItem file)
+    {
+        try
+        {
+            App.ShowMain();
+            var near = await AppRuntime.Current.Api!.GetFilesAsync(
+                new Core.FileQuery { DirectoryPath = System.IO.Path.GetDirectoryName(file.Path), Sort = "mtime" }, 400, 0);
+            var list = near.Files.Any(f => f.Id == file.Id) ? near.Files : [file];
+            OpenViewer(new Pages.ViewerRequest(list.First(f => f.Id == file.Id), list));
+        }
+        catch (Exception ex)
+        {
+            App.Log("quick-search-open", ex, ex.Message);
+            try { OpenViewer(new Pages.ViewerRequest(file, [file])); } catch (Exception) { }
+        }
+    }
     public void ViewerMoved(Pages.ViewerRequest request)
     {
         Pages.LibraryPage.Current?.RememberFile(request.Item);

@@ -27,8 +27,9 @@ _UNIT_S = {"second": 1, "sec": 1, "minute": 60, "min": 60, "hour": 3600, "hr": 3
 _DAY = 86400
 
 FILLERS = [r"um+", r"uh+", r"er+m?", r"please", r"can you", r"could you", r"would you", r"will you", r"i'?m looking for", r"i am looking for",
-           r"i need", r"i want", r"show me", r"find me", r"get me", r"search for", r"look for", r"look up", r"give me", r"pull up", r"find", r"show",
-           r"get", r"all of the", r"all the", r"all", r"some", r"any", r"the", r"my", r"a file", r"files?", r"stuff"]
+           r"i need", r"i want", r"show me", r"find me", r"get me", r"search(?:ing)?(?: for)?", r"look(?:ing)?(?: for| up)?",
+           r"find(?:ing)?", r"show(?:ing)?(?: me)?", r"trying to find", r"where (?:is|are)", r"do i have", r"open",
+           r"give me", r"pull up", r"get", r"all of the", r"all the", r"all", r"some", r"any", r"the", r"my", r"a file", r"files?", r"stuff"]
 GLUE_END = {"of", "with", "from", "a", "an", "the", "that", "file", "files", "and", "in", "on", "at", "for", "by", "to", "which", "taken",
             "made", "is", "are", "was", "were", "have", "has", "me", "my", "about", "showing", "where", "or", "than", "over", "under"}
 GLUE_START = {"of", "with", "from", "that", "file", "files", "and", "in", "on", "at", "for", "by", "to", "which", "taken", "made", "is", "are",
@@ -480,7 +481,19 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
         rest = rest[:m.start()].strip()
 
     # ---- what is left is the search
-    words = [w for w in re.split(r"\s+", rest.replace(",", " ")) if w]
+    words = [w.strip(".,;:!?") for w in re.split(r"\s+", rest.replace(",", " "))]
+    words = [w for w in words if w]
+    # Lead-ins can end up in front only once the dates and kinds have been taken out ("from october, photos
+    # i'm looking for"), so sweep them again here.
+    for _ in range(4):
+        before = len(words)
+        joined = " ".join(words)
+        m = re.match(r"^\s*(?:" + "|".join(FILLERS) + r")\b[\s,]*", joined, re.I)
+        if not m or m.end() == 0:
+            break
+        words = [w for w in re.split(r"\s+", joined[m.end():]) if w]
+        if len(words) == before:
+            break
     while words and words[0] in GLUE_START:
         words.pop(0)
     while words and words[-1] in GLUE_END:

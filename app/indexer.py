@@ -19,10 +19,14 @@ from .db import DATA_DIR, conn
 # Names that someone might genuinely use for their own work (build, dist, out, bin, render) are
 # deliberately left out: being thorough matters more here than the extra second.
 SKIP_DIRS = {"node_modules", ".git", "__pycache__", "$RECYCLE.BIN", "System Volume Information",
-             ".venv", "venv", "site-packages", "AppData", "Pods",
+             ".venv", "venv", "site-packages", "AppData", "Pods", "obj", "_internal",
              ".next", ".nuxt", ".cache", ".gradle", ".vs", ".idea", ".tox", ".mypy_cache",
              ".pytest_cache", ".nuget", ".cargo", ".rustup", ".npm", ".conda", ".terraform",
              ".svn", ".hg", ".ipynb_checkpoints"}
+
+# Folders a packaging tool made and named after the thing it packaged: numpy-2.5.3.dist-info,
+# pillow.egg-info. Their licences and sample data were turning up in search results.
+SKIP_SUFFIXES = (".dist-info", ".egg-info", ".app", ".framework")
 SKIP_FILES = {"desktop.ini", "thumbs.db", ".ds_store"}
 SKIP_EXT = {".crdownload", ".part", ".tmp", ".partial"}   # unfinished downloads
 
@@ -372,6 +376,8 @@ def _walk(root: str, excluded: set, skipped: list):
                 files.append(e)
                 continue
             if e.name in SKIP_DIRS or os.path.normcase(e.path) == data_dir:
+                continue
+            if e.name.casefold().endswith(SKIP_SUFFIXES):
                 continue
             if excluded and e.name.casefold() in excluded:
                 skipped.append(os.path.normcase(e.path))

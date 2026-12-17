@@ -166,5 +166,39 @@ class StoredColumnTests(unittest.TestCase):
         self.assertEqual(by_column, by_fallback, "the indexed folder filter must match the old one")
 
 
+class NameMatchTests(unittest.TestCase):
+    """The launcher's first answer: every word somewhere in the path, no model involved."""
+
+    def setUp(self):
+        db.init()
+        self.c = db.conn()
+        self.c.execute("DELETE FROM files")
+        for fid, path in (
+            (1, r"C:\shots\contact.mobile.hero.png"),
+            (2, r"C:\shots\contact-desktop-final.png"),
+            (3, r"C:\mobile\banner.png"),
+            (4, r"C:\odd\a_b report.png"),
+            (5, r"C:\odd\a-b report.png"),
+            (6, r"C:\odd\100% done.png"),
+        ):
+            self.c.execute("INSERT INTO files(id,root_id,path,name,ext,kind,status) VALUES(?,1,?,?,'.png','image','done')",
+                           (fid, path, os.path.basename(path)))
+        self.c.commit()
+
+    def found(self, term):
+        return {f["id"] for f in main.files(name=term, limit=50)["files"]}
+
+    def test_every_word_must_appear_somewhere_in_the_path(self):
+        self.assertEqual(self.found("contact"), {1, 2})
+        self.assertEqual(self.found("contact mobile"), {1})
+        self.assertEqual(self.found("mobile"), {1, 3})
+        self.assertEqual(self.found("hero contact"), {1}, "order must not matter")
+        self.assertEqual(self.found("nothinglikethis"), set())
+
+    def test_wildcards_typed_by_hand_are_matched_literally(self):
+        self.assertEqual(self.found("a_b"), {4}, "_ must not match any character")
+        self.assertEqual(self.found("100%"), {6}, "% must not match the rest of the name")
+
+
 if __name__ == "__main__":
     unittest.main()
