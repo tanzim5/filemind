@@ -92,7 +92,10 @@ def main():
             s = call("/api/status")
             if s["phase"] == "error":
                 raise SystemExit(f"indexing failed: {s['message']}")
-            return not s["running"] and s["done"] == s["total"] == 3
+            if s["running"] or s["errors"]:
+                return False
+            # A no-op rescan can reset progress before the next poll.
+            return call("/api/stats")["kinds"] == {"image": 1, "video": 1, "audio": 1}
         wait("indexing", indexed, 1800)
         errors = call("/api/status")["errors"]
         ok = True

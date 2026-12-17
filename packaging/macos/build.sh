@@ -6,6 +6,9 @@ app="$out/File Mind.app"
 engine="$app/Contents/Resources/engine"
 mkdir -p "$engine/bin" "$app/Contents/MacOS" dist
 cp packaging/macos/Info.plist "$app/Contents/"
+sed '/^---$/,$d' LICENSE > "$app/Contents/Resources/LICENSE"
+notices="$app/Contents/Resources/Third-party notices.txt"
+echo 'Python package licences are included in engine/python/lib/python3.12/site-packages.' > "$notices"
 cp dist/FileMind "$app/Contents/MacOS/"
 mkdir "$out/FileMind.iconset"
 for size in 16 32 128 256 512; do
@@ -23,8 +26,11 @@ npm install --ignore-scripts --prefix "$out/media" @ffmpeg-installer/darwin-arm6
 for tool in ffmpeg ffprobe; do
   cp "$out/media/node_modules/@$tool-installer/darwin-arm64/$tool" "$engine/bin/"
   chmod +x "$engine/bin/$tool"
-  "$engine/bin/$tool" -version | sed -n '1p'
+  "$engine/bin/$tool" -version >> "$notices"
+  "$engine/bin/$tool" -hide_banner -L >> "$notices" 2>&1
+  cp "$out/media/node_modules/@$tool-installer/darwin-arm64/package.json" "$engine/bin/$tool-package.json"
 done
+"$py" -I -B -c 'import importlib.metadata as m; print("\n".join(sorted(d.name+" "+d.version for d in m.distributions())))' >> "$notices"
 export PYTHONDONTWRITEBYTECODE=1
 "$py" -I -B -c 'import mlx_vlm.models.embedding_gemma2, faster_whisper, fastapi, mlx.core as mx; print(mx.metal.is_available())'
 codesign --force --deep --sign - "$app"
