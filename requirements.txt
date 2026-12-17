@@ -7,7 +7,7 @@ torchvision
 transformers
 accelerate
 pillow
-pymupdf
+pypdfium2
 python-docx
 scikit-learn
 numpy

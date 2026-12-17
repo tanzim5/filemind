@@ -2,12 +2,12 @@
 
 ## First WinGet submission
 
-Use the final per-user x64 MSI for a published three-part version. Check that the versioned GitHub download and the local installer are byte-identical. Confirm the application license with the publisher. The model and third-party licenses apply to their respective components.
+Use the final per-user x64 MSI for a published three-part version. Check that the versioned GitHub download and the local installer are byte-identical. The application licence is MIT (see `LICENSE`); the model and the third-party components keep their own terms, listed in `THIRD-PARTY-NOTICES.md`.
 
-Run from the repository root with the actual version and confirmed license in the environment.
+Run from the repository root with the actual version.
 
 ~~~powershell
-python packaging/winget/generate.py dist/FileMind-x64.msi $env:FILEMIND_VERSION dist/manifests --license $env:FILEMIND_LICENSE
+python packaging/winget/generate.py dist/FileMind-x64.msi $env:FILEMIND_VERSION dist/manifests
 winget validate --manifest dist/manifests
 ~~~
 

@@ -28,6 +28,9 @@ Publisher: Tanzim
 PackageName: File Mind
 PackageUrl: https://github.com/tanzim5/filemind
 License: {json.dumps(license_name)}
+LicenseUrl: https://github.com/tanzim5/filemind/blob/main/LICENSE
+Copyright: © 2026 Tanzim
+CopyrightUrl: https://github.com/tanzim5/filemind/blob/main/THIRD-PARTY-NOTICES.md
 PrivacyUrl: https://github.com/tanzim5/filemind/blob/main/PRIVACY.md
 ShortDescription: Search photos, videos, sound and documents on your PC by describing them."""),
     }
@@ -41,6 +44,6 @@ if __name__ == "__main__":
     parser.add_argument("msi", type=Path)
     parser.add_argument("version")
     parser.add_argument("output", type=Path)
-    parser.add_argument("--license", required=True, help="Publisher-confirmed application license")
+    parser.add_argument("--license", default="MIT", help="SPDX id of the application licence (see LICENSE)")
     args = parser.parse_args()
     generate(args.msi, args.version, args.output, args.license)

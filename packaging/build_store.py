@@ -65,7 +65,8 @@ def main():
     package_version = f"{major + 1}.{minor}.{patch}.0"
     output = ROOT / ("dist/FileMind-test.msix" if args.test else "dist/FileMind-store.msix")
     required = ["FileMind.exe", "FileMind.dll", "engine/FileMind.exe", "engine/_internal/runtime.json",
-                "engine/_internal/ffmpeg/ffmpeg.exe", "engine/_internal/ffmpeg/ffprobe.exe", "engine/LICENSES.txt",
+                "engine/_internal/ffmpeg/ffmpeg.exe", "engine/_internal/ffmpeg/ffprobe.exe",
+                "LICENSE", "THIRD-PARTY-NOTICES.md", "engine/LICENSE", "engine/THIRD-PARTY-NOTICES.md",
                 "engine/_internal/docx/templates/default.docx"]
     for path in required:
         if not (APP / path).is_file():

@@ -48,6 +48,8 @@ jobs:
           dotnet test native/FileMind.Core.Tests
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -q
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python packaging/notices.py --check
 
       - name: Build the engine (one for every PC; picks CPU or NVIDIA PyTorch on first run)
         run: python packaging/build_windows.py --ffmpeg ffbin --no-zip

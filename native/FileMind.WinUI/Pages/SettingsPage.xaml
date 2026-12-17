@@ -229,6 +229,16 @@
           <StackPanel Spacing="14">
             <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="info" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="About" Style="{StaticResource CardTitle}"/></StackPanel>
             <TextBlock x:Name="About" Style="{StaticResource Helper}" IsTextSelectionEnabled="True"/>
+            <Border Height="1" Background="{StaticResource GlassStrokeBrush}" Margin="0,2,0,2"/>
+            <StackPanel Spacing="6">
+              <TextBlock x:Name="AboutAuthor" IsTextSelectionEnabled="True"/>
+              <TextBlock x:Name="AboutLicence" Style="{StaticResource Helper}" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Button x:Name="LicenceBtn" Content="Licence" Click="Licence_Click" Style="{StaticResource GlassButton}"/>
+              <Button x:Name="NoticesBtn" Content="Third-party notices" Click="Notices_Click" Style="{StaticResource GlassButton}"/>
+              <Button Content="Source on GitHub" Click="Source_Click" Style="{StaticResource GlassButton}"/>
+            </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="10">
               <Button Content="Reset appearance and layout" Click="Reset_Click" Style="{StaticResource GlassButton}"/>
             </StackPanel>

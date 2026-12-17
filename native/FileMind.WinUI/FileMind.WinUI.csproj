@@ -28,6 +28,10 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="Assets\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Shipped beside the exe so Settings > About can show them, and so every copy of the app
+         carries its own licence and the notices for what it bundles. -->
+    <Content Include="..\..\LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- Unpackaged publish leaves out the app's own compiled XAML (.xbf) and resource index (.pri); without them the
        app dies at startup with "Cannot locate resource from ms-appx:///MainWindow.xaml". Copy them in after publish. -->
