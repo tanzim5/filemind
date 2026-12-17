@@ -47,7 +47,7 @@ PyMuPDF was replaced with pypdfium2, which is permissively licensed. PDF text an
 
 Scrolling a large gallery still produces occasional long frames. They are measured and real; the cause is not yet isolated.
 
-No new Apple Silicon build ships with 0.98.0. The [0.97.0 preview](https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-AppleSilicon.dmg) remains the current Mac download.
+The [0.98.0 Apple Silicon preview](https://github.com/tanzim5/filemind/releases/download/v0.98.0/FileMind-AppleSilicon.dmg) requires macOS 15 or newer and is ad hoc signed without notarization.
 
 ## Install and update
 

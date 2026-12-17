@@ -14,7 +14,7 @@ Search photos, videos, sounds and documents on your computer. No account or uplo
 <p align="center">
   <a href="https://github.com/tanzim5/filemind/releases/download/v0.98.0/FileMind-x64.msi"><strong>Windows x64 · MSI</strong></a> &nbsp; · &nbsp;
   <a href="https://github.com/tanzim5/filemind/releases/download/v0.98.0/FileMind-Windows.zip">Portable ZIP</a> &nbsp; · &nbsp;
-  <a href="https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-AppleSilicon.dmg"><strong>Apple Silicon · Preview</strong></a>
+  <a href="https://github.com/tanzim5/filemind/releases/download/v0.98.0/FileMind-AppleSilicon.dmg"><strong>Apple Silicon · Preview</strong></a>
 </p>
 
 <p align="center">
@@ -96,7 +96,7 @@ Press **Space** to preview a selected or hovered file and again to return. Hover
 
 ## Get started
 
-**Apple Silicon preview** · [Download the macOS 15+ DMG](https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-AppleSilicon.dmg) · [Setup and limitations](https://github.com/tanzim5/filemind/blob/feature/macos-native/native/FileMind.Mac/README.md)
+**Apple Silicon preview** · [Download the macOS 15+ DMG](https://github.com/tanzim5/filemind/releases/download/v0.98.0/FileMind-AppleSilicon.dmg) · [Setup and limitations](https://github.com/tanzim5/filemind/blob/feature/macos-native/native/FileMind.Mac/README.md)
 
 The native Mac preview uses MLX on M-series chips. It is ad hoc signed and not notarized. Gatekeeper may prevent launch. The 0.97.0 DMG is the current Mac build; 0.98.0 is Windows only.
 
