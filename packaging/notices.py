@@ -5,9 +5,19 @@ environment for each one's licence. Anything it cannot read is written as "not r
 than guessed, so the file never claims a licence nobody checked.
 
     .venv\\Scripts\\python.exe packaging/notices.py          # write the file
-    .venv\\Scripts\\python.exe packaging/notices.py --check  # fail if it is out of date
+    .venv\\Scripts\\python.exe packaging/notices.py --check  # fail if a package is missing or re-versioned
+
+--check deliberately compares the packages and versions, not the licence text. The same pinned
+version can carry different metadata in different environments -- httpx 0.28.1 reports
+"BSD-3-Clause" from one wheel and "BSD License" from another, pillow's home page is either
+python-pillow.org or python-pillow.github.io -- so comparing the rendered file byte for byte
+fails on a clean machine even when nothing about the build has changed. What matters for the
+notices is that every shipped package is listed, at the version that ships, with a licence
+somebody read; that is what --check enforces. Rerun without --check after changing requirements,
+and read the diff before committing it.
 """
 import argparse
+import re
 from importlib.metadata import distributions
 from pathlib import Path
 import sys
@@ -115,18 +125,64 @@ def render(rows):
     return "\n".join(out)
 
 
+ROW = re.compile(r"^\|\s*(?:\[(?P<linked>[^\]]+)\]\([^)]*\)|(?P<plain>[^|\[]+?))\s*\|"
+                 r"\s*(?P<version>[^|]+?)\s*\|\s*(?P<licence>[^|]*?)\s*\|\s*$")
+
+
+def listed(text):
+    """The packages a rendered notices file claims, as {name: (version, licence)}."""
+    found = {}
+    for line in text.splitlines():
+        m = ROW.match(line)
+        if not m:
+            continue
+        name = (m.group("linked") or m.group("plain") or "").strip()
+        if not name or name in ("Package", "---"):
+            continue
+        found[name.lower().replace("_", "-")] = (m.group("version"), m.group("licence"))
+    return found
+
+
+def compare(rows, text):
+    """What is wrong with `text` as the notices for `rows`. Empty list means it is fine.
+
+    Licence wording is not compared: see this module's docstring.
+    """
+    want = {name.lower().replace("_", "-"): (version, name) for name, version, _, _ in rows}
+    have = listed(text)
+    problems = []
+    for key in sorted(want):
+        version, name = want[key]
+        if key not in have:
+            problems.append(f"{name} {version} ships but is not listed")
+        elif have[key][0] != version:
+            problems.append(f"{name} is listed as {have[key][0]} but {version} ships")
+        elif "not resolved" in have[key][1]:
+            problems.append(f"{name} has no licence anybody read")
+    for key in sorted(set(have) - set(want)):
+        problems.append(f"{key} is listed but does not ship")
+    return problems
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--check", action="store_true", help="exit 1 if the file on disk is out of date")
+    ap.add_argument("--check", action="store_true",
+                    help="exit 1 if a shipped package is missing, re-versioned or unresolved")
     args = ap.parse_args()
     rows, unresolved = collect()
     text = render(rows)
     if args.check:
         current = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
-        if current != text:
-            print("THIRD-PARTY-NOTICES.md is out of date: run packaging/notices.py")
+        if not current:
+            print("THIRD-PARTY-NOTICES.md is missing: run packaging/notices.py")
             return 1
-        print("notices are up to date")
+        problems = compare(rows, current)
+        if problems:
+            print("THIRD-PARTY-NOTICES.md is out of date: run packaging/notices.py")
+            for problem in problems:
+                print(f"  {problem}")
+            return 1
+        print(f"notices list all {len(rows)} shipped packages at the versions that ship")
         return 0
     OUT.write_text(text, encoding="utf-8")
     print(f"{OUT.relative_to(ROOT)}  {len(rows)} packages")
