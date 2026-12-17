@@ -100,6 +100,25 @@ internal static class Anim
 
 
     /// <summary>Every button and chip under <paramref name="root"/> dips to 97% while pressed.</summary>
+    /// <summary>Raises a card a little under the pointer and lets it back down. A lift, not a zoom: the
+    /// card keeps its size, so nothing around it appears to move and text stays exactly as sharp. Runs on
+    /// the composition thread, so a gallery full of them costs the UI thread nothing.</summary>
+    public static void Lift(UIElement? e, bool up, float pixels = 3f)
+    {
+        if (e is null || !On) return;
+        try
+        {
+            ElementCompositionPreview.SetIsTranslationEnabled(e, true);
+            var v = ElementCompositionPreview.GetElementVisual(e);
+            var c = v.Compositor;
+            var move = c.CreateVector3KeyFrameAnimation();
+            move.InsertKeyFrame(1, new Vector3(0, up ? -pixels : 0, 0), Ease(c));
+            move.Duration = TimeSpan.FromMilliseconds(up ? 110 : 160);
+            v.StartAnimation("Translation", move);
+        }
+        catch (Exception) { }
+    }
+
     public static void HookPress(UIElement root)
     {
         root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>

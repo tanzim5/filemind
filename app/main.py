@@ -54,6 +54,10 @@ def _startup():
     """Only opens the database, so the app answers at once; everything else settles in the background."""
     db.init()
     import threading
+    # The model is what a search waits on, so start loading it now rather than from inside _settle,
+    # which sleeps and then does housekeeping on the whole database first. On this machine that moved
+    # the first search from about 8 seconds down to the time it takes to type one.
+    threading.Thread(target=_load_search_model, daemon=True).start()
     threading.Thread(target=_settle, daemon=True).start()
 
 
@@ -74,7 +78,6 @@ def _settle():
         _drop_files(c, "root_id NOT IN (SELECT id FROM roots)")     # left behind by a folder that was forgotten long ago
         indexer.invalidate()
         import threading
-        threading.Thread(target=_load_search_model, daemon=True).start()   # loaded once, kept for good; never in front of a request
         threading.Thread(target=_warm_ideas, daemon=True).start()   # search ideas, once the first screen is up
         time.sleep(3)
         indexer.backfill_colors()
@@ -344,6 +347,9 @@ def status():
     s = dict(indexer.state)
     s["removed"] = indexer.removal_epoch
     s["elapsed"] = round(time.time() - s["started"], 1) if s["running"] else 0
+    # Whether a search would have to wait for the model. Browsing and name matching never do.
+    s["model_loaded"] = embedder.loaded()
+    s["model_ready"] = embedder.ready()
     return s
 
 
