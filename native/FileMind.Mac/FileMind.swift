@@ -17,7 +17,7 @@ import ServiceManagement
         Settings { Preferences().environmentObject(library) }
         MenuBarExtra("File Mind", systemImage:"photo.stack") {
             Button("Open File Mind") { openWindow(id:"main"); NSApp.activate(ignoringOtherApps:true) }
-            SettingsLink { Text("Settings…") }
+            SettingsLink { Text("Settingsâ€¦") }
             Divider()
             Button("Quit File Mind") { NSApp.terminate(nil) }
         }
@@ -56,7 +56,7 @@ struct Preferences: View {
                 HStack {
                     Text(root.path).truncationMode(.middle).lineLimit(1)
                     Spacer()
-                    Text("\(root.indexed) indexed · \(root.errors) errors")
+                    Text("\(root.indexed) indexed Â· \(root.errors) errors")
                     Button("Rescan") { lib.action("roots/\(root.id)/index") }
                 }
             }
@@ -77,7 +77,7 @@ struct Workspace: View {
             if let model = lib.model {
                 if model.ready && !lib.roots.isEmpty { browser }
                 else { welcome(model) }
-            } else { ProgressView("Starting File Mind…") }
+            } else { ProgressView("Starting File Mindâ€¦") }
         }
         .alert("File Mind", isPresented:Binding(get:{ lib.error != nil }, set:{ if !$0 { lib.error = nil } })) {
             Button("Retry") { if lib.model == nil { lib.begin() } else { lib.reload() } }
@@ -95,86 +95,100 @@ struct Workspace: View {
             Appearance().frame(width:350)
             if model.running {
                 ProgressView(value:min(model.done,max(1,model.total)),total:max(1,model.total)) {
-                    Text("Preparing MLX · \(Int(model.done / 1000000)) MB")
+                    Text("Preparing MLX Â· \(Int(model.done / 1000000)) MB")
                 }.frame(width:340)
             } else if !model.ready {
                 if let message = model.error { Text(message).foregroundStyle(.red) }
-                Button("Download local model · about 1.2 GB") { lib.action("model/download") }
+                Button("Download local model Â· about 1.2 GB") { lib.action("model/download") }
                     .buttonStyle(.borderedProminent).controlSize(.large)
             } else {
-                Button("Choose a folder…") { lib.choose() }.buttonStyle(.borderedProminent).controlSize(.large)
+                Button("Choose a folderâ€¦") { lib.choose() }.buttonStyle(.borderedProminent).controlSize(.large)
             }
         }.padding(36).frame(maxWidth:.infinity,maxHeight:.infinity).background(.regularMaterial)
     }
 
     var browser: some View {
         NavigationSplitView {
-            List(selection:Binding(get:{ lib.section },set:{ page in
-                search = ""
-                lib.navigate(page)
-            })) {
-                ForEach(SectionID.allCases,id:\.self) { page in Label(page.rawValue,systemImage:page.symbol).tag(page) }
-                Section("File types") {
-                    type("Photos","photo","image")
-                    type("Videos","film","video")
-                    type("Sounds","waveform","audio")
-                    type("Documents","doc","doc")
-                    type("Text","text.alignleft","text")
-                }
-            }.listStyle(.sidebar).navigationSplitViewColumnWidth(min:180,ideal:208)
-            .safeAreaInset(edge:.bottom) {
-                VStack(alignment:.leading,spacing:10) {
-                    if let s = lib.status, s.running {
-                        ProgressView(value:Double(s.done),total:Double(max(1,s.done,s.total)))
-                        HStack {
-                            Text("\(s.done) of \(s.total)").font(.caption)
-                            Spacer()
-                            Button("Stop") { lib.action("index/stop") }
-                        }
-                    }
-                    SettingsLink { Label("Settings",systemImage:"gearshape") }.buttonStyle(.plain)
-                }.padding()
-            }
+            sidebar
         } detail: {
-            ScrollView {
-                VStack(alignment:.leading,spacing:16) {
-                    if lib.scope != nil {
-                        Button("Back to \(lib.section?.rawValue ?? "Library")") { lib.navigate(lib.section) }
-                    }
-                    if lib.section == .folders && lib.scope == nil { folderGrid }
-                    else if lib.section == .discover && lib.scope == nil { discover }
-                    else if lib.section == .duplicates { duplicates }
-                    else {
-                        LazyVGrid(columns:columns,spacing:14) {
-                            ForEach(lib.assets) { tile($0) }
-                        }
-                        if lib.more { Button("Load more") { lib.reload(append:true) } }
-                        if lib.assets.isEmpty && !lib.busy {
-                            ContentUnavailableView(lib.status?.running == true ? "Reading your files" : "No files found",systemImage:"magnifyingglass")
-                        }
-                    }
-                    if lib.busy { ProgressView().controlSize(.small) }
-                }.padding(18)
-            }.id(lib.scope?.value ?? lib.section?.rawValue ?? "")
-            .navigationTitle(lib.scope?.label ?? lib.section?.rawValue ?? "Library")
-            .searchable(text:$search,placement:.toolbar,prompt:"Search your files")
-            .searchSuggestions { ForEach(lib.recent,id:\.self) { Text($0).searchCompletion($0) } }
-            .onSubmit(of:.search) { lib.query = search; lib.search() }
-            .onChange(of:search) { _, value in
-                if value.isEmpty && !lib.query.isEmpty { lib.query = ""; lib.reload() }
+            browserDetail
+        }
+    }
+
+    private var sidebar: some View {
+        List(selection:Binding<SectionID?>(get:{ lib.section },set:{ page in
+            search = ""
+            lib.navigate(page)
+        })) {
+            ForEach(SectionID.allCases,id:\.self) { page in Label(page.rawValue,systemImage:page.symbol).tag(page) }
+            Section("File types") {
+                type("Photos","photo","image")
+                type("Videos","film","video")
+                type("Sounds","waveform","audio")
+                type("Documents","doc","doc")
+                type("Text","text.alignleft","text")
             }
-            .toolbar {
-                ToolbarItemGroup {
-                    if lib.section == .library && lib.query.isEmpty {
-                        Picker("Sort", selection:$lib.order) {
-                            Text("Newest").tag("mtime"); Text("Name").tag("name"); Text("Size").tag("size")
-                        }.onChange(of:lib.order) { lib.reload() }
+        }.listStyle(.sidebar).navigationSplitViewColumnWidth(min:180,ideal:208)
+        .safeAreaInset(edge:.bottom) {
+            VStack(alignment:.leading,spacing:10) {
+                if let s = lib.status, s.running {
+                    ProgressView(value:Double(s.done),total:Double(max(1,s.done,s.total)))
+                    HStack {
+                        Text("\(s.done) of \(s.total)").font(.caption)
+                        Spacer()
+                        Button("Stop") { lib.action("index/stop") }
                     }
-                    Slider(value:$lib.size,in:140...360).frame(width:85).help("Thumbnail size")
-                    Button("Refresh",systemImage:"arrow.clockwise") { lib.action("reconcile") }
-                    Button("Add folder",systemImage:"folder.badge.plus") { lib.choose() }
                 }
+                SettingsLink { Label("Settings",systemImage:"gearshape") }.buttonStyle(.plain)
+            }.padding()
+        }
+    }
+
+    private var resultsGrid: some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:16) {
+                if lib.scope != nil {
+                    Button("Back to \(lib.section?.rawValue ?? "Library")") { lib.navigate(lib.section) }
+                }
+                if lib.section == .folders && lib.scope == nil { folderGrid }
+                else if lib.section == .discover && lib.scope == nil { discover }
+                else if lib.section == .duplicates { duplicates }
+                else {
+                    LazyVGrid(columns:columns,spacing:14) {
+                        ForEach(lib.assets) { tile($0) }
+                    }
+                    if lib.more { Button("Load more") { lib.reload(append:true) } }
+                    if lib.assets.isEmpty && !lib.busy {
+                        ContentUnavailableView(lib.status?.running == true ? "Reading your files" : "No files found",systemImage:"magnifyingglass")
+                    }
+                }
+                if lib.busy { ProgressView().controlSize(.small) }
+            }.padding(18)
+        }.id(lib.scope?.value ?? lib.section?.rawValue ?? "")
+    }
+
+    private var browserDetail: some View {
+        resultsGrid
+        .navigationTitle(lib.scope?.label ?? lib.section?.rawValue ?? "Library")
+        .searchable(text:$search,placement:.toolbar,prompt:"Search your files")
+        .searchSuggestions { ForEach(lib.recent,id:\.self) { Text($0).searchCompletion($0) } }
+        .onSubmit(of:.search) { lib.query = search; lib.search() }
+        .onChange(of:search) { _, value in
+            if value.isEmpty && !lib.query.isEmpty { lib.query = ""; lib.reload() }
+        }
+        .toolbar { browserTools }
+    }
+
+    private var browserTools: some ToolbarContent {
+        ToolbarItemGroup {
+            if lib.section == .library && lib.query.isEmpty {
+                Picker("Sort", selection:$lib.order) {
+                    Text("Newest").tag("mtime"); Text("Name").tag("name"); Text("Size").tag("size")
+                }.onChange(of:lib.order) { lib.reload() }
             }
+            Slider(value:$lib.size,in:140...360).frame(width:85).help("Thumbnail size")
+            Button("Refresh",systemImage:"arrow.clockwise") { lib.action("reconcile") }
+            Button("Add folder",systemImage:"folder.badge.plus") { lib.choose() }
         }
     }
 
@@ -272,7 +286,7 @@ struct Workspace: View {
     }
     func sets(_ label:String,_ groups:[[Asset]]) -> some View {
         VStack(alignment:.leading) {
-            Text("\(label) · \(groups.count)").font(.title2.bold())
+            Text("\(label) Â· \(groups.count)").font(.title2.bold())
             ForEach(groups.indices,id:\.self) { i in
                 LazyVGrid(columns:columns) { ForEach(groups[i]) { tile($0) } }
                 Divider()
