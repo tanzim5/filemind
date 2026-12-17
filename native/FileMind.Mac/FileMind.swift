@@ -17,7 +17,7 @@ import ServiceManagement
         Settings { Preferences().environmentObject(library) }
         MenuBarExtra("File Mind", systemImage:"photo.stack") {
             Button("Open File Mind") { openWindow(id:"main"); NSApp.activate(ignoringOtherApps:true) }
-            SettingsLink { Text("Settingsâ€¦") }
+            SettingsLink { Text("Settings…") }
             Divider()
             Button("Quit File Mind") { NSApp.terminate(nil) }
         }
@@ -56,7 +56,7 @@ struct Preferences: View {
                 HStack {
                     Text(root.path).truncationMode(.middle).lineLimit(1)
                     Spacer()
-                    Text("\(root.indexed) indexed Â· \(root.errors) errors")
+                    Text("\(root.indexed) indexed · \(root.errors) errors")
                     Button("Rescan") { lib.action("roots/\(root.id)/index") }
                 }
             }
@@ -77,7 +77,7 @@ struct Workspace: View {
             if let model = lib.model {
                 if model.ready && !lib.roots.isEmpty { browser }
                 else { welcome(model) }
-            } else { ProgressView("Starting File Mindâ€¦") }
+            } else { ProgressView("Starting File Mind…") }
         }
         .alert("File Mind", isPresented:Binding(get:{ lib.error != nil }, set:{ if !$0 { lib.error = nil } })) {
             Button("Retry") { if lib.model == nil { lib.begin() } else { lib.reload() } }
@@ -95,14 +95,14 @@ struct Workspace: View {
             Appearance().frame(width:350)
             if model.running {
                 ProgressView(value:min(model.done,max(1,model.total)),total:max(1,model.total)) {
-                    Text("Preparing MLX Â· \(Int(model.done / 1000000)) MB")
+                    Text("Preparing MLX · \(Int(model.done / 1000000)) MB")
                 }.frame(width:340)
             } else if !model.ready {
                 if let message = model.error { Text(message).foregroundStyle(.red) }
-                Button("Download local model Â· about 1.2 GB") { lib.action("model/download") }
+                Button("Download local model · about 1.2 GB") { lib.action("model/download") }
                     .buttonStyle(.borderedProminent).controlSize(.large)
             } else {
-                Button("Choose a folderâ€¦") { lib.choose() }.buttonStyle(.borderedProminent).controlSize(.large)
+                Button("Choose a folder…") { lib.choose() }.buttonStyle(.borderedProminent).controlSize(.large)
             }
         }.padding(36).frame(maxWidth:.infinity,maxHeight:.infinity).background(.regularMaterial)
     }
@@ -286,7 +286,7 @@ struct Workspace: View {
     }
     func sets(_ label:String,_ groups:[[Asset]]) -> some View {
         VStack(alignment:.leading) {
-            Text("\(label) Â· \(groups.count)").font(.title2.bold())
+            Text("\(label) · \(groups.count)").font(.title2.bold())
             ForEach(groups.indices,id:\.self) { i in
                 LazyVGrid(columns:columns) { ForEach(groups[i]) { tile($0) } }
                 Divider()
