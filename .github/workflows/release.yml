@@ -131,9 +131,11 @@ jobs:
           body: |
             ## File Mind ${{ inputs.release_tag || github.ref_name }}
 
-            New Windows profiles start in AMOLED with Glass. Switching themes keeps your Glass preference. Existing profiles retain their saved appearance.
+            Quick Search answers while you type: a name match in about 11 ms, the meaning search behind it. Results show a preview and the folder, and Ctrl+K opens actions. The model is ready at 8.4 s instead of 16, and searches land in 58-82 ms once it is.
 
-            **Apple Silicon preview** · FileMind-AppleSilicon.dmg requires macOS 15 or later. The native app uses MLX. It is ad hoc signed and has no Apple notarization. Gatekeeper may block launch. [Mac setup and limitations](https://github.com/tanzim5/filemind/blob/feature/macos-native/native/FileMind.Mac/README.md)
+            Right-click an image and choose Copy text to read it with the OCR built into Windows. Viewer, Discover and Folders no longer flash or jump. File Mind is MIT licensed and ships its notices beside the executable.
+
+            **Apple Silicon preview** · No Mac build ships with this release. The current Mac download is [FileMind-AppleSilicon.dmg from 0.97.0](https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-AppleSilicon.dmg), which requires macOS 15 or later, uses MLX, and is ad hoc signed without Apple notarization, so Gatekeeper may block launch. [Mac setup and limitations](https://github.com/tanzim5/filemind/blob/feature/macos-native/native/FileMind.Mac/README.md)
 
             ## Download `FileMind-x64.msi` (64-bit Windows 10/11)
 

@@ -8,19 +8,19 @@ Search photos, videos, sounds and documents on your computer. No account or uplo
 
 <p align="center">
   <a href="https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-24s.mp4"><strong>▶ Full film with sound · 24s</strong></a> &nbsp; · &nbsp;
-  <a href="docs/RELEASE-0.97.md">What’s new in 0.97.0</a>
+  <a href="docs/RELEASE-0.98.md">What’s new in 0.98.0</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-x64.msi"><strong>Windows x64 · MSI</strong></a> &nbsp; · &nbsp;
-  <a href="https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-Windows.zip">Portable ZIP</a> &nbsp; · &nbsp;
+  <a href="https://github.com/tanzim5/filemind/releases/download/v0.98.0/FileMind-x64.msi"><strong>Windows x64 · MSI</strong></a> &nbsp; · &nbsp;
+  <a href="https://github.com/tanzim5/filemind/releases/download/v0.98.0/FileMind-Windows.zip">Portable ZIP</a> &nbsp; · &nbsp;
   <a href="https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-AppleSilicon.dmg"><strong>Apple Silicon · Preview</strong></a>
 </p>
 
 <p align="center">
   <a href="#features">Features</a> &nbsp; · &nbsp; <a href="#get-started">Setup</a> &nbsp; · &nbsp;
   <a href="#privacy">Privacy</a> &nbsp; · &nbsp; <a href="#build-and-run-from-source">Build from source</a> &nbsp; · &nbsp;
-  <a href="https://github.com/tanzim5/filemind/releases/tag/v0.97.0">Checksums</a>
+  <a href="https://github.com/tanzim5/filemind/releases/tag/v0.98.0">Checksums</a>
 </p>
 
 ## Search your library
@@ -98,7 +98,7 @@ Press **Space** to preview a selected or hovered file and again to return. Hover
 
 **Apple Silicon preview** · [Download the macOS 15+ DMG](https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-AppleSilicon.dmg) · [Setup and limitations](https://github.com/tanzim5/filemind/blob/feature/macos-native/native/FileMind.Mac/README.md)
 
-The native Mac preview uses MLX on M-series chips. It is ad hoc signed and not notarized. Gatekeeper may prevent launch.
+The native Mac preview uses MLX on M-series chips. It is ad hoc signed and not notarized. Gatekeeper may prevent launch. The 0.97.0 DMG is the current Mac build; 0.98.0 is Windows only.
 
 
 ### Windows x64
@@ -127,7 +127,7 @@ Python and FFmpeg are bundled. Initial setup downloads the model and runtime. Lo
 <summary><b>Windows steps</b></summary>
 
 1. Run `FileMind-x64.msi` (or unzip the portable zip anywhere and double-click **`FileMind.exe`**).
-2. The builds are unsigned. Compare the download with its published SHA-256 before running it. See [verification and updates](docs/RELEASE-0.97.md).
+2. The builds are unsigned. Compare the download with its published SHA-256 before running it. See [verification and updates](docs/RELEASE-0.98.md).
 3. While it reads your files, the banner shows what it runs on (for example *on NVIDIA GeForce RTX 3060 (CUDA)* or *on CPU*). To watch the card work, open Task Manager → Performance → your NVIDIA GPU and switch a graph from *3D* to *Cuda*.
 
 **Requirements:** Windows 10/11 (64-bit), about 8 GB RAM. No graphics card needed. Searching is instant; reading a new library is a one-time job of a few seconds per photo (more for videos), you can keep using the app meanwhile, and it resumes where it left off.
