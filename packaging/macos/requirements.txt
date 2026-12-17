@@ -6,7 +6,7 @@ uvicorn[standard]
 python-multipart
 Send2Trash>=1.8,<2
 pillow
-pymupdf
+pypdfium2
 python-docx
 scikit-learn
 numpy
