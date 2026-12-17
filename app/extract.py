@@ -78,6 +78,17 @@ def _thumb_path(path: Path) -> Path:
     return THUMB_DIR / f"{h}.jpg"
 
 
+def thumb_size(name: str | None) -> tuple[int, int] | None:
+    """The pixel size of a preview we made. Stored on the file row, so the gallery never opens it to measure."""
+    if not name:
+        return None
+    try:
+        with Image.open(THUMB_DIR / name) as im:
+            return im.size
+    except Exception:
+        return None
+
+
 def make_thumb(path: Path, kind: str) -> str | None:
     out = _thumb_path(path)
     if out.exists():

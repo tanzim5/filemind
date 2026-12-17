@@ -14,8 +14,15 @@ import json
 from . import colors, embedder, extract, runtime, sequences
 from .db import DATA_DIR, conn
 
+# Caches and package folders, which hold a program's own files and never a person's pictures.
+# On one real Desktop this is 44% of everything on disk: 211,000 files down to 119,000.
+# Names that someone might genuinely use for their own work (build, dist, out, bin, render) are
+# deliberately left out: being thorough matters more here than the extra second.
 SKIP_DIRS = {"node_modules", ".git", "__pycache__", "$RECYCLE.BIN", "System Volume Information",
-             ".venv", "venv"}
+             ".venv", "venv", "site-packages", "AppData", "Pods",
+             ".next", ".nuxt", ".cache", ".gradle", ".vs", ".idea", ".tox", ".mypy_cache",
+             ".pytest_cache", ".nuget", ".cargo", ".rustup", ".npm", ".conda", ".terraform",
+             ".svn", ".hg", ".ipynb_checkpoints"}
 SKIP_FILES = {"desktop.ini", "thumbs.db", ".ds_store"}
 SKIP_EXT = {".crdownload", ".part", ".tmp", ".partial"}   # unfinished downloads
 
@@ -46,8 +53,10 @@ def set_speed(level: str) -> str:
 COMMIT_SECONDS = 4.0                          # newly read files become searchable at least this often
 _thread: threading.Thread | None = None
 
-# cache of all vectors for search
-_cache = {"ids": None, "mat": None, "dirty": True}
+# Cache of every vector, kept in one matrix for search. It is updated in place: a file that has just
+# been read is appended, a file that has gone is swapped out of its row. Rebuilding all of it read
+# 50 MB from the database and took about 170 ms, and that happened every few seconds while indexing.
+_cache = {"ids": None, "mat": None, "buf": None, "pos": {}, "n": 0, "dim": None, "dirty": True}
 _cache_lock = threading.Lock()
 
 
@@ -55,30 +64,121 @@ def invalidate():
     _cache["dirty"] = True
 
 
+def _present_ids(c) -> list[int]:
+    """The ids that carry an embedding, read from the partial index so the embeddings stay on disk."""
+    sql = "SELECT id FROM files WHERE status='done' AND vec IS NOT NULL"
+    try:
+        return [r[0] for r in c.execute("SELECT id FROM files INDEXED BY idx_files_vec_present"
+                                        " WHERE status='done' AND vec IS NOT NULL")]
+    except Exception:
+        return [r[0] for r in c.execute(sql)]
+
+
+def _vec_rows(c, ids):
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        yield from c.execute(
+            f"SELECT id, vec FROM files WHERE id IN ({','.join('?' for _ in chunk)})", chunk)
+
+
+def _reserve(rows: int):
+    """Grows the backing store, leaving room so the next files read do not force another copy."""
+    buf, n, dim = _cache["buf"], _cache["n"], _cache["dim"]
+    if buf is not None and n + rows <= len(buf):
+        return
+    want = max(n + rows, int((len(buf) if buf is not None else 0) * 1.3) + 512)
+    bigger = np.empty((want, dim), dtype=np.float32)
+    if buf is not None and n:
+        bigger[:n] = buf[:n]
+    _cache["buf"] = bigger
+
+
+def _append(c, ids: list[int]):
+    if not ids:
+        return
+    _reserve(len(ids))
+    buf, n, dim, pos = _cache["buf"], _cache["n"], _cache["dim"], _cache["pos"]
+    order = _cache["ids"]
+    for fid, blob in _vec_rows(c, ids):
+        if blob is None or len(blob) != dim * 4 or fid in pos:
+            continue
+        buf[n] = np.frombuffer(blob, dtype=np.float32)
+        pos[fid] = n
+        order.append(fid)
+        n += 1
+    _cache["n"] = n
+
+
+def _drop(ids: list[int]):
+    """Swap-remove, so forgetting a file costs one row copy instead of rebuilding the matrix."""
+    buf, pos, order = _cache["buf"], _cache["pos"], _cache["ids"]
+    n = _cache["n"]
+    for fid in ids:
+        row = pos.pop(fid, None)
+        if row is None:
+            continue
+        n -= 1
+        if row != n:
+            buf[row] = buf[n]
+            moved = order[n]
+            order[row] = moved
+            pos[moved] = row
+        order.pop()
+    _cache["n"] = n
+
+
+def _rebuild(c, ids: list[int]):
+    data, dim = bytearray(), None
+    kept = []
+    for fid, blob in _vec_rows(c, ids):
+        if blob is None:
+            continue
+        if dim is None:
+            if not len(blob) or len(blob) % 4:
+                raise ValueError("Inconsistent embedding dimensions")
+            dim = len(blob) // 4
+        elif len(blob) != dim * 4:
+            continue                      # a stale vector from an older model: left out, not fatal
+        kept.append(fid)
+        data.extend(blob)
+    dim = dim or 768
+    _cache.update(dim=dim, buf=None, n=0, pos={}, ids=[])
+    _reserve(len(kept))
+    if kept:
+        _cache["buf"][:len(kept)] = np.frombuffer(data, dtype=np.float32).reshape(len(kept), dim)
+    _cache.update(n=len(kept), ids=kept, pos={fid: i for i, fid in enumerate(kept)})
+
+
 def matrix():
+    """(ids, matrix) for every embedded file. Rows are in no particular order; callers index by position."""
     with _cache_lock:
-        if _cache["dirty"] or _cache["mat"] is None:
-            # Mark clean before reading so an invalidation during the scan survives.
-            _cache["dirty"] = False
-            try:
-                ids, data = [], bytearray()
-                width = None
-                for row in conn().execute(
-                        "SELECT id, vec FROM files WHERE status='done' AND vec IS NOT NULL"):
-                    blob = row["vec"]
-                    if width is None:
-                        width = len(blob)
-                    if not width or width % 4 or len(blob) != width:
-                        raise ValueError("Inconsistent embedding dimensions")
-                    ids.append(row["id"])
-                    data.extend(blob)
-                # NumPy holds the buffer alive. No list of BLOBs or second matrix copy.
-                mat = np.frombuffer(data, dtype=np.float32).reshape(len(ids), (width or 3072) // 4)
-                _cache.update(ids=np.asarray(ids, dtype=int), mat=mat)
-            except Exception:
-                _cache["dirty"] = True
-                raise
-        return _cache["ids"], _cache["mat"]
+        if not _cache["dirty"] and _cache["mat"] is not None:
+            return _cache["ids_arr"], _cache["mat"]
+        # Mark clean before reading so an invalidation during the scan survives.
+        _cache["dirty"] = False
+        try:
+            c = conn()
+            present = _present_ids(c)
+            pos = _cache["pos"]
+            if _cache["buf"] is None or _cache["dim"] is None:
+                _rebuild(c, present)
+            else:
+                wanted = set(present)
+                gone = [fid for fid in _cache["ids"] if fid not in wanted]
+                fresh = [fid for fid in present if fid not in pos]
+                # A wholesale change (a folder forgotten, the model replaced) is cheaper to redo than to patch.
+                if len(gone) + len(fresh) > max(512, len(present) // 3):
+                    _rebuild(c, present)
+                else:
+                    _drop(gone)
+                    _append(c, fresh)
+            n = _cache["n"]
+            _cache["mat"] = _cache["buf"][:n]
+            _cache["ids_arr"] = np.asarray(_cache["ids"], dtype=int)
+            return _cache["ids_arr"], _cache["mat"]
+        except Exception:
+            _cache.update(dirty=True, buf=None, mat=None, pos={}, n=0, ids=[], dim=None)
+            raise
 
 
 def _register_sequence(c, root_id: int, info: dict, seen: set) -> bool:
@@ -103,10 +203,10 @@ def _register_sequence(c, root_id: int, info: dict, seen: set) -> bool:
             pass
     row = c.execute("SELECT id, seq_json, fps FROM files WHERE path=?", (first,)).fetchone()
     if row is None:
-        c.execute("INSERT INTO files(root_id,path,name,ext,kind,size,mtime,status,width,height,duration,fps,codec,seq_json) "
-                  "VALUES(?,?,?,?,'video',?,?,'pending',?,?,?,?,'sequence',?)",
-                  (root_id, first, name, info["ext"].lower(), size, mtime, width, height,
-                   sequences.span(info) / sequences.DEFAULT_FPS, sequences.DEFAULT_FPS, text))
+        c.execute("INSERT INTO files(root_id,path,parent,name,ext,kind,size,mtime,status,width,height,duration,fps,codec,seq_json) "
+                  "VALUES(?,?,?,?,?,'video',?,?,'pending',?,?,?,?,'sequence',?)",
+                  (root_id, first, os.path.normcase(os.path.dirname(first)), name, info["ext"].lower(), size, mtime,
+                   width, height, sequences.span(info) / sequences.DEFAULT_FPS, sequences.DEFAULT_FPS, text))
     elif row["seq_json"] != text:
         c.execute("UPDATE files SET kind='video', name=?, ext=?, size=?, mtime=?, status='pending', vec=NULL, width=?, height=?, "
                   "duration=?, fps=COALESCE(NULLIF(fps, 0), ?), codec='sequence', seq_json=? WHERE id=?",
@@ -249,54 +349,87 @@ def prune_missing(c):
     return removed
 
 
+def _walk(root: str, excluded: set, skipped: list):
+    """Like os.walk, but it keeps the directory entries. On Windows those already carry the size and
+    times, so the scanner gets them for nothing instead of asking the disk again for every file."""
+    stack = [root]
+    data_dir = os.path.normcase(str(DATA_DIR))
+    while stack:
+        here = stack.pop()
+        try:
+            with os.scandir(here) as it:
+                entries = list(it)
+        except OSError:
+            skipped.append(os.path.normcase(here))
+            continue
+        files = []
+        for e in entries:
+            try:
+                is_dir = e.is_dir(follow_symlinks=False)
+            except OSError:
+                continue
+            if not is_dir:
+                files.append(e)
+                continue
+            if e.name in SKIP_DIRS or os.path.normcase(e.path) == data_dir:
+                continue
+            if excluded and e.name.casefold() in excluded:
+                skipped.append(os.path.normcase(e.path))
+                continue
+            stack.append(e.path)
+        yield here, files
+
+
 def scan(root_id: int, root: str) -> int:
     """Walk the folder, register new/changed files, drop vanished ones. Returns file count."""
     c = conn()
     seen = set()
     excluded = set(_prefs.get("exclude", []))
     skipped = []
-    def inaccessible(error):
-        skipped.append(os.path.normcase(error.filename or root))
-    for dirpath, dirnames, filenames in os.walk(root, onerror=inaccessible):
-        if excluded:
-            skipped.extend(os.path.normcase(os.path.join(dirpath, d)) for d in dirnames if d.casefold() in excluded)
-            dirnames[:] = [d for d in dirnames if d.casefold() not in excluded]
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and os.path.join(dirpath, d) != str(DATA_DIR)]   # never File Mind's own data
+    # One read of what this folder already holds, instead of a query per file on disk.
+    known = {r["path"]: r for r in c.execute(
+        "SELECT id, path, mtime, size, status FROM files WHERE root_id=?", (root_id,))}
+    for dirpath, entries in _walk(root, excluded, skipped):
         members = set()
-        for info in sequences.detect(filenames):          # thousands of numbered frames become one item
+        names = [e.name for e in entries]
+        for info in sequences.detect(names):          # thousands of numbered frames become one item
             info["dir"] = dirpath
             if sequences.verify(info) and _register_sequence(c, root_id, info, seen):
                 members.update(sequences.frame_name(info, n) for n in range(info["first"], info["last"] + 1))
-        for fn in filenames:
+        parent = os.path.normcase(dirpath)
+        for e in entries:
+            fn = e.name
             if fn in members:
                 continue
             low = fn.lower()
             ext = os.path.splitext(fn)[1].lower()
             if low in SKIP_FILES or ext in SKIP_EXT:
                 continue
-            p = os.path.join(dirpath, fn)
+            kind = extract.kind_of(ext)
+            if kind not in MEDIA_KINDS:
+                continue                      # zips, installers, code... are not indexed
+            p = e.path
             try:
-                st = os.stat(p)
+                st = e.stat()
             except OSError:
                 seen.add(p)
                 continue
-            kind = extract.kind_of(ext)
-            if kind not in MEDIA_KINDS or st.st_size < MIN_BYTES:
-                continue                      # zips, installers, docs, code... are not indexed
+            if st.st_size < MIN_BYTES:
+                continue
             seen.add(p)
-            row = c.execute("SELECT id, mtime, size, status FROM files WHERE path=?", (p,)).fetchone()
+            row = known.get(p)
             if row is None:
                 c.execute(
-                    "INSERT INTO files(root_id,path,name,ext,kind,size,mtime,status) VALUES(?,?,?,?,?,?,?,'pending')",
-                    (root_id, p, fn, ext, kind, st.st_size, st.st_mtime))
+                    "INSERT INTO files(root_id,path,parent,name,ext,kind,size,mtime,status) VALUES(?,?,?,?,?,?,?,?,'pending')",
+                    (root_id, p, parent, fn, ext, kind, st.st_size, st.st_mtime))
             elif row["mtime"] != st.st_mtime or row["size"] != st.st_size:
-                c.execute("UPDATE files SET mtime=?, size=?, status='pending', vec=NULL, width=NULL, height=NULL, duration=NULL, fps=NULL, codec=NULL WHERE id=?",
-                          (st.st_mtime, st.st_size, row["id"]))
-    existing = c.execute("SELECT id, path FROM files WHERE root_id=?", (root_id,)).fetchall()
+                c.execute("UPDATE files SET mtime=?, size=?, parent=?, status='pending', vec=NULL, width=NULL, height=NULL, "
+                          "duration=NULL, fps=NULL, codec=NULL, tw=NULL, th=NULL WHERE id=?",
+                          (st.st_mtime, st.st_size, parent, row["id"]))
     # Exclusion pauses indexing. Preserve existing tags, memberships and offline folders.
     protected = tuple(os.path.join(p, "") for p in skipped)
-    gone = [r["id"] for r in existing if r["path"] not in seen
-            and not os.path.normcase(r["path"]).startswith(protected)]
+    gone = [r["id"] for path, r in known.items() if path not in seen
+            and not os.path.normcase(path).startswith(protected)]
     if not os.path.isdir(root):
         c.rollback()
         return 0
@@ -330,13 +463,15 @@ def _run(root_id: int, root: str):
             if r["thumb"] != extract._thumb_path(p).name and not _excluded(p, root) and p.exists():
                 t = extract.make_thumb(p, r["kind"])
                 if t:
-                    c.execute("UPDATE files SET thumb=? WHERE id=?", (t, r["id"]))
+                    tw, th = extract.thumb_size(t) or (None, None)
+                    c.execute("UPDATE files SET thumb=?, tw=?, th=? WHERE id=?", (t, tw, th, r["id"]))
         for r in c.execute("SELECT id, path, kind FROM files WHERE root_id=? AND status='done' "
                            "AND kind IN ('doc','text','code') AND (thumb IS NULL OR thumb='')", (root_id,)).fetchall():
             p = Path(r["path"])
             t = extract.make_thumb(p, r["kind"]) if not _excluded(p, root) and p.exists() else None
             if t:
-                c.execute("UPDATE files SET thumb=? WHERE id=?", (t, r["id"]))
+                tw, th = extract.thumb_size(t) or (None, None)
+                c.execute("UPDATE files SET thumb=?, tw=?, th=? WHERE id=?", (t, tw, th, r["id"]))
         c.commit()
         if not pending:                       # nothing new: finish quietly, no model load, no banner
             state.update(phase="idle", message="Up to date.")
@@ -431,8 +566,9 @@ def _run(root_id: int, root: str):
                         vis = r["kind"] in ("image", "video")
                         dom = extract.dominant_color(thumb) if thumb and vis else None
                         pal = _pal(thumb) if vis else None
-                        c.execute("UPDATE files SET vec=?, embed_mode=?, thumb=?, dom=?, pal=?, status='done', error=NULL WHERE id=?",
-                                  (vec.astype(np.float32).tobytes(), mode, thumb, dom, pal, r["id"]))
+                        tw, th = extract.thumb_size(thumb) or (None, None)
+                        c.execute("UPDATE files SET vec=?, embed_mode=?, thumb=?, dom=?, pal=?, tw=?, th=?, status='done', error=NULL WHERE id=?",
+                                  (vec.astype(np.float32).tobytes(), mode, thumb, dom, pal, tw, th, r["id"]))
                     state["done"] += 1
                 if speed() == "quiet":
                     time.sleep(0.25)                      # rests the GPU between files so the fans can slow down
@@ -462,6 +598,8 @@ def _run(root_id: int, root: str):
             state["message"] = "Done."
         c.commit()
         invalidate()
+        from . import db as _db
+        _db.checkpoint()          # fold the write-ahead log back in now that the writing has stopped
         if state["phase"] != "error":
             state["phase"] = "idle"
     except Exception as e:
@@ -484,6 +622,25 @@ def _pal(thumb):
         return colors.palette(extract.THUMB_DIR / thumb)
     except Exception:
         return "{}"
+
+
+def backfill_thumb_sizes(batch: int = 400) -> int:
+    """Fills in preview sizes for files read before they were stored. The gallery used to open every
+    preview to measure it, which cost about 70 ms on each fresh page of tiles."""
+    c = conn()
+    done = 0
+    while True:
+        rows = c.execute("SELECT id, thumb FROM files WHERE thumb IS NOT NULL AND thumb!='' AND tw IS NULL "
+                         "LIMIT ?", (batch,)).fetchall()
+        if not rows:
+            return done
+        for r in rows:
+            size = extract.thumb_size(r["thumb"])
+            c.execute("UPDATE files SET tw=?, th=? WHERE id=?", (*(size or (0, 0)), r["id"]))
+        c.commit()
+        done += len(rows)
+        if state["running"]:
+            time.sleep(0.2)                   # never compete with the files being read right now
 
 
 def backfill_colors():

@@ -81,6 +81,11 @@ def conn() -> sqlite3.Connection:
         c = sqlite3.connect(DB_PATH, timeout=30)
         c.row_factory = sqlite3.Row
         c.execute("PRAGMA journal_mode=WAL")
+        # NORMAL is the usual setting under WAL: a crash cannot corrupt the index, only a power
+        # cut can lose the last few seconds of indexing, and writes are about a third faster.
+        c.execute("PRAGMA synchronous=NORMAL")
+        c.execute("PRAGMA cache_size=-32000")        # 32 MB of pages per connection instead of 2 MB
+        c.execute("PRAGMA mmap_size=134217728")
         c.execute("PRAGMA foreign_keys=ON")
         _local.c = c
     return c
@@ -166,7 +171,22 @@ def init():
     for name, sql_type in (("sha256", "BLOB"), ("hash_key", "TEXT"), ("dh", "TEXT"), ("seq_json", "TEXT"), ("camera", "TEXT"), ("camera_key", "TEXT"), ("sharp", "REAL"), ("sharp_key", "TEXT"), ("ocr", "TEXT"), ("ocr_key", "TEXT")):
         if name not in cols:
             conn().execute(f"ALTER TABLE files ADD COLUMN {name} {sql_type}")
+    for name, sql_type in (("tw", "INTEGER"), ("th", "INTEGER"), ("parent", "TEXT")):
+        if name not in cols:
+            conn().execute(f"ALTER TABLE files ADD COLUMN {name} {sql_type}")
     conn().execute("CREATE INDEX IF NOT EXISTS idx_files_gallery_name ON files(status,name COLLATE NOCASE,id)")
+    conn().execute("CREATE INDEX IF NOT EXISTS idx_files_parent ON files(parent)")
+    # Listing which files carry an embedding must not read the embeddings themselves (50 MB of them).
+    conn().execute("CREATE INDEX IF NOT EXISTS idx_files_vec_present ON files(id) WHERE status='done' AND vec IS NOT NULL")
     # Avoid scanning every embedding-bearing row when few files have OCR text.
     conn().execute("CREATE INDEX IF NOT EXISTS idx_files_ocr_present ON files(id) WHERE status='done' AND ocr IS NOT NULL AND ocr != ''")
     conn().commit()
+
+
+def checkpoint() -> None:
+    """Folds the write-ahead log back into the database. Without this it grows without limit while
+    the app keeps a reader open, and every read then has to consult it."""
+    try:
+        conn().execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    except sqlite3.Error:
+        pass
