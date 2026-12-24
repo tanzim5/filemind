@@ -12,6 +12,7 @@ from app import main  # noqa: E402
 
 class GuardTests(unittest.TestCase):
     def setUp(self):
+        main.db.init()
         main._TOKEN = "secret"
         self.addCleanup(setattr, main, "_TOKEN", "")
         self.client = TestClient(main.app)
