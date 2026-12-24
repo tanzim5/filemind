@@ -1254,13 +1254,29 @@ def model_download():
 
 @app.get("/api/voice/model")
 def voice_model():
-    """The two voice models (quick for live words, careful for the final text): downloaded or not, and progress."""
+    """The voice model: downloaded or not, and progress."""
     return voice_stream.status()
 
 
 @app.post("/api/voice/model")
 def voice_model_prepare():
     return voice_stream.prepare()
+
+
+@app.post("/api/voice/warm")
+def voice_warm():
+    """Someone is about to speak: get the model ready behind the scenes. Answers at once."""
+    import threading
+    threading.Thread(target=voice_stream.warm, daemon=True).start()
+    return {"ready": voice_stream.ready_partial()}
+
+
+def _prepare_search(text: str, ctx: dict):
+    """The likely final words of a spoken question: read them for meaning now, so the search itself is instant."""
+    if embedder.loaded():
+        words = understand_mod.understand(text, **ctx)["text"]
+        if words:
+            embedder.embed_query(words)
 
 
 @app.websocket("/api/voice/stream")
@@ -1274,8 +1290,9 @@ async def voice_stream_ws(ws: WebSocket):
         await ws.close(code=1008)
         return
     await ws.accept()
+    voice_warm()                                  # loads while the first words are being spoken, not after them
     try:
-        await voice_stream.run(ws, lambda text, ctx: understand_mod.understand(text, **ctx))
+        await voice_stream.run(ws, lambda text, ctx: understand_mod.understand(text, **ctx), prepare_fn=_prepare_search)
     finally:
         try:
             await ws.close()                      # a proper close, so the app still receives the last message
