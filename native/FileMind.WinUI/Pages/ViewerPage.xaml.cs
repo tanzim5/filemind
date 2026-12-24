@@ -1380,7 +1380,12 @@ public sealed partial class ViewerPage : Page
     private void SetZoom(double z)
     {
         _zoom = Math.Clamp(z, 0.5, 4);
-        if (_imageScroller is not null) _imageScroller.ChangeView(null, null, (float)_zoom);
+        if (_imageScroller is { } sv)
+        {
+            // Around the middle of what is in view; left to itself it zooms toward the top left corner.
+            var by = _zoom / sv.ZoomFactor; double w = sv.ViewportWidth / 2, h = sv.ViewportHeight / 2;
+            sv.ChangeView((sv.HorizontalOffset + w) * by - w, (sv.VerticalOffset + h) * by - h, (float)_zoom);
+        }
         else { ZoomTransform.ScaleX = ZoomTransform.ScaleY = _zoom; }
         ZoomText.Text = $"{Math.Round(_zoom * 100)}%";
     }
