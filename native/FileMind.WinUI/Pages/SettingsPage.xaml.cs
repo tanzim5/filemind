@@ -395,7 +395,7 @@ public sealed partial class SettingsPage : Page
 
     private void ShowVoiceNote() => VoiceEngineNote.Text = St.VoiceEngine == "windows"
         ? "Windows reads your voice, with no download. Windows may send the audio to Microsoft (needs Online speech recognition on)."
-        : "Whisper reads your voice on this PC, so nothing is uploaded. One-time download of about 145 MB.";
+        : "Whisper reads your voice on this PC, so nothing is uploaded. One-time download of about 485 MB.";
 
     private void VoiceEngine_Changed(object sender, SelectionChangedEventArgs e)
     {

@@ -1,6 +1,7 @@
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using FileMind.Core;
 
 namespace FileMind;
@@ -18,67 +19,85 @@ public sealed record SpeechResult(string Text, Understood? Understood);
 /// (dates, colours, sizes...). Nothing leaves the PC.</summary>
 public sealed class SpeechInput : IDisposable
 {
-    private ClientWebSocket? _ws;
     private MicStream? _mic;
-    private readonly SemaphoreSlim _send = new(1, 1);
+    private Channel<(byte[] Data, bool IsText)>? _outgoing;
+    private CancellationTokenSource? _cancel;
     private volatile bool _cancelled;
+    private static bool _usedBefore;
 
     /// <summary>The words so far: the ones that are settled, and the ones that may still change (raised off the UI thread).</summary>
     public event Action<string, string>? Partial;
     /// <summary>True while a voice is heard.</summary>
     public event Action<bool>? Speech;
-    /// <summary>Microphone loudness 0 to 1, for the pulsing ring.</summary>
+    /// <summary>Microphone loudness 0 to 1, about 30 times a second, for the pulse around the microphone.</summary>
     public event Action<double>? Level;
 
     public bool IsListening { get; private set; }
+
+    /// <summary>Someone may be about to speak (the pointer is on the microphone, or the launcher opened and voice was used
+    /// before): the engine gets its voice model ready, so the first words appear at once.</summary>
+    public static void GetReady(bool certain = true)
+    {
+        if (!certain && !_usedBefore || AppRuntime.Current.Settings.VoiceEngine == "windows" || AppRuntime.Current.Api is not { } api) return;
+        _ = Task.Run(async () => { try { await api.WarmVoiceAsync(); } catch (Exception) { /* it loads when needed instead */ } });
+    }
 
     /// <summary>Listens for one spoken question. Returns when the person pauses (or <see cref="Stop"/>); empty text when cancelled.</summary>
     public async Task<SpeechResult> ListenAsync()
     {
         if (IsListening) throw new SpeechException("busy", "Already listening.");
+        _usedBefore = true;
         if (AppRuntime.Current.Settings.VoiceEngine == "windows") return await ListenWindowsAsync();
         var api = AppRuntime.Current.Api ?? throw new SpeechException("starting", "File Mind is still starting.");
         IsListening = true; _cancelled = false;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        // Everything below runs off the UI thread; only the events reach it.
+        try { return await Task.Run(() => ListenEngineAsync(api)); }
+        finally { IsListening = false; }
+    }
+
+    private async Task<SpeechResult> ListenEngineAsync(ApiClient api)
+    {
+        using var timeout = _cancel = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var ws = new ClientWebSocket();
+        using var mic = _mic = new MicStream();
+        // The microphone opens at the same moment as the connection. What is said before the engine answers waits here, so
+        // not a syllable is lost.
+        var outgoing = _outgoing = Channel.CreateUnbounded<(byte[] Data, bool IsText)>(new() { SingleReader = true });
+        outgoing.Writer.TryWrite((Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new Dictionary<string, object>(FileQuery.Clock()) { ["type"] = "start" })), true));
+        mic.Level += l => Level?.Invoke(l);
+        mic.Chunk += pcm => outgoing.Writer.TryWrite((pcm, false));
         try
         {
-            _ws = new ClientWebSocket();
-            try { await _ws.ConnectAsync(api.VoiceStreamUri, timeout.Token); }
-            catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or HttpRequestException)
+            var opening = mic.StartAsync();
+            var connecting = ws.ConnectAsync(api.VoiceStreamUri, timeout.Token);
+            await opening;                                    // a microphone that is missing or off is the more useful thing to say
+            try { await connecting; }
+            catch (Exception ex) when (!_cancelled && ex is WebSocketException or HttpRequestException)
             { App.Log("voice", ex, "connect failed"); throw new SpeechException("starting", "File Mind is still starting."); }
-            var start = new Dictionary<string, object>(FileQuery.Clock()) { ["type"] = "start" };
-            await SendAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(start)), WebSocketMessageType.Text, timeout.Token);
-
-            _mic = new MicStream();
-            int chunks = 0; double peak = 0;
-            _mic.Level += l => { if (l > peak) peak = l; Level?.Invoke(l); };
-            _mic.Chunk += pcm => { chunks++; _ = SendAsync(pcm, WebSocketMessageType.Binary, CancellationToken.None); };
-            await _mic.StartAsync();
-            App.Log("voice", null, "microphone open, engine connected");
-            _ = Task.Run(async () => { await Task.Delay(2500); if (IsListening) App.Log("voice", null, $"after 2.5 s: {chunks} sound pieces sent, {_mic?.Quanta} callbacks ({_mic?.Stats}), loudest {peak:0.000000}"); });
+            var sending = SendAsync(ws, outgoing.Reader, timeout.Token);
 
             var buffer = new byte[16 * 1024];
-            while (!timeout.IsCancellationRequested && _ws.State == WebSocketState.Open)
+            using var message = new MemoryStream();
+            while (ws.State == WebSocketState.Open)
             {
-                var sb = new StringBuilder();
-                WebSocketReceiveResult r;
+                message.SetLength(0);
+                ValueWebSocketReceiveResult r;
                 do
                 {
-                    r = await _ws.ReceiveAsync(buffer, timeout.Token);
+                    r = await ws.ReceiveAsync(buffer.AsMemory(), timeout.Token);
                     if (r.MessageType == WebSocketMessageType.Close) return new SpeechResult("", null);
-                    sb.Append(Encoding.UTF8.GetString(buffer, 0, r.Count));
+                    message.Write(buffer, 0, r.Count);
                 } while (!r.EndOfMessage);
 
-                using var doc = JsonDocument.Parse(sb.ToString());
+                using var doc = JsonDocument.Parse(message.GetBuffer().AsMemory(0, (int)message.Length));
                 var root = doc.RootElement;
                 switch (root.GetProperty("type").GetString())
                 {
-                    case "partial": App.Log("voice", null, "words: " + root.GetProperty("stable").GetString() + "|" + root.GetProperty("tentative").GetString()); Partial?.Invoke(root.GetProperty("stable").GetString() ?? "", root.GetProperty("tentative").GetString() ?? ""); break;
+                    case "partial": Partial?.Invoke(root.GetProperty("stable").GetString() ?? "", root.GetProperty("tentative").GetString() ?? ""); break;
                     case "speech": Speech?.Invoke(root.GetProperty("on").GetBoolean()); break;
                     case "error": App.Log("voice", null, "engine error " + root.GetProperty("code").GetString()); throw new SpeechException(root.GetProperty("code").GetString() ?? "internal", root.GetProperty("message").GetString() ?? "");
                     case "final":
                         var text = root.GetProperty("text").GetString() ?? "";
-                        App.Log("voice", null, "final: " + text);
                         Understood? u = root.TryGetProperty("understood", out var uv) && uv.ValueKind == JsonValueKind.Object ? uv.Deserialize<Understood>() : null;
                         return new SpeechResult(text, u);
                 }
@@ -90,12 +109,30 @@ public sealed class SpeechInput : IDisposable
         catch (WebSocketException wx) { App.Log("voice", wx, "connection dropped"); throw new SpeechException("internal", "The voice connection dropped."); }
         finally
         {
-            IsListening = false;
-            try { _mic?.Dispose(); } catch (Exception) { }
-            _mic = null;
-            try { _ws?.Dispose(); } catch (Exception) { }
-            _ws = null;
+            outgoing.Writer.TryComplete();
+            _mic = null; _outgoing = null; _cancel = null;
         }
+    }
+
+    /// <summary>Sends what is waiting, in order; sound that piled up goes out as one message.</summary>
+    private static async Task SendAsync(ClientWebSocket ws, ChannelReader<(byte[] Data, bool IsText)> outgoing, CancellationToken ct)
+    {
+        try
+        {
+            using var sound = new MemoryStream();
+            while (await outgoing.WaitToReadAsync(ct))
+            {
+                sound.SetLength(0);
+                while (outgoing.TryRead(out var item))
+                {
+                    if (!item.IsText) { sound.Write(item.Data); continue; }
+                    if (sound.Length > 0) { await ws.SendAsync(sound.GetBuffer().AsMemory(0, (int)sound.Length), WebSocketMessageType.Binary, true, ct); sound.SetLength(0); }
+                    await ws.SendAsync(item.Data.AsMemory(), WebSocketMessageType.Text, true, ct);
+                }
+                if (sound.Length > 0) await ws.SendAsync(sound.GetBuffer().AsMemory(0, (int)sound.Length), WebSocketMessageType.Binary, true, ct);
+            }
+        }
+        catch (Exception) { /* the receiving side reports a dropped connection */ }
     }
 
     private Windows.Media.SpeechRecognition.SpeechRecognizer? _win;
@@ -153,7 +190,8 @@ public sealed class SpeechInput : IDisposable
     public void Stop()
     {
         if (_win is { } w) { _ = w.ContinuousRecognitionSession.StopAsync(); return; }
-        _ = SendAsync(Encoding.UTF8.GetBytes("{\"type\":\"stop\"}"), WebSocketMessageType.Text, CancellationToken.None);
+        _mic?.Dispose();
+        _outgoing?.Writer.TryWrite((Encoding.UTF8.GetBytes("{\"type\":\"stop\"}"), true));
     }
 
     /// <summary>Stops listening and throws the words away.</summary>
@@ -161,21 +199,9 @@ public sealed class SpeechInput : IDisposable
     {
         _cancelled = true;
         if (_win is { } w) { _ = w.ContinuousRecognitionSession.CancelAsync(); return; }
-        _ = SendAsync(Encoding.UTF8.GetBytes("{\"type\":\"cancel\"}"), WebSocketMessageType.Text, CancellationToken.None);
-        try { _mic?.Dispose(); } catch (Exception) { }
+        _mic?.Dispose();
+        try { _cancel?.Cancel(); } catch (ObjectDisposedException) { }      // closing the connection tells the engine
     }
 
-    private async Task SendAsync(byte[] data, WebSocketMessageType type, CancellationToken ct)
-    {
-        var ws = _ws;
-        if (ws is null || ws.State != WebSocketState.Open) return;
-        try
-        {
-            await _send.WaitAsync(ct);
-            try { await ws.SendAsync(data, type, true, ct); } finally { _send.Release(); }
-        }
-        catch (Exception) { }
-    }
-
-    public void Dispose() { try { _mic?.Dispose(); _ws?.Dispose(); } catch (Exception) { } }
+    public void Dispose() { try { _mic?.Dispose(); } catch (Exception) { } }
 }

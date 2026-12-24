@@ -286,9 +286,12 @@
           <Button Style="{StaticResource BarButton}" Width="26" Height="26" Click="History_Click"
                   AutomationProperties.Name="Search history" ToolTipService.ToolTip="Recent and pinned searches">
             <FontIcon Glyph="&#xE81C;" FontSize="15"/></Button>
-          <Button x:Name="VoiceBtn" Style="{StaticResource BarButton}" Width="26" Height="26" Click="Voice_Click"
-                  ToolTipService.ToolTip="Search by voice" AutomationProperties.Name="Search by voice">
-            <local:LineIcon x:Name="VoiceIcon" Kind="mic" Size="15"/></Button></StackPanel>
+          <Grid>
+            <Border x:Name="VoiceGlow" Background="{ThemeResource AccentFillBrush}" CornerRadius="6" Opacity="0" IsHitTestVisible="False"/>
+            <Button x:Name="VoiceBtn" Style="{StaticResource BarButton}" Width="26" Height="26" Click="Voice_Click" PointerEntered="Voice_Near"
+                    ToolTipService.ToolTip="Search by voice" AutomationProperties.Name="Search by voice">
+              <local:LineIcon x:Name="VoiceIcon" Kind="mic" Size="15"/></Button>
+          </Grid></StackPanel>
         </Grid>
       </Border>
 

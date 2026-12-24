@@ -1099,11 +1099,11 @@ public sealed partial class LibraryPage : Page
         VoiceIcon.Foreground = Ui.Brush("AccentFillBrush");
         var draft = SearchBox.Text;
         SearchBox.Text = "";
-        App.Log("voice", null, "listening");
+        Anim.Voice(VoiceGlow, 0);
         ToolTipService.SetToolTip(VoiceBtn, "Listening… tap to finish");
         UpdateHint();
         void Heard(string stable, string tentative) => DispatcherQueue.TryEnqueue(() => { if (_listening) SearchBox.Text = (stable + " " + tentative).Trim(); });
-        void Loud(double level) => DispatcherQueue.TryEnqueue(() => { if (_listening) VoiceBtn.Opacity = Math.Clamp(0.65 + level * 6, 0.65, 1); });
+        void Loud(double level) => DispatcherQueue.TryEnqueue(() => { if (_listening) Anim.Voice(VoiceGlow, level); });
         _speech.Partial += Heard; _speech.Level += Loud;
         SpeechResult? result = null;
         try { result = await _speech.ListenAsync(); }
@@ -1113,12 +1113,12 @@ public sealed partial class LibraryPage : Page
         {
             _speech.Partial -= Heard; _speech.Level -= Loud;
             _listening = false;
-            VoiceIcon.ResetColor(); VoiceBtn.Opacity = 1;
+            VoiceIcon.ResetColor(); Anim.Voice(VoiceGlow, null);
             ToolTipService.SetToolTip(VoiceBtn, "Search by voice (Alt+V)");
             UpdateHint();
         }
         if (result is null || _voiceCancelled || !IsLoaded) { SearchBox.Text = draft; return; }
-        var said = result.Text.Trim();
+        var said = result.Text.Trim().TrimEnd('.', ' ');
         if (said.Length == 0) { SearchBox.Text = draft; ShowToast("Didn't catch that. Try again (Alt+V)."); return; }
         SearchBox.Text = "";
         if (string.IsNullOrWhiteSpace(draft)) await ApplySmartAsync(said);
@@ -1126,6 +1126,7 @@ public sealed partial class LibraryPage : Page
     }
 
     private void Voice_Click(object sender, RoutedEventArgs e) => ToggleVoice();
+    private void Voice_Near(object sender, PointerRoutedEventArgs e) => SpeechInput.GetReady();
 
     public void CancelVoice() { if (_listening) { _voiceCancelled = true; _speech.Cancel(); } }
 
@@ -1147,7 +1148,7 @@ public sealed partial class LibraryPage : Page
                 try
                 {
                     await Api.PrepareVoiceModelAsync();
-                    ShowToast("Voice needs a one-time download (about 145 MB). It will be ready in a minute or two, or pick Windows speech in Settings.");
+                    ShowToast("Voice needs a one-time download (about 485 MB). It will be ready in a minute or two, or pick Windows speech in Settings.");
                 }
                 catch (Exception e) { App.Log("voice-model", e, e.Message); ShowToast("Couldn't start the voice download."); }
                 break;

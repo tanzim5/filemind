@@ -122,6 +122,11 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
     /// <summary>Pixels to decode per tile: roughly the tile's width on this screen.</summary>
     public static int DecodeWidth { get; set; } = 420;
 
+    /// <summary>Where a file's preview is. They sit on this PC already, so it is read directly instead of through the engine.</summary>
+    internal static Uri? PreviewUri(FileItem item, ApiClient? api) =>
+        item.ThumbFile is { Length: > 0 } f && DiskThumbs is { } dir && PreviewOnDisk(dir, f)
+            ? new Uri(System.IO.Path.Combine(dir, f)) : api?.ThumbUri(item.Id);
+
     public BitmapImage? Thumb
     {
         get
@@ -135,9 +140,7 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
                 Recency.AddFirst(hit.Node);
                 return hit.Image;
             }
-            // The previews sit on this PC already: read the file directly instead of going through the engine.
-            Uri? uri = Item.ThumbFile is { Length: > 0 } f && DiskThumbs is { } dir && PreviewOnDisk(dir, f)
-                ? new Uri(System.IO.Path.Combine(dir, f)) : api?.ThumbUri(Item.Id);
+            var uri = PreviewUri(Item, api);
             if (uri is null) return null;   // launch snapshot and no preview file on disk: the dominant colour stands in
             var image = new BitmapImage { DecodePixelWidth = width, UriSource = uri };
             var cost = (long)(4 * width * width / Math.Max(0.1, Aspect));

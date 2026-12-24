@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using FileMind.Core;
 using FileMind.Pages;
@@ -22,10 +23,12 @@ public sealed class QuickSearchWindow : Window
 
     private readonly TextBox _box;
     private readonly Button _mic;
+    private readonly Border _micGlow;
     private readonly LineIcon _micIcon;
     private readonly ComboBox _kind;
     private readonly TextBlock _status;
     private readonly ListView _list;
+    private readonly ObservableCollection<FileItem> _rows = [];
     private readonly Grid _body, _footer;
     private readonly Border _divider, _preview;
     private readonly StackPanel _info;
@@ -102,6 +105,11 @@ public sealed class QuickSearchWindow : Window
         };
         ToolTipService.SetToolTip(_mic, "Talk to search (Alt+V)");
         _mic.Click += async (_, _) => await ToggleListenAsync();
+        _mic.PointerEntered += (_, _) => SpeechInput.GetReady();
+        _micGlow = new Border { Background = Res("AccentFillBrush"), CornerRadius = new CornerRadius(6), IsHitTestVisible = false };
+        Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(_micGlow).Opacity = 0;
+        var mic = new Grid { VerticalAlignment = VerticalAlignment.Center };
+        mic.Children.Add(_micGlow); mic.Children.Add(_mic);
 
         var top = new Grid { Padding = new Thickness(18, 10, 12, 10), ColumnSpacing = 10 };
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -110,20 +118,31 @@ public sealed class QuickSearchWindow : Window
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         top.Children.Add(new LineIcon { Kind = "search", Size = 18, Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center });
         Grid.SetColumn(_box, 1); top.Children.Add(_box);
-        Grid.SetColumn(_mic, 2); top.Children.Add(_mic);
+        Grid.SetColumn(mic, 2); top.Children.Add(mic);
         Grid.SetColumn(_kind, 3); top.Children.Add(_kind);
 
         _divider = new Border { Height = 1, Background = Res("DividerBrush"), Visibility = Visibility.Collapsed };
 
         // ---- body: results on the left, preview and details on the right
-        _list = new ListView { SelectionMode = ListViewSelectionMode.Single, IsItemClickEnabled = false, Padding = new Thickness(8, 6, 8, 8), ItemContainerStyle = Ui.Style("QuickRow") };
+        // The rows are recycled and filled in when they come on screen, so a new list costs only what is visible.
+        _list = new ListView
+        {
+            SelectionMode = ListViewSelectionMode.Single, IsItemClickEnabled = false, Padding = new Thickness(8, 6, 8, 8), ItemContainerStyle = Ui.Style("QuickRow"),
+            ItemTemplate = (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(RowXaml), ItemContainerTransitions = [], ItemsSource = _rows,
+        };
+        _list.ContainerContentChanging += (_, e) =>
+        {
+            if (e.InRecycleQueue || e.Item is not FileItem f || e.ItemContainer.ContentTemplateRoot is not Grid row) return;
+            FillRow(row, f);
+            e.Handled = true;
+        };
         ScrollViewer.SetVerticalScrollBarVisibility(_list, ScrollBarVisibility.Hidden);
         _list.DoubleTapped += (_, e) => { e.Handled = true; Open(Selected, reveal: false); };
         _list.SelectionChanged += (_, _) => ShowPreview(Selected);
         _list.RightTapped += (_, e) =>
         {
             e.Handled = true;
-            if ((e.OriginalSource as FrameworkElement)?.DataContext is FrameworkElement { Tag: FileItem } hit) _list.SelectedItem = hit;
+            if ((e.OriginalSource as FrameworkElement)?.DataContext is FileItem hit) _list.SelectedItem = hit;
             ShowActions(e.GetPosition(_list));
         };
 
@@ -178,8 +197,14 @@ public sealed class QuickSearchWindow : Window
         Content = _frame;
 
         _debounce.Tick += async (_, _) => { _debounce.Stop(); await SearchAsync(_box.Text); };
-        _speech.Partial += (stable, tentative) => DispatcherQueue.TryEnqueue(() => { if (_listening) { _box.Text = (stable + " " + tentative).Trim(); _box.SelectionStart = _box.Text.Length; } });
-        _speech.Level += level => DispatcherQueue.TryEnqueue(() => { if (_listening) _mic.Opacity = Math.Clamp(0.65 + level * 6, 0.65, 1); });
+        _speech.Partial += (stable, tentative) => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_listening) return;
+            _box.Text = (stable + " " + tentative).Trim();
+            _box.SelectionStart = _box.Text.Length;
+            SearchWhileSpeaking(stable);
+        });
+        _speech.Level += level => DispatcherQueue.TryEnqueue(() => { if (_listening) Anim.Voice(_micGlow, level); });
         _status.Tapped += (_, _) => _statusAction?.Invoke();
         // It closes on Esc, on opening a result, on the hotkey again, or when you really click away. A deactivation right after it
         // appears, or one that Windows reverses a moment later, is not a click away: it is ignored.
@@ -227,7 +252,6 @@ public sealed class QuickSearchWindow : Window
     {
         if (_listening) { _speech.Stop(); return; }
         if (!_shown) Toggle();
-        await Task.Delay(120);                       // let the window take focus before the microphone opens
         await ToggleListenAsync();
     }
 
@@ -237,7 +261,7 @@ public sealed class QuickSearchWindow : Window
         ApplyTheme();
         var area = DisplayArea.GetFromPoint(CursorPos(), DisplayAreaFallback.Primary).WorkArea;
         var scale = GetDpiForWindow(Hwnd) / 96.0;
-        int w = (int)(Width_ * scale), h = (int)((_list.Items.Count > 0 ? ExpandedHeight : CollapsedHeight) * scale);
+        int w = (int)(Width_ * scale), h = (int)((_rows.Count > 0 ? ExpandedHeight : CollapsedHeight) * scale);
         AppWindow.MoveAndResize(new RectInt32(area.X + (area.Width - w) / 2, area.Y + area.Height / 5, w, h));
         _shown = true; _activated = false; _shownAt = Environment.TickCount64;
         AppWindow.Show();
@@ -245,6 +269,7 @@ public sealed class QuickSearchWindow : Window
         SetForegroundWindow(Hwnd);
         _box.Focus(FocusState.Programmatic);
         _box.SelectAll();
+        SpeechInput.GetReady(certain: false);
     }
 
     private void HideLauncher()
@@ -266,14 +291,15 @@ public sealed class QuickSearchWindow : Window
     private async Task SearchAsync(string text)
     {
         text = text.Trim();
-        if (text == _lastQuery && _list.Items.Count > 0) return;
+        if (text == _lastQuery && _rows.Count > 0) return;
         _lastQuery = text;
         _searchCts?.Cancel();
-        if (text.Length == 0) { _list.ItemsSource = null; ShowPreview(null); Resize(false); return; }
+        if (text.Length == 0) { _rows.Clear(); ShowPreview(null); Resize(false); return; }
         var api = AppRuntime.Current.Api;
         if (api is null) { Resize(true); _status.Text = "File Mind is still starting…"; return; }
 
         var cts = _searchCts = new CancellationTokenSource();
+        var first = true;                                // a new question starts at its best match; its second pass keeps your place
         try
         {
             // Two passes at once. Matching the name is a database scan — about 11 ms, no model — so it can
@@ -289,15 +315,16 @@ public sealed class QuickSearchWindow : Window
             if (cts.IsCancellationRequested) return;
             if (names.Count > 0)
             {
-                Show(names, []);
+                Show(names, [], first);
+                first = false;
                 _status.Text = "Looking deeper…";
             }
 
             var result = await byMeaning;
             if (cts.IsCancellationRequested) return;
-            Show(names, result.Files);
+            Show(names, result.Files, first);
             var understood = result.Understood.Count > 0 ? string.Join("  ·  ", result.Understood) : "";
-            _status.Text = _list.Items.Count == 0
+            _status.Text = _rows.Count == 0
                 ? "Nothing matches. Try describing it differently." + (understood.Length > 0 ? "  (" + understood + ")" : "")
                 : understood;
         }
@@ -305,7 +332,7 @@ public sealed class QuickSearchWindow : Window
         catch (Exception ex)
         {
             Resize(true);
-            if (_list.Items.Count == 0)
+            if (_rows.Count == 0)
                 _status.Text = ex is EngineException ee ? ee.Message : "The search didn't work. Is File Mind still loading its model?";
             else _status.Text = "Showing name matches; the meaning search isn't ready yet.";
             App.Log("quick search", ex, text);
@@ -313,30 +340,61 @@ public sealed class QuickSearchWindow : Window
     }
 
     /// <summary>Puts the two passes on screen as one list: the names first, then anything the meaning search
-    /// found that is not already up there. Keeps whatever row the user had chosen.</summary>
-    private void Show(List<FileItem> names, List<FileItem> meaning)
+    /// found that is not already up there. Rows that are in both the old and the new list stay as they are.</summary>
+    private void Show(List<FileItem> names, List<FileItem> meaning, bool fromTheTop)
     {
         var seen = new HashSet<int>();
-        var all = new List<FileItem>();
+        var all = new List<FileItem>(names.Count + meaning.Count);
         foreach (var f in names.Concat(meaning))
             if (seen.Add(f.Id)) all.Add(f);
 
-        var keep = Selected?.Id;
-        _list.ItemsSource = all.Select(BuildRow).ToList();
+        var keep = fromTheTop ? null : Selected?.Id;
+        ListSync.Apply(_rows, all, f => (f.Id, f.Path, f.Mtime));
         Resize(true);
         if (all.Count == 0) { ShowPreview(null); return; }
         var at = keep is { } id ? all.FindIndex(f => f.Id == id) : 0;
-        _list.SelectedIndex = at < 0 ? 0 : at;
+        _list.SelectedIndex = Math.Max(0, at);
+        if (at <= 0) _list.ScrollIntoView(_rows[0]);
+        ShowPreview(Selected);
     }
+
+    private string? _sayingNow;
+    private bool _searchingLive;
+
+    /// <summary>Results follow the voice: the words that are settled are searched while the rest is still being said. One
+    /// search at a time, always for the newest words, so a slower PC simply updates less often.</summary>
+    private async void SearchWhileSpeaking(string settled)
+    {
+        settled = Refined(settled.Trim());
+        if (settled.Length < 3 || settled == _lastQuery) return;
+        _sayingNow = settled;
+        if (_searchingLive) return;
+        _searchingLive = true;
+        try
+        {
+            while (_listening && _sayingNow is { } words) { _sayingNow = null; await SearchAsync(words); }
+        }
+        finally { _searchingLive = false; }
+    }
+
+    /// <summary>A spoken filter such as "just the vertical ones" refines the visible search; anything else is a new one.</summary>
+    private string Refined(string said, Understood? understood = null) =>
+        !string.IsNullOrWhiteSpace(_beforeVoice) && (understood is { Text.Length: 0, Chips.Count: > 0 }
+            || System.Text.RegularExpressions.Regex.IsMatch(said, @"(?i)^(?:now |and )?(?:only |just |exclude |without )"))
+            ? $"{_beforeVoice.Trim()} {said}" : said;
+
+    private FileItem? _previewed;
 
     // The right-hand pane: a large preview and the facts about the file, label left and value right.
     private void ShowPreview(FileItem? f)
     {
+        if (ReferenceEquals(f, _previewed)) return;
+        _previewed = f;
         _info.Children.Clear();
         if (f is null) { _preview.Child = null; return; }
         var api = AppRuntime.Current.Api;
         _preview.Child = f.HasThumb && api is not null
-            ? new Image { Stretch = Stretch.Uniform, Source = new BitmapImage(api.ThumbUri(f.Id)) { DecodePixelWidth = 900 } }
+            ? new Image { Stretch = Stretch.Uniform, Source = new BitmapImage(TileVm.PreviewUri(f, api)) }
             : new LineIcon { Kind = KindIcon(f), Size = 56, Opacity = 0.6, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         void Row(string label, string value)
         {
@@ -374,6 +432,8 @@ public sealed class QuickSearchWindow : Window
         _listening = true; _voiceCancelled = false; _statusAction = null;
         _beforeVoice = _box.Text;
         _mic.Background = Res("AccentFillBrush");
+        Anim.Voice(_micGlow, 0);
+        _sayingNow = null;
         _box.Text = ""; _box.PlaceholderText = "Listening… ask for a file";
         _status.Text = "Say what you are looking for. Esc cancels.";
         Resize(true);
@@ -389,19 +449,16 @@ public sealed class QuickSearchWindow : Window
         finally
         {
             _listening = false;
-            _mic.ClearValue(Control.BackgroundProperty); _mic.Opacity = 1;
+            Anim.Voice(_micGlow, null);
             _mic.Background = new SolidColorBrush(Colors.Transparent);
             _box.PlaceholderText = "Search files, or describe one…";
             _box.Focus(FocusState.Programmatic);
         }
         if (result is null) { _box.Text = _beforeVoice; return; }
         if (_voiceCancelled) { _box.Text = _beforeVoice; _status.Text = ""; return; }
-        var said = result.Text.Trim();
+        var said = result.Text.Trim().TrimEnd('.', ' ');
         if (said.Length == 0) { _box.Text = _beforeVoice; Resize(true); _status.Text = "Didn't catch that. Try again (Alt+V)."; return; }
-        // A spoken filter such as "just the vertical ones" refines the visible search.
-        if (!string.IsNullOrWhiteSpace(_beforeVoice) && (result.Understood is { Text.Length: 0, Chips.Count: > 0 }
-            || System.Text.RegularExpressions.Regex.IsMatch(said, @"(?i)^(?:now |and )?(?:only |just |exclude |without )")))
-            said = $"{_beforeVoice.Trim()} {said}";
+        said = Refined(said, result.Understood);
         _box.Text = said;
         _box.SelectionStart = said.Length;
         await SearchAsync(said);
@@ -423,7 +480,7 @@ public sealed class QuickSearchWindow : Window
                 break;
             case "starting": _status.Text = "File Mind is still starting. Try again in a moment."; break;
             case "model_missing":
-                _status.Text = "Voice needs a one-time download (about 145 MB). Click here to start it, or pick Windows speech in Settings.";
+                _status.Text = "Voice needs a one-time download (about 485 MB). Click here to start it, or pick Windows speech in Settings.";
                 _statusAction = () => _ = DownloadVoiceAsync();
                 break;
             default: _status.Text = "Voice search didn't work this time."; break;
@@ -460,9 +517,9 @@ public sealed class QuickSearchWindow : Window
                 e.Handled = true;
                 if (_listening) { _voiceCancelled = true; _speech.Cancel(); } else HideLauncher();
                 break;
-            case VirtualKey.Down or VirtualKey.Up when _list.Items.Count > 0:
+            case VirtualKey.Down or VirtualKey.Up when _rows.Count > 0:
                 e.Handled = true;
-                var i = Math.Clamp(_list.SelectedIndex + (e.Key == VirtualKey.Down ? 1 : -1), 0, _list.Items.Count - 1);
+                var i = Math.Clamp(_list.SelectedIndex + (e.Key == VirtualKey.Down ? 1 : -1), 0, _rows.Count - 1);
                 _list.SelectedIndex = i;
                 _list.ScrollIntoView(_list.SelectedItem);
                 break;
@@ -556,7 +613,7 @@ public sealed class QuickSearchWindow : Window
         }
     }
 
-    private FileItem? Selected => (_list.SelectedItem as FrameworkElement)?.Tag as FileItem;
+    private FileItem? Selected => _list.SelectedItem as FileItem;
 
     /// <summary>The last two parts of the folder, which is what tells two files of the same name apart.</summary>
     private static string Where(FileItem f)
@@ -569,38 +626,36 @@ public sealed class QuickSearchWindow : Window
 
     // One row: a preview big enough to recognise a picture by, the name, and the folder it is in — without
     // the folder two files called registry.txt are the same row twice.
-    private static Grid BuildRow(FileItem f)
+    private const string RowXaml = """
+        <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+          <Grid ColumnSpacing="10" Padding="2,4,2,4">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Border Width="40" Height="40" CornerRadius="5" VerticalAlignment="Center" Background="{ThemeResource GlassFillBrush}"/>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+              <TextBlock FontSize="13.5" TextTrimming="CharacterEllipsis"/>
+              <TextBlock FontSize="11" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource GlassTextTertiaryBrush}"/>
+            </StackPanel>
+            <TextBlock Grid.Column="2" FontSize="11.5" VerticalAlignment="Center" Foreground="{ThemeResource GlassTextTertiaryBrush}"/>
+          </Grid>
+        </DataTemplate>
+        """;
+
+    private static void FillRow(Grid row, FileItem f)
     {
-        var row = new Grid { ColumnSpacing = 10, Padding = new Thickness(2, 4, 2, 4), Tag = f };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
-        row.ColumnDefinitions.Add(new ColumnDefinition());
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var api = AppRuntime.Current.Api;
-        row.Children.Add(new Border
+        var box = (Border)row.Children[0];
+        if (f.HasThumb && TileVm.PreviewUri(f, AppRuntime.Current.Api) is { } uri)
         {
-            Width = 40, Height = 40, CornerRadius = new CornerRadius(5), Background = Res("GlassFillBrush"),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = f.HasThumb && api is not null
-                ? new Image { Stretch = Stretch.UniformToFill, Source = new BitmapImage(api.ThumbUri(f.Id)) { DecodePixelWidth = 96 } }
-                : new LineIcon { Kind = KindIcon(f), Size = 17, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-        });
-        var lines = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        lines.Children.Add(new TextBlock { Text = f.Name, FontSize = 13.5, TextTrimming = TextTrimming.CharacterEllipsis });
-        var where = Where(f);
-        if (where.Length > 0)
-        {
-            var sub = new TextBlock { Text = where, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Res("GlassTextTertiaryBrush") };
-            ToolTipService.SetToolTip(sub, f.Path);
-            lines.Children.Add(sub);
+            if (box.Child is not Image image) box.Child = image = new Image { Stretch = Stretch.UniformToFill };
+            image.Source = new BitmapImage { DecodePixelWidth = 96, UriSource = uri };
         }
-        Grid.SetColumn(lines, 1); row.Children.Add(lines);
-        var meta = new TextBlock
-        {
-            Text = f.Kind is "video" or "audio" ? f.DurationText : f.DimensionsText,
-            FontSize = 11.5, Foreground = Res("GlassTextTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center,
-        };
-        Grid.SetColumn(meta, 2); row.Children.Add(meta);
-        return row;
+        else box.Child = new LineIcon { Kind = KindIcon(f), Size = 17, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var lines = (StackPanel)row.Children[1];
+        ((TextBlock)lines.Children[0]).Text = f.Name;
+        var where = (TextBlock)lines.Children[1];
+        where.Text = Where(f);
+        where.Visibility = where.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ToolTipService.SetToolTip(where, f.Path);
+        ((TextBlock)row.Children[2]).Text = f.Kind is "video" or "audio" ? f.DurationText : f.DimensionsText;
     }
 
     private static bool IsDown(VirtualKey k) =>
