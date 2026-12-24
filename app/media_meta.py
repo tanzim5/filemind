@@ -75,6 +75,13 @@ def probe(path: Path, kind: str) -> dict:
     return out
 
 
+def store(c, fid: int, facts: dict):
+    """Keeps what probe() found. taken = 0 means "looked, nothing there", so it is not probed again on every start."""
+    c.execute("UPDATE files SET width=COALESCE(?,width),height=COALESCE(?,height),duration=COALESCE(?,duration),"
+              "fps=COALESCE(?,fps),codec=COALESCE(?,codec),taken=? WHERE id=?",
+              (facts["width"], facts["height"], facts["duration"], facts["fps"], facts["codec"], facts["taken"] or 0, fid))
+
+
 def backfill():
     """Warm old-library metadata after startup, yielding to the primary indexer."""
     from . import indexer

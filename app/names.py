@@ -1,6 +1,7 @@
 """Works out where a file came from (Midjourney, ChatGPT, Higgsfield...) purely from its file name,
 and builds generic 'name pattern' signatures for everything else."""
 import re
+from functools import lru_cache
 
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _UUID_RE = re.compile(UUID)
@@ -61,6 +62,7 @@ SCREEN_SIZES = {(1920, 1080), (2560, 1440), (3840, 2160), (1366, 768), (1440, 90
                 (3440, 1440), (5120, 1440), (2736, 1824), (1280, 800), (1024, 768)}
 
 
+@lru_cache(maxsize=65536)
 def source_of(name: str, path: str = "", width=None, height=None):
     """Where a file came from: its file name first, then the folder it sits in, then (for PNG pictures) its exact screen size."""
     n = name.lower()

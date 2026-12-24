@@ -84,8 +84,11 @@ def conn() -> sqlite3.Connection:
         # NORMAL is the usual setting under WAL: a crash cannot corrupt the index, only a power
         # cut can lose the last few seconds of indexing, and writes are about a third faster.
         c.execute("PRAGMA synchronous=NORMAL")
-        c.execute("PRAGMA cache_size=-32000")        # 32 MB of pages per connection instead of 2 MB
-        c.execute("PRAGMA mmap_size=134217728")
+        # Pages are read straight from the memory-mapped file, which every connection shares. The private
+        # cache is per connection and there is one for each worker thread, so it stays small.
+        c.execute("PRAGMA cache_size=-6000")
+        c.execute("PRAGMA mmap_size=536870912")
+        c.execute("PRAGMA temp_store=MEMORY")
         c.execute("PRAGMA foreign_keys=ON")
         _local.c = c
     return c

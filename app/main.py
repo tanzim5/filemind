@@ -1,5 +1,6 @@
 import asyncio
 import hmac
+import inspect
 import os
 import json
 import logging
@@ -9,18 +10,20 @@ import subprocess
 import sys
 import time
 from collections import Counter
-from functools import lru_cache
+from functools import lru_cache, wraps
 from pathlib import Path
 from send2trash import send2trash
 
 import numpy as np
-from fastapi import Body, FastAPI, File, HTTPException, UploadFile, WebSocket
-from fastapi.responses import FileResponse
+from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile, WebSocket
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.routing import APIRoute
 
 from . import colors as colors_mod
 from . import names as names_mod
 from . import commit as commit_mod
-from . import db, embedder, extract, indexer, media_meta
+from . import db, embedder, extract, indexer, media_meta, memory
 from . import understand as understand_mod
 from . import workspace
 from . import voice_stream
@@ -36,7 +39,30 @@ from . import search_mix
 from . import space_suggest, space_match
 from . import sequences as sequences_mod
 
+class _Json(Response):
+    media_type = "application/json"
+
+    def render(self, content) -> bytes:
+        return json.dumps(content, ensure_ascii=False, allow_nan=False, separators=(",", ":"), default=jsonable_encoder).encode()
+
+
+class _Route(APIRoute):
+    """Turns what an endpoint returns into JSON itself. FastAPI walks through every value first to see whether it needs
+    converting; ours are plain dicts and lists already, and that walk took longer than most of the queries."""
+
+    def __init__(self, path, endpoint, **kw):
+        if not inspect.iscoroutinefunction(endpoint):
+            plain = endpoint
+
+            @wraps(plain)
+            def endpoint(*a, **k):
+                out = plain(*a, **k)
+                return out if isinstance(out, Response) else _Json(out)
+        super().__init__(path, endpoint, **kw)
+
+
 app = FastAPI(title="Local File Brain")
+app.router.route_class = _Route
 
 
 class _ClientGone(logging.Filter):
@@ -54,6 +80,11 @@ def _startup():
     """Only opens the database, so the app answers at once; everything else settles in the background."""
     db.init()
     import threading
+    try:                              # 40 worker threads by default, each with its own database connection
+        from anyio import to_thread
+        to_thread.current_default_thread_limiter().total_tokens = 16
+    except Exception:
+        pass                          # not running inside the server (tests)
     # The model is what a search waits on, so start loading it now rather than from inside _settle,
     # which sleeps and then does housekeeping on the whole database first. On this machine that moved
     # the first search from about 8 seconds down to the time it takes to type one.
@@ -303,10 +334,17 @@ _drop_files = indexer.drop_files
 
 
 @app.post("/api/reconcile")
-def reconcile():
+def reconcile(body: dict | None = Body(None)):
+    """{paths?}: forgets files that are no longer on disk. With paths, only those (or what was inside them) are looked at.
+    Replies with the ids that went, so the app can take exactly those off the screen."""
     if indexer.state["running"]:
-        return -1
-    return indexer.prune_missing(db.conn())
+        return {"busy": True, "removed": 0, "ids": [], "epoch": indexer.removal_epoch}
+    paths = (body or {}).get("paths")
+    if paths is not None:
+        paths = [str(p) for p in paths if str(p).strip()][:5000]
+    gone: list[int] = []
+    removed = indexer.prune_missing(db.conn(), paths, gone)
+    return {"busy": False, "removed": removed, "ids": gone, "epoch": indexer.removal_epoch}
 
 
 def _sweep_thumbs(c) -> None:
@@ -826,6 +864,9 @@ def _load_search_model():
         return
     try:
         embedder.get_model()          # a search that arrives meanwhile waits on the same load instead of failing
+        embedder.embed_query("a photo")    # the first question sets up the graphics card (half a second)
+        indexer.matrix()
+        memory.trim_soon()
     except Exception:
         import traceback; traceback.print_exc()
 
@@ -837,6 +878,7 @@ def _warm_ideas():
         suggest_mod.ideas()
         embedder.get_model()          # warm, so the first search is instant
         tags_mod.warm()
+        memory.trim_soon()
     except Exception:
         import traceback; traceback.print_exc()
 
@@ -1468,19 +1510,7 @@ def info(fid: int):
     r = c.execute("SELECT * FROM files WHERE id=?", (fid,)).fetchone()
     if not r:
         raise HTTPException(404)
-    colors = []
-    if r["thumb"]:
-        try:
-            from PIL import Image
-            with Image.open(extract.THUMB_DIR / r["thumb"]) as im:
-                im = im.convert("RGB").resize((120, 120))
-                q = im.quantize(colors=12, method=Image.Quantize.MEDIANCUT)
-                pal = q.getpalette()
-                rgb = [tuple(pal[i * 3:i * 3 + 3]) for n, i in q.getcolors() if n > 40]      # ignore specks
-                rgb.sort(key=lambda c: 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2])  # dark to light
-                colors = ["#%02x%02x%02x" % c for c in rgb]
-        except Exception as e:
-            print(f"File Mind: could not read the colours of file {fid}: {e}", flush=True)
+    colors = _palette(r["thumb"], r["mtime"]) if r["thumb"] else []
     projs = [{"id": p["id"], "name": p["name"]} for p in c.execute(
         "SELECT p.* FROM projects p JOIN project_files pf ON pf.project_id=p.id WHERE pf.file_id=?", (fid,))]
     for p in c.execute("SELECT p.id,p.name FROM projects p JOIN smart_spaces s ON s.project_id=p.id"):
@@ -1491,12 +1521,32 @@ def info(fid: int):
     d["ocr"] = (r["ocr"] or "")[:4000] if "ocr" in r.keys() else ""
     d.update(colors=colors, projects=projs, proposed=pn["new_name"] if pn else None,
              folder=os.path.dirname(r["path"]), error=r["error"],
-             dimensions=_original_dimensions(r["path"], r["kind"], r["mtime"] or 0),
+             # Measured when the file was read; only a file that predates that is opened here.
+             dimensions=[r["width"], r["height"]] if r["width"] and r["height"] and not r["seq_json"]
+             else _original_dimensions(r["path"], r["kind"], r["mtime"] or 0),
              meta=names_mod.parse(r["name"]),
              tags=tags_mod.for_vector(np.frombuffer(r["vec"], dtype=np.float32)) if r["vec"] is not None else [],
              swatches=[{"key": k, "share": v, "swatch": dict((x, h) for x, _, h in colors_mod.SWATCHES)[k]}
                        for k, v in colors_mod.shares(r["pal"]).items() if v >= 0.06][:5])
     return d
+
+
+@lru_cache(maxsize=1024)
+def _palette(thumb: str, mtime: float) -> list[str]:
+    """The main colours of a preview, dark to light."""
+    try:
+        from PIL import Image
+        with Image.open(extract.THUMB_DIR / thumb) as im:
+            im.draft("RGB", (120, 120))
+            im = im.convert("RGB").resize((120, 120))
+            q = im.quantize(colors=12, method=Image.Quantize.MEDIANCUT)
+            pal = q.getpalette()
+            rgb = [tuple(pal[i * 3:i * 3 + 3]) for n, i in q.getcolors() if n > 40]      # ignore specks
+            rgb.sort(key=lambda c: 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2])
+            return ["#%02x%02x%02x" % c for c in rgb]
+    except Exception as e:
+        print(f"File Mind: could not read the colours of {thumb}: {e}", flush=True)
+        return []
 
 
 @lru_cache(maxsize=4096)
@@ -1603,10 +1653,10 @@ def _mov_path(fid: int) -> Path:
 def prepare_mov(fid: int):
     path = _mov_path(fid)
     try:
-        sequences_mod.build_mov_preview(path, fid)
+        made = sequences_mod.build_mov_preview(path, fid)
     except (OSError, RuntimeError, subprocess.SubprocessError):
         raise HTTPException(422, "Could not prepare movie preview") from None
-    return {"ready": True}
+    return {"ready": True, "path": str(made)}
 
 
 @app.get("/api/mov/{fid}/preview.mp4")
@@ -1625,11 +1675,11 @@ def sequence_proxy(fid: int):
     if not info:
         raise HTTPException(404, "That is not an image sequence.")
     try:
-        sequences_mod.build_proxy(info, r["fps"] or sequences_mod.DEFAULT_FPS)
+        made = sequences_mod.build_proxy(info, r["fps"] or sequences_mod.DEFAULT_FPS)
     except Exception as exc:
         logging.getLogger("filemind").warning("sequence preview failed", exc_info=True)
         raise HTTPException(500, f"The preview could not be made: {exc}") from exc
-    return {"ok": True}
+    return {"ok": True, "path": str(made)}
 
 
 @app.post("/api/sequence/{fid}/fps")
@@ -2089,22 +2139,37 @@ def _allowed_hosts():
     return _HOSTS | ({"testserver"} if os.environ.get("FILEMIND_TESTING") else set())
 
 
-@app.middleware("http")
-async def _guard(request, call_next):
-    """The engine is for the app on this PC only. A web page you visit must not be able to drive it:
-    requests need a local Host name (blocks DNS tricks) and, for anything that changes data, the token the app started us with."""
-    from fastapi.responses import JSONResponse
-    if request.headers.get("host", "").rsplit(":", 1)[0] not in _allowed_hosts() and request.headers.get("host", "") not in _allowed_hosts():
-        return JSONResponse({"detail": "Not allowed."}, status_code=400)
+def _refusal(request) -> int:
+    """0 when a request may go ahead, otherwise the status code to refuse it with."""
+    host = request.headers.get("host", "")
+    if host.rsplit(":", 1)[0] not in _allowed_hosts() and host not in _allowed_hosts():
+        return 400
     # A web page can load http://127.0.0.1:<port>/... too (images and video render cross-site), so reading needs the token as well.
     # Only /api/health is open. Browsers always say where a request comes from; this app never does.
     if request.headers.get("origin") or request.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
-        return JSONResponse({"detail": "Not allowed."}, status_code=403)
+        return 403
     if _TOKEN and request.url.path != "/api/health":
         supplied = request.headers.get("x-filemind-token") or request.query_params.get("fm_token") or ""
-        if not hmac.compare_digest(supplied, _TOKEN):
-            return JSONResponse({"detail": "Not allowed."}, status_code=403)
-    return await call_next(request)
+        if not hmac.compare_digest(supplied.encode(), _TOKEN.encode()):
+            return 403
+    return 0
+
+
+class _Guard:
+    """The engine is for the app on this PC only. A web page you visit must not be able to drive it:
+    requests need a local Host name (blocks DNS tricks) and, for anything that changes data, the token the app started us with.
+    It only looks at the request and steps aside, so replies are not passed through it piece by piece."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and (code := _refusal(Request(scope))):
+            return await JSONResponse({"detail": "Not allowed."}, status_code=code)(scope, receive, send)
+        return await self.app(scope, receive, send)
+
+
+app.add_middleware(_Guard)
 
 
 @app.get("/api/health")

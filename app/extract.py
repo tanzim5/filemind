@@ -2,6 +2,7 @@
 import hashlib
 import os
 import subprocess
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -95,17 +96,41 @@ def thumb_size(name: str | None) -> tuple[int, int] | None:
         return None
 
 
-def make_thumb(path: Path, kind: str) -> str | None:
+MODEL_SIDE = 1600                 # the model never sees a picture larger than this
+_decoded = threading.local()
+
+
+def decode(im: Image.Image, side: int = MODEL_SIDE) -> Image.Image:
+    """The first frame as RGB, no larger than `side`. Big JPEGs are decoded at a fraction of their size, which skips
+    most of the work."""
+    im.seek(0)
+    im.draft("RGB", (side, side))
+    im = im.convert("RGB")
+    if max(im.size) > side:
+        im.thumbnail((side, side))
+    return im
+
+
+def take_decoded(path: str) -> Image.Image | None:
+    """The picture make_thumb(keep=True) just decoded on this thread, once."""
+    kept, _decoded.last = getattr(_decoded, "last", None), None
+    return kept[1] if kept and kept[0] == path else None
+
+
+def make_thumb(path: Path, kind: str, keep: bool = False) -> str | None:
+    """Makes the gallery preview. With `keep`, a picture stays decoded for the model, which asks for it next."""
     out = _thumb_path(path)
     if out.exists():
         return out.name
     try:
         if kind == "image":
-            with Image.open(path) as im:
-                im.seek(0)
-                im = im.convert("RGB")
-                im.thumbnail((480, 480))
-                im.save(out, "JPEG", quality=80)
+            with Image.open(path) as source:
+                im = decode(source)
+            if keep:
+                _decoded.last = (str(path), im)
+                im = im.copy()
+            im.thumbnail((480, 480))
+            im.save(out, "JPEG", quality=80)
             return out.name
         if kind == "video":
             subprocess.run(
@@ -198,27 +223,32 @@ def dominant_color(thumb_name: str) -> str | None:
         return None
 
 
-def video_frames(path: Path, n: int = VIDEO_FRAMES) -> list[str]:
+def video_frames(path: Path, n: int = VIDEO_FRAMES, duration: float | None = None) -> list[str]:
     """Evenly sampled frames as jpg paths (temp dir)."""
     h = hashlib.sha1(str(path).encode("utf-8", "ignore")).hexdigest()[:12]
     d = TMP_DIR / h
     d.mkdir(exist_ok=True)
-    try:
-        probe = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-             "-of", "default=nw=1:nk=1", str(path)],
-            capture_output=True, text=True, timeout=30)
-        dur = float(probe.stdout.strip() or 0)
-    except Exception:
-        dur = 0
+    dur = duration or 0
+    if not dur:
+        try:
+            probe = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                 "-of", "default=nw=1:nk=1", str(path)],
+                capture_output=True, text=True, timeout=30)
+            dur = float(probe.stdout.strip() or 0)
+        except Exception:
+            dur = 0
     if dur <= 0:
         dur = 1
+    # In a long video the samples are far apart, so the nearest stored key frame says as much as the exact one and
+    # needs no decoding of everything between the two (seconds for each sample of a 4K film).
+    near = ["-noaccurate_seek"] if dur / n >= 15 else []
     def grab(i):                                  # frames are independent, so fetch several at once
         t = dur * (i + 0.5) / n
         f = d / f"{i}.jpg"
         try:
             subprocess.run(
-                ["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{t:.2f}", "-i", str(path),
+                ["ffmpeg", "-y", "-loglevel", "error", *near, "-ss", f"{t:.2f}", "-i", str(path),
                  "-frames:v", "1", "-vf", "scale=-2:448", str(f)],
                 capture_output=True, timeout=60)
         except Exception as e:

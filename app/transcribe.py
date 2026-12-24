@@ -1,7 +1,9 @@
 """On-demand, local multilingual speech transcription for indexed audio files."""
 import json
+import os
 import threading
 import time
+from functools import lru_cache
 from pathlib import Path
 
 import requests
@@ -31,7 +33,11 @@ def _row(fid):
 def _cache_path(fid, row):
     folder = db.DATA_DIR / "transcripts"
     folder.mkdir(parents=True, exist_ok=True)
-    return folder / f"{fid}_{row['size']}_{int(row['mtime'])}.json"
+    return folder / _cache_name(fid, row)
+
+
+def _cache_name(fid, row):
+    return f"{fid}_{row['size']}_{int(row['mtime'])}.json"
 
 
 def status(fid):
@@ -163,18 +169,33 @@ def matches(query, limit=80):
     needle = " ".join(query.casefold().split())
     if not needle:
         return
+    folder = db.DATA_DIR / "transcripts"
+    try:                                                  # one look at the folder instead of one per sound file
+        written = {e.name: e.stat().st_mtime_ns for e in os.scandir(folder)}
+    except OSError:
+        return
+    if not written:
+        return
     for row in db.conn().execute("SELECT id,size,mtime FROM files WHERE kind='audio' AND status='done' ORDER BY mtime DESC"):
-        try:
-            path = _cache_path(row["id"], row)
-            if not path.is_file():
-                continue
-            segments = json.loads(path.read_text(encoding="utf-8"))["segments"]
-            for segment in segments:
-                text = segment["text"]
-                if needle in " ".join(text.casefold().split()):
-                    yield row["id"], float(segment["start"]), float(segment["end"]), text
-                    limit -= 1
-                    if limit <= 0:
-                        return
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        name = _cache_name(row["id"], row)
+        if name not in written:
             continue
+        for start, end, text, plain in _lines(str(folder / name), written[name]):
+            if needle in plain:
+                yield row["id"], start, end, text
+                limit -= 1
+                if limit <= 0:
+                    return
+
+
+@lru_cache(maxsize=2048)
+def _lines(path: str, written: int) -> tuple:
+    """(start, end, text, text as it is searched) for one transcript. A half-written or broken one has no lines."""
+    out = []
+    try:
+        for segment in json.loads(Path(path).read_text(encoding="utf-8"))["segments"]:
+            text = segment["text"]
+            out.append((float(segment["start"]), float(segment["end"]), text, " ".join(text.casefold().split())))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return tuple(out)

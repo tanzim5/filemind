@@ -216,9 +216,13 @@ def groups(limit=60, focus=None):
             item = parent[item]
         return item
 
-    for i, (left_id, left_bits, left_ratio) in enumerate(visual):
-        for right_id, right_bits, right_ratio in visual[i + 1:]:
-            if abs(left_ratio - right_ratio) <= 0.08 and (left_bits ^ right_bits).bit_count() <= 5 and _same_meaning(left_id, right_id):
+    all_bits = np.array([v[1] for v in visual], dtype=np.uint64)
+    ratios = np.array([v[2] for v in visual], dtype=np.float64)
+    for i in range(len(visual) - 1):
+        alike = np.bitwise_count(all_bits[i + 1:] ^ all_bits[i]) <= 5
+        for j in np.flatnonzero(alike & (np.abs(ratios[i + 1:] - ratios[i]) <= 0.08)) + i + 1:
+            left_id, right_id = visual[i][0], visual[j][0]
+            if find(left_id) != find(right_id) and _same_meaning(left_id, right_id):
                 parent[find(right_id)] = find(left_id)
     by_root = defaultdict(list)
     for fid in parent:
