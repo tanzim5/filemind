@@ -40,6 +40,8 @@ public sealed class AppSettings
     public string VoiceEngine { get; set; } = "whisper";
     /// <summary>The window is glass (the desktop shows through); off makes it solid.</summary>
     public bool GlassHover { get; set; } = true;
+    /// <summary>Guide lines: edges, corners and picture sizes light up around the pointer.</summary>
+    public bool PointerGuides { get; set; }
 
     /// <summary>Icons move a little when the pointer reaches them.</summary>
     public bool IconMotion { get; set; } = true;
@@ -60,6 +62,15 @@ public sealed class AppSettings
     public bool OnlyPicturesVideos { get; set; } = true;
     /// <summary>Read the text in pictures with Windows OCR: "off", "screens" (screenshots) or "all".</summary>
     public string OcrMode { get; set; } = "screens";
+    /// <summary>The welcome tour: "" (not decided yet), "due" or "done".</summary>
+    public string Welcome { get; set; } = "";
+    /// <summary>Whether to show the welcome tour. Decided on the first start: someone who already has a library never gets it unasked,
+    /// and closing the window half way through leaves it due for next time.</summary>
+    public bool WelcomeDue(bool hasLibrary)
+    {
+        if (Welcome is not ("due" or "done")) Welcome = hasLibrary || RecentPaths.Count > 0 || RecentQueries.Count > 0 ? "done" : "due";
+        return Welcome == "due";
+    }
     public string? SkipVersion { get; set; }
     /// <summary>The version the person was last told about (one quiet notice per version).</summary>
     public string? NotifiedVersion { get; set; }

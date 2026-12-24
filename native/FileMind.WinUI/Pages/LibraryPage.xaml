@@ -139,7 +139,9 @@
         <ScrollViewer x:Name="TileScroll" ViewChanged="TileScroll_ViewChanged" VerticalScrollBarVisibility="Hidden" Padding="0">
           <ItemsRepeater x:Name="TileRepeater" VerticalCacheLength="0.5" Margin="0,88,0,24" ItemTemplate="{StaticResource TileTemplate}" Layout="{StaticResource TileLayoutInstance}"/>
         </ScrollViewer>
-
+        <Canvas x:Name="GuideHost" IsHitTestVisible="False"/>
+        <!-- The months, in the empty strip between the tiles and the edge of the window. -->
+        <local:MonthRail x:Name="Rail" Margin="0,104,-12,18" Jump="Rail_Jump" Opened="Rail_Opened"/>
 
         <!-- A space that is open offers files that probably belong in it. Nothing is added until you press the tick. -->
         <Border x:Name="SuggestStrip" Visibility="Collapsed" VerticalAlignment="Top" Margin="0,88,0,0" Padding="12,8,12,10"

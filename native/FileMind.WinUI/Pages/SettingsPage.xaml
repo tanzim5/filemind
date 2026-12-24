@@ -48,6 +48,14 @@
               </Grid>
               <Grid>
                 <StackPanel VerticalAlignment="Center">
+                  <TextBlock Text="Guide lines"/>
+                  <TextBlock Text="Edges light up around the pointer" Style="{StaticResource SecondaryText}"/>
+                </StackPanel>
+                <ToggleSwitch x:Name="GuidesSwitch" HorizontalAlignment="Right" AutomationProperties.Name="Guide lines"
+                              OnContent="" OffContent="" Toggled="Guides_Toggled"/>
+              </Grid>
+              <Grid>
+                <StackPanel VerticalAlignment="Center">
                   <TextBlock Text="Icon motion"/>
                   <TextBlock Text="Icons move a little when you point at them" Style="{StaticResource SecondaryText}"/>
                 </StackPanel>
@@ -240,6 +248,7 @@
               <Button Content="Source on GitHub" Click="Source_Click" Style="{StaticResource GlassButton}"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="10">
+              <Button Content="Show the welcome tour" Click="Tour_Click" Style="{StaticResource GlassButton}"/>
               <Button Content="Reset appearance and layout" Click="Reset_Click" Style="{StaticResource GlassButton}"/>
             </StackPanel>
           </StackPanel>

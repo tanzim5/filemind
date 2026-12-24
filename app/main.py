@@ -1,4 +1,5 @@
 import asyncio
+import bisect
 import hmac
 import inspect
 import os
@@ -400,6 +401,22 @@ def status():
 _TAKEN = "(CASE WHEN f.taken > 0 THEN f.taken ELSE f.mtime END)"     # when a file was taken, not copied
 
 
+def _months(stamps: list) -> list[list[int]]:
+    """How many files each month holds, newest month first: [[2026, 12, 340], ...]. The gallery's timeline is drawn from it.
+    Whole months are cut out of the sorted dates, so the clock is asked once per month and not once per file."""
+    left = sorted((s or 0) for s in stamps)
+    out = []
+    while left:
+        when = time.localtime(min(max(0, left[-1]), 32_000_000_000))      # Windows' clock ends with the year 3000
+        # ...and doesn't start before 1970, which is where files without a date end up.
+        start = time.mktime((when.tm_year, when.tm_mon, 1, 0, 0, 0, 0, 0, -1)) if when.tm_year > 1970 else float("-inf")
+        cut = bisect.bisect_left(left, start)
+        cut = min(cut, len(left) - 1)               # always moves on, whatever the clock says
+        out.append([when.tm_year, when.tm_mon, len(left) - cut])
+        del left[cut:]
+    return out
+
+
 @app.get("/api/files")
 def files(root: int | None = None, kind: str | None = None, project: int | None = None,
           unassigned: bool = False, sort: str = "mtime", limit: int = 300, offset: int = 0,
@@ -411,7 +428,8 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
           min_duration: float | None = None, max_duration: float | None = None,
           min_fps: float | None = None, aspect: str | None = None,
           codec: str | None = None, ids_only: bool = False, tag: str | None = None, label: str | None = None,
-          media: bool = False, directory: str | None = None, name: str | None = None):
+          media: bool = False, directory: str | None = None, name: str | None = None,
+          months: bool = False):
     where, args = ["f.status='done'"], []      # only fully read files; never half-processed cards
     if media:                                   # the All page can show just pictures and videos
         where.append("f.kind IN ('image','video')")
@@ -483,11 +501,13 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
         ordered = scope + " ORDER BY " + order + ", f.id"
         if ids_only:
             return {"ids": [r[0] for r in c.execute("SELECT f.id" + ordered, args)]}
+        if months:
+            return {"months": _months([r[0] for r in c.execute("SELECT f.mtime" + scope, args)]) if order == "f.mtime DESC" else []}
         total = c.execute("SELECT COUNT(*)" + scope, args).fetchone()[0]
         page = c.execute("SELECT f.*, (SELECT new_name FROM proposed_names WHERE file_id=f.id) AS proposed"
                          + ordered + " LIMIT ? OFFSET ?", [*args, max(0, limit), max(0, offset)])
         return {"total": total, "files": [dict(_file_dict(r), proposed=r["proposed"]) for r in page]}
-    base = c.execute(f"SELECT f.id, f.name, f.path, f.width, f.height, f.dom, f.pal FROM files f WHERE {' AND '.join(where)} ORDER BY {order}", args).fetchall()
+    base = c.execute(f"SELECT f.id, f.name, f.path, f.width, f.height, f.dom, f.pal, f.mtime FROM files f WHERE {' AND '.join(where)} ORDER BY {order}", args).fetchall()
     meta = {r["id"]: r for r in base}
     ids = [r["id"] for r in base]
     if smart_members is not None:
@@ -512,6 +532,9 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
         ids.sort(key=lambda i: colors_mod.rainbow_key(meta[i]["dom"]))
     if ids_only:
         return {"ids": ids}
+    if months:                                      # a list ranked by colour is not in date order
+        dated = order == "f.mtime DESC" and not (color or near or sort == "color")
+        return {"months": _months([meta[i]["mtime"] for i in ids]) if dated else []}
     # A negative limit means "all of them"; ids[a:a-1] would quietly drop the last file.
     total, page = len(ids), ids[offset:] if limit < 0 else ids[offset:offset + limit]
     rows = {}

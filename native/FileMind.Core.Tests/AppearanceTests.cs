@@ -40,4 +40,33 @@ public class AppearanceTests
         }
         finally { folder.Delete(true); }
     }
+
+    [Fact]
+    public void TheWelcomeTourIsForNewPeopleAndStaysDueUntilItIsFinished()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var paths = new AppPaths(folder.FullName);
+            var fresh = AppSettings.Load(paths);
+            Assert.False(fresh.PointerGuides);
+            Assert.True(fresh.WelcomeDue(hasLibrary: false));
+            fresh.Save(paths);
+
+            // Closed half way: by now the engine has made its library, and the tour is still wanted.
+            var next = AppSettings.Load(paths);
+            Assert.True(next.WelcomeDue(hasLibrary: true));
+            next.Welcome = "done";
+            next.Save(paths);
+            Assert.False(AppSettings.Load(paths).WelcomeDue(hasLibrary: false));
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public void SomeoneWhoAlreadyUsesFileMindIsNotWelcomedAgain()
+    {
+        Assert.False(new AppSettings().WelcomeDue(hasLibrary: true));
+        Assert.False(new AppSettings { RecentQueries = ["cat"] }.WelcomeDue(hasLibrary: false));
+    }
 }

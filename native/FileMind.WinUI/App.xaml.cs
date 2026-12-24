@@ -48,8 +48,11 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         // One window per user: a second launch just brings the first one forward.
-        _single = new Mutex(true, @"Local\FileMind.Native.Main", out var first);
-        _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FileMind.Native.Show");
+        // (A copy with a home folder of its own is an app of its own: a test copy leaves the real one alone.)
+        var own = Environment.GetEnvironmentVariable("FILEMIND_NATIVE_HOME") is { Length: > 0 } home
+            ? "." + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(home).ToLowerInvariant())))[..12] : "";
+        _single = new Mutex(true, @"Local\FileMind.Native.Main" + own, out var first);
+        _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FileMind.Native.Show" + own);
         if (!first) { _showSignal.Set(); FocusRunningInstance(); Environment.Exit(0); return; }
         try
         {
@@ -57,6 +60,12 @@ public partial class App : Application
             Window = new MainWindow();
             // Quick search waits until the Library is on screen, unless it is all there is to show.
             if (Environment.GetCommandLineArgs().Contains("--hidden")) StartLauncher();
+            else if (Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") is { Length: > 0 })
+            {
+                // Screenshot helpers open behind everything else and leave the keyboard where it is.
+                Window.AppWindow.MoveInZOrderAtBottom();
+                Window.AppWindow.Show(false);
+            }
             else Window.Activate();
             // A second launch (double-clicking FileMind.exe while it sits in the tray) brings the main window back.
             ThreadPool.RegisterWaitForSingleObject(_showSignal, (_, _) => Window.DispatcherQueue.TryEnqueue(ShowMain), null, -1, false);

@@ -111,7 +111,7 @@ public sealed partial class LibraryPage : Page
             if (!IsLoaded || _pendingScroll < 0) return;
             TileScroll.UpdateLayout();
             if (TileScroll.ScrollableHeight >= _pendingScroll || !_more) { ScrollTo(Math.Min(_pendingScroll, TileScroll.ScrollableHeight)); _pendingScroll = -1; }
-            else _ = LoadMoreAsync(_cts.Token);
+            else _ = LoadMoreAsync(_cts.Token, (int)Math.Clamp(_tiles.Count * (_pendingScroll / Math.Max(1, TileScroll.ScrollableHeight) - 1) * 1.1, PageSize, FarPage));   // all of the way in one go
         });
     }
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(1200) };
@@ -459,6 +459,7 @@ public sealed partial class LibraryPage : Page
         var strip = SuggestStrip.Visibility == Visibility.Visible ? SuggestStrip.ActualHeight + 8 : 0;
         SuggestStrip.Margin = new Thickness(0, _bandH + 4, 0, 0);
         TileRepeater.Margin = new Thickness(0, _bandH + 4 + strip, 0, 24);
+        Rail.Margin = new Thickness(0, _bandH + 12, -12, 18);
     }
 
     private void SuggestStrip_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateInsets();
@@ -484,6 +485,42 @@ public sealed partial class LibraryPage : Page
         };
         a.ScopeOwner = null;
         KeyboardAccelerators.Add(a);
+    }
+
+    /// <summary>Development aid: puts the pointer on the timeline, or scrolls by middle click, without a pointer.</summary>
+    internal async Task DevTimelineAsync(string what)
+    {
+        await Task.Delay(2500);
+        if (what == "timeline") { Rail.DevPoint(0.35, false); return; }
+        if (what == "timeline-jump")
+        {
+            foreach (var at in new[] { 0.35, 1.0, 0.6 })
+            {
+                var clock = Stopwatch.StartNew();
+                Rail.DevPoint(at, true);
+                await Task.Delay(30);
+                while (_jumping) await Task.Delay(10);
+                var top = Layout.IndexAt(TileScroll.VerticalOffset);
+                App.Log("timeline-jump", null, $"to {at}: {clock.ElapsedMilliseconds} ms, {_tiles.Count} tiles, first on screen {top} of {_total}, {_tiles[top].Item.Modified:yyyy-MM-dd}, memory {Environment.WorkingSet >> 20} MB");
+                await Task.Delay(1500);
+            }
+            return;
+        }
+        var auto = App.Window!.AutoScroll;
+        if (AutoScroll.Under(TileRepeater.TryGetElement(0)) is not { } list) { App.Log("autoscroll", null, "no list under the pointer"); return; }
+        auto.Start(list, new(700, 400));
+        foreach (var away in new[] { 5, 60, 200, 420, -300 })
+        {
+            auto.DevPoint(new(700, 400 + away));
+            var from = list.VerticalOffset;
+            await Task.Delay(700);
+            App.Log("autoscroll", null, $"{away} px away: {(list.VerticalOffset - from) / 0.7:0} px a second");
+        }
+        await Task.Delay(1500);
+        auto.Stop();
+        var rest = list.VerticalOffset;
+        await Task.Delay(300);
+        App.Log("autoscroll", null, $"stopped: {list.VerticalOffset == rest}");
     }
 
     private static TileMode ParseMode(string s) => s switch { "rows" => TileMode.Rows, "contact" => TileMode.Contact, "story" => TileMode.Story, _ => TileMode.Masonry };
@@ -527,7 +564,111 @@ public sealed partial class LibraryPage : Page
         EmptyCard.Visibility = FirstRun.Visibility = Visibility.Collapsed;
         RebuildPanels();
         _ = RefreshSuggestionsAsync(_cts.Token);
+        _ = RefreshTimelineAsync(_cts.Token);
         await LoadMoreAsync(_cts.Token);
+    }
+
+    // ------------------------------------------------------------------ guide lines around the pointer
+    private Guides? _guides;
+
+    internal void TrackGuides(Windows.Foundation.Point at)
+    {
+        if (!IsLoaded) return;
+        if (at.Y < _bandH) { HideGuides(); return; }      // on the toolbar: the tiles are behind it
+        (_guides ??= new Guides(GuideHost, FindTiles)).Move(at);
+    }
+
+    internal void HideGuides() => _guides?.Hide();
+    internal UIElement GuideLayer => GuideHost;
+
+    private void FindTiles(Windows.Foundation.Rect area, List<GuideBox> into)
+    {
+        if (_tiles.Count == 0 || TileRepeater.Visibility != Visibility.Visible) return;
+        var from = TileRepeater.TransformToVisual(GuideHost).TransformPoint(default);
+        foreach (var (i, r) in Layout.Near(new(area.X - from.X, area.Y - from.Y, area.Width, area.Height)))
+            if (i < _tiles.Count) into.Add(new(new(r.X + from.X, r.Y + from.Y, r.Width, r.Height), 6, _tiles[i].Item.DimensionsText));
+    }
+
+    // ------------------------------------------------------------------ the timeline at the right edge
+    private const int FarPage = 4000;
+    private Timeline? _timeline;
+    private int _jumpTo = -1;
+    private bool _jumping;
+
+    /// <summary>The months of this list. Search results and lists in another order have none, and then the ruler is not there.</summary>
+    private async Task RefreshTimelineAsync(CancellationToken ct)
+    {
+        try
+        {
+            var dated = IsPlainBrowse && _q.Sort == "mtime";
+            if (!dated) { _timeline = null; Rail.SetMonths(null); return; }
+            var months = await Api.GetTimelineAsync(_q, ct);
+            if (ct.IsCancellationRequested) return;
+            _timeline = months;
+            Rail.SetMonths(months);
+            FollowTimeline(false);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { App.Log("timeline", ex, ex.Message); _timeline = null; Rail.SetMonths(null); }
+    }
+
+    /// <summary>The gallery's full height (with what is not loaded yet guessed from what is) and how much of it fits on screen.</summary>
+    private (double Extent, double View) GallerySize()
+    {
+        var loaded = Layout.Height * (_more && _tiles.Count > 0 ? Math.Max(1, _total / (double)_tiles.Count) : 1);
+        return (loaded + TileRepeater.Margin.Bottom, Math.Max(1, TileScroll.ViewportHeight - TileRepeater.Margin.Top));
+    }
+
+    private void FollowTimeline(bool moving)
+    {
+        if (_timeline is null || _tiles.Count == 0) return;
+        var (extent, view) = GallerySize();
+        Rail.Follow(Layout.IndexAt(Timeline.LineAt(TileScroll.VerticalOffset, extent, view)), moving);
+    }
+
+    /// <summary>While the pointer rests on the ruler the rest of the list is fetched ahead, so the click that follows is instant.</summary>
+    private async void Rail_Opened()
+    {
+        var ct = _cts.Token;
+        await Task.Delay(120);
+        while (Rail.IsOpen && _more && _timeline is not null && !ct.IsCancellationRequested)
+        {
+            var had = _tiles.Count;
+            await LoadMoreAsync(ct, FarPage);
+            if (_tiles.Count == had) break;
+        }
+    }
+
+    /// <summary>Goes to a place in the list. Everything up to it is fetched first, in big pages; while that happens the newest wish wins.</summary>
+    private async void Rail_Jump(int index)
+    {
+        _jumpTo = index;
+        if (_jumping) return;
+        _jumping = true;
+        try
+        {
+            var ct = _cts.Token;
+            while (_jumpTo >= 0 && !ct.IsCancellationRequested)
+            {
+                var want = _jumpTo;
+                if (want >= _tiles.Count - PageSize && _more)
+                {
+                    var had = _tiles.Count;
+                    await LoadMoreAsync(ct, Math.Clamp(want + 2 * PageSize - had, PageSize, FarPage));
+                    if (want >= _tiles.Count && _more && _tiles.Count > had) continue;
+                }
+                if (ct.IsCancellationRequested) break;
+                if (_jumpTo != want) continue;
+                _jumpTo = -1;
+                TileScroll.UpdateLayout();
+                if (Layout.RectOf(Math.Min(want, _tiles.Count - 1)) is not { } at) break;
+                var (extent, view) = GallerySize();
+                ScrollTo(Timeline.OffsetFor(at.Y, extent, view));
+                await Task.Delay(8);                      // one frame, so a quick drag doesn't queue up jumps nobody sees
+            }
+        }
+        catch (Exception ex) { App.Log("timeline-jump", ex, ex.Message); }
+        finally { _jumping = false; _jumpTo = -1; }
     }
 
     // ------------------------------------------------------------------ suggestions for an open space
@@ -622,9 +763,17 @@ public sealed partial class LibraryPage : Page
 
     private void SuggestToggle_Click(object sender, RoutedEventArgs e) { _suggestCollapsed = !_suggestCollapsed; BuildSuggest(); }
 
-    private async Task LoadMoreAsync(CancellationToken ct)
+    private Task _load = Task.CompletedTask;
+
+    /// <summary>Fetches the next tiles. While a page is on its way this waits for that one instead of asking twice.</summary>
+    private Task LoadMoreAsync(CancellationToken ct, int take = PageSize)
     {
-        if (_loading || !_more || ct.IsCancellationRequested) return;
+        if (_loading) return _load;
+        return !_more || ct.IsCancellationRequested ? Task.CompletedTask : _load = LoadPageAsync(ct, take);
+    }
+
+    private async Task LoadPageAsync(CancellationToken ct, int take)
+    {
         _loading = true;
         Busy.IsActive = _tiles.Count == 0;
         try
@@ -650,7 +799,7 @@ public sealed partial class LibraryPage : Page
             }
             else
             {
-                var page = await Api.GetFilesAsync(_q, PageSize, _offset, ct);
+                var page = await Api.GetFilesAsync(_q, take, _offset, ct);
                 ct.ThrowIfCancellationRequested();
                 items = page.Files;
                 _total = page.Total;
@@ -701,6 +850,7 @@ public sealed partial class LibraryPage : Page
             ListSync.Merge(_tiles, page.Files.Select(NewTile).ToList(), t => t.Item.Id,
                 (was, now) => was.Item.Mtime != now.Item.Mtime || was.Item.Size != now.Item.Size || was.Item.ThumbFile != now.Item.ThumbFile || was.Item.Path != now.Item.Path);
             _offset = _tiles.Count; _total = page.Total; _more = _offset < _total;
+            _ = RefreshTimelineAsync(ct);
             SaveSnapshot(page.Files);
             UpdateTitle();
             ShowEmptyIfNeeded();
@@ -712,6 +862,8 @@ public sealed partial class LibraryPage : Page
     private void TileScroll_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
     {
         if (_behind && TileScroll.VerticalOffset < 40) _ = RefreshQuietlyAsync();
+        FollowTimeline(true);
+        _guides?.Pause();
         if (!_more || _loading) return;
         if (TileScroll.ExtentHeight - TileScroll.VerticalOffset - TileScroll.ViewportHeight < 1500)
             _ = LoadMoreAsync(_cts.Token);
@@ -787,61 +939,20 @@ public sealed partial class LibraryPage : Page
         EmptyCard.Visibility = Visibility.Collapsed;
         FirstRun.Children.Clear();
         FirstRun.Children.Add(Hero.Backdrop(false));
-        var column = new StackPanel { Spacing = 14, MaxWidth = 510, Margin = new Thickness(22, 22, 22, 26) };
+        var column = new StackPanel { Spacing = 14, MaxWidth = 430, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(22, 60, 22, 26) };
         column.Children.Add(Hero.Mark(62));
-        column.Children.Add(new TextBlock { Text = "Welcome to File Mind", FontSize = 30,
+        column.Children.Add(new TextBlock { Text = "Add a folder to begin", FontSize = 26,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextAlignment = TextAlignment.Center });
-        column.Children.Add(new TextBlock { Text = "Find files by describing what you remember. Your library stays on this PC.",
+        column.Children.Add(new TextBlock { Text = "File Mind reads it on this PC, with everything inside it. Nothing is uploaded.",
             Style = Ui.Style("SecondaryText"), TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap });
-        column.Children.Add(new TextBlock { Text = "Choose your theme", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Margin = new Thickness(0, 12, 0, 0) });
-        var choices = new WrapPanel { Columns = 3, Spacing = 8 };
-        foreach (var p in ThemeEngine.All.Prepend(ThemeEngine.Find("system") with { Key = "system", Name = "Match Windows" }))
-        {
-            var selected = Settings.Theme == p.Key;
-            var preview = new Grid { Height = 34, CornerRadius = new CornerRadius(5), Background = new SolidColorBrush(p.Panel) };
-            preview.Children.Add(new Border { Width = 32, HorizontalAlignment = HorizontalAlignment.Left, Background = new SolidColorBrush(p.Rail) });
-            preview.Children.Add(new Border { Width = 20, Height = 4, HorizontalAlignment = HorizontalAlignment.Left,
-                Margin = new Thickness(6, 0, 0, 10), Background = Ui.Brush("AccentBrush"), CornerRadius = new CornerRadius(2) });
-            var panes = new Grid { Margin = new Thickness(38, 6, 6, 6), ColumnSpacing = 4 };
-            for (var i = 0; i < 3; i++)
-            {
-                panes.ColumnDefinitions.Add(new ColumnDefinition());
-                var pane = new Border { Background = Ui.Hex(p.Dark ? "#535456" : "#D1D3D6"), CornerRadius = new CornerRadius(3) };
-                Grid.SetColumn(pane, i);
-                panes.Children.Add(pane);
-            }
-            preview.Children.Add(panes);
-            var button = new ToggleButton
-            {
-                IsChecked = selected, Style = Ui.Style("GlassChip"), HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(6),
-                Content = new StackPanel { Spacing = 4, Children = { preview, new TextBlock { Text = p.Name, FontSize = 12,
-                    HorizontalAlignment = HorizontalAlignment.Center } } }
-            };
-            AutomationProperties.SetName(button, p.Name);
-            button.Click += (_, _) =>
-            {
-                Settings.Theme = p.Key;
-
-                Settings.Save(AppRuntime.Current.Paths);
-                App.Window?.ApplyGlass();
-                ShowFirstRun();
-            };
-            choices.Children.Add(button);
-        }
-        column.Children.Add(choices);
-        column.Children.Add(new TextBlock { Text = "Start with one folder", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Margin = new Thickness(0, 12, 0, 0) });
-        column.Children.Add(new TextBlock { Text = "File Mind includes subfolders. You can change folders later in Settings.",
-            Style = Ui.Style("SecondaryText"), TextWrapping = TextWrapping.Wrap });
-        var go = new Button { Style = Ui.Style("GlassAccentButton"), Content = "Choose a folder", Height = 38,
-            HorizontalAlignment = HorizontalAlignment.Stretch };
+        var go = new Button { Style = Ui.Style("GlassAccentButton"), Content = "Choose a folder", Height = 38, Padding = new Thickness(24, 0, 24, 0),
+            HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
         go.Click += AddFolder_Click;
         column.Children.Add(go);
-        FirstRun.Children.Add(new ScrollViewer { Content = column, MaxHeight = 580, VerticalAlignment = VerticalAlignment.Center, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 94, 0, 0) });
+        var tour = new HyperlinkButton { Content = "Show the welcome tour", HorizontalAlignment = HorizontalAlignment.Center };
+        tour.Click += async (_, _) => { if (App.Window is { } w) await w.ShowTourAsync(); };
+        column.Children.Add(tour);
+        FirstRun.Children.Add(column);
         FirstRun.Visibility = Visibility.Visible;
     }
 
@@ -1005,6 +1116,7 @@ public sealed partial class LibraryPage : Page
         _offset = Math.Max(0, _offset - taken);
         _total = Math.Max(0, _total - taken);
         UpdateTitle();
+        if (_ready) _ = RefreshTimelineAsync(_cts.Token);
         if (_tiles.Count == 0 && _more) _ = LoadMoreAsync(_cts.Token);
         else ShowEmptyIfNeeded();
     }
@@ -1388,6 +1500,29 @@ public sealed partial class LibraryPage : Page
             else _shownKey = "";
         }
         catch (Exception ex) { if (!IsLoaded) throw; ShowEmpty("Couldn't add that folder", ex.Message, false); }
+    }
+
+    /// <summary>The folders chosen in the welcome tour.</summary>
+    internal async Task AddFoldersAsync(IReadOnlyList<string> folders)
+    {
+        var added = 0;
+        string? wrong = null;
+        foreach (var f in folders)
+        {
+            try { await Api.AddRootAsync(f); added++; }
+            catch (Exception ex) { App.Log("welcome", ex, ex.Message); wrong = $"{Path.GetFileName(f)}: {ex.Message}"; }
+        }
+        try
+        {
+            if (added > 0)
+            {
+                _wasIndexing = true;
+                await RefreshFacetsAsync();
+                if (IsLoaded) await ReloadAsync(); else _shownKey = "";
+            }
+            if (IsLoaded && (wrong is not null || added > 0)) ShowToast(wrong ?? (added == 1 ? "Reading that folder now." : $"Reading {added} folders now."));
+        }
+        catch (Exception ex) { App.Log("welcome", ex, ex.Message); }
     }
 
     // ------------------------------------------------------------------ filter panel
@@ -2148,7 +2283,7 @@ public sealed partial class LibraryPage : Page
         if (Vm(sender) is not { } t) return;
         if (_hovered != t) StopScrub();
         t.Hover = true; _hovered = t;
-        Anim.Lift(sender as UIElement, up: true);
+        if (!Settings.PointerGuides) Anim.Lift(sender as UIElement, up: true);      // the guide lines mark it instead
     }
 
     private void Tile_PointerExited(object sender, PointerRoutedEventArgs e)

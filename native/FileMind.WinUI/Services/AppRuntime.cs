@@ -26,6 +26,14 @@ public sealed class AppRuntime
     {
         Settings = AppSettings.Load(Paths);
         FileQuery.DefaultMediaOnly = Settings.OnlyPicturesVideos;
+        // Asked before the engine starts, because the engine makes an empty library of its own.
+        if (Settings.Welcome.Length == 0)
+        {
+            var data = Environment.GetEnvironmentVariable("FILEMIND_DATA") is { Length: > 0 } moved ? moved
+                : EngineLocator.FindSourceCheckout(AppContext.BaseDirectory) is { } src ? Path.Combine(src.WorkingDir, "data") : Paths.Data;
+            Settings.WelcomeDue(File.Exists(Path.Combine(data, "index.db")) || File.Exists(Path.Combine(Paths.Data, "index.db")));
+            try { Settings.Save(Paths); } catch (Exception) { }
+        }
         try { Directory.CreateDirectory(Paths.Logs); Diag.LogFile = Path.Combine(Paths.Logs, "app.log"); } catch (Exception) { }
         Http.DefaultRequestHeaders.UserAgent.ParseAdd("FileMind-Native");
     }

@@ -101,6 +101,7 @@
           </Grid>
         </Border>
       </Grid>
+      <Canvas x:Name="ChromeGuides" Grid.ColumnSpan="2" IsHitTestVisible="False"/>
       <Canvas Grid.ColumnSpan="2" IsHitTestVisible="False">
         <Border x:Name="GlassLight" CornerRadius="7" BorderThickness="1" Opacity="0">
           <Border.OpacityTransition><ScalarTransition Duration="0:0:0.085"/></Border.OpacityTransition>

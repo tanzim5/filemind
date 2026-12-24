@@ -64,6 +64,15 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
     public Task<FilesPage> GetFilesAsync(FileQuery query, int limit, int offset, CancellationToken ct = default) =>
         GetAsync<FilesPage>("/api/files?" + query.ToQueryString(limit, offset), ct);
 
+    /// <summary>How many files each month of this list holds, newest first. Empty when the list is not in date order.</summary>
+    public async Task<Timeline> GetTimelineAsync(FileQuery query, CancellationToken ct = default) =>
+        new((await GetAsync<MonthCounts>("/api/files?months=true&" + query.ToQueryString(0, 0), ct)).Months);
+
+    private sealed class MonthCounts
+    {
+        [System.Text.Json.Serialization.JsonPropertyName("months")] public List<int[]> Months { get; set; } = [];
+    }
+
     /// <summary>Semantic search, kept inside the same filters the library view uses.</summary>
     public async Task<List<FileItem>> SearchAsync(IEnumerable<string> texts, FileQuery query, int limit, int offset, CancellationToken ct = default) =>
         (await SearchWithChipsAsync(texts, query, limit, offset, ct)).Files;

@@ -45,6 +45,44 @@ class IndexCase(unittest.TestCase):
         self.c.commit()
 
 
+class MonthsTests(IndexCase):
+    """The timeline beside the gallery: its months have to line up with the files in the list."""
+
+    def setUp(self):
+        super().setUp()
+        def day(y, m, d, h=12): return time.mktime((y, m, d, h, 0, 0, 0, 0, -1))
+        stamps = [day(2026, 12, 24), day(2026, 12, 1, 0), day(2026, 11, 30, 23), day(2026, 11, 2), day(2025, 11, 9), day(2024, 2, 29), 0, 5]
+        random.Random(3).shuffle(stamps)
+        for i, s in enumerate(stamps, 1):
+            self.add(i, self.dir / f"{i}.jpg", mtime=s, kind="video" if i % 3 == 0 else "image")
+
+    def months(self, **more):
+        return main.files(months=True, **more)["months"]
+
+    def listed(self, **more):
+        """The same months, counted the long way round from the list itself."""
+        out = []
+        for f in main.files(limit=100, **more)["files"]:
+            t = time.localtime(f["mtime"])
+            if out and out[-1][:2] == [t.tm_year, t.tm_mon]: out[-1][2] += 1
+            else: out.append([t.tm_year, t.tm_mon, 1])
+        return out
+
+    def test_months_follow_the_list(self):
+        self.assertEqual(self.months()[:4], [[2026, 12, 2], [2026, 11, 2], [2025, 11, 1], [2024, 2, 1]])
+        self.assertEqual(self.months(), self.listed())
+
+    def test_filters_apply(self):
+        self.assertEqual(self.months(kind="video"), self.listed(kind="video"))
+        self.assertLess(sum(m[2] for m in self.months(kind="video")), 8)
+        self.assertEqual(self.months(source="nowhere"), [])
+
+    def test_only_a_list_in_date_order_has_months(self):
+        for sort in ("name", "size", "color", "label"):
+            self.assertEqual(self.months(sort=sort), [], sort)
+        self.assertEqual(self.months(near="#ff0000"), [])
+
+
 class DeletedFilesTests(IndexCase):
     def setUp(self):
         super().setUp()
