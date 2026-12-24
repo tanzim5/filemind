@@ -80,7 +80,7 @@ public sealed partial class ViewerPage : Page
         RevealButton = Bar("folder", "Show in Explorer"); RevealButton.Click += Reveal_Click;
         ExportBar = Bar("export", "Export"); ExportBar.Click += Export_Click;
         MoreBar = Bar("more", "More");
-        var menu = new MenuFlyout();
+        var menu = new MenuFlyout().Inside();
         var copyFile = new MenuFlyoutItem { Text = "Copy file" }; copyFile.Click += async (_, _) => await CopyFileAsync();
         var copyPath = new MenuFlyoutItem { Text = "Copy path" }; copyPath.Click += (_, _) => CopyPath();
         _copyFrameItem = new MenuFlyoutItem { Text = "Copy frame" }; _copyFrameItem.Click += CopyFrame_Click;
@@ -91,7 +91,7 @@ public sealed partial class ViewerPage : Page
         StageCard.RightTapped += (_, e) =>
         {
             e.Handled = true;
-            var ctx = new MenuFlyout();
+            var ctx = new MenuFlyout().Inside();
             MenuFlyoutItem Entry(string text, string glyph, Action run, string? keys = null)
             {
                 var m = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
@@ -144,7 +144,7 @@ public sealed partial class ViewerPage : Page
         _actions.Children.Add(RevealButton); _actions.Children.Add(ExportBar); _actions.Children.Add(MoreBar);
 
         VolumeSlider.ValueChanged += Volume_Changed;
-        var vol = new Flyout { Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { VolumeSlider, VolumeText } } };
+        var vol = new Flyout { Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { VolumeSlider, VolumeText } } }.Inside();
         vol.Closed += (_, _) => Focus(FocusState.Programmatic);
         VolumeBtn.Flyout = vol;
         PrevButton.OpacityTransition = new ScalarTransition(); NextButton.OpacityTransition = new ScalarTransition();
@@ -1665,6 +1665,21 @@ public sealed partial class ViewerPage : Page
             _slot.Children.Add(wrap);
         }
 
+        foreach (var found in info.FoundProjects)
+        {
+            _slot.Children.Add(Header("folder", "Project", "found for you"));
+            var wrap = new WrapPanel { Spacing = 6 };
+            void Chip(string text, string key, string title)
+            {
+                var chip = new Button { Style = Ui.Style("GlassButton"), Content = new TextBlock { Text = text, FontSize = 12 }, Padding = new Thickness(10, 4, 10, 4), CornerRadius = new CornerRadius(6) };
+                chip.Click += (_, _) => { LibraryPage.Request = new LibraryRequest(new FileQuery { Discover = key }, title); App.Window?.ShowLibrary(); };
+                wrap.Children.Add(chip);
+            }
+            Chip(found.Title, found.Key, found.Title);
+            foreach (var t in found.Tags) Chip("#" + t.Title, t.Key, $"{found.Title}: {t.Title}");
+            _slot.Children.Add(wrap);
+        }
+
         if (info.Ocr.Length > 0)
         {
             _slot.Children.Add(Header("text", "Text in the picture", "read on this PC"));
@@ -1778,7 +1793,7 @@ public sealed partial class ViewerPage : Page
             _spaceRow.Children.Add(chip);
         }
         var add = Pill("plus", "Add", (_, _) => { });
-        var flyout = new MenuFlyout();
+        var flyout = new MenuFlyout().Inside();
         flyout.Opening += async (_, _) =>
         {
             flyout.Items.Clear();
@@ -2073,7 +2088,7 @@ public sealed partial class ViewerPage : Page
         var ids = picked.Select(x => x.Id).ToList();
         try { _projects ??= await Api.GetProjectsAsync(); } catch (Exception ex) { App.Log("viewer-projects", ex, null); _projects = []; }
 
-        var menu = new MenuFlyout();
+        var menu = new MenuFlyout().Inside();
         void Item(string text, string glyph, Action run, string? keys = null)
         {
             var m = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };

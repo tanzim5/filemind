@@ -69,6 +69,46 @@ public sealed class DiscoverGroup
     [JsonPropertyName("icon")] public string Icon { get; set; } = "";
     [JsonPropertyName("count")] public int Count { get; set; }
     [JsonPropertyName("sample")] public List<CoverRef> Sample { get; set; } = [];
+    /// <summary>For a found project: when it was last worked on (Unix seconds), its tags, and whether the user hid it.</summary>
+    [JsonPropertyName("last")] public double Last { get; set; }
+    [JsonPropertyName("tags")] public List<GroupTag> Tags { get; set; } = [];
+    [JsonPropertyName("hidden")] public bool Hidden { get; set; }
+
+    public bool IsProject => Key.StartsWith("project:", StringComparison.Ordinal);
+}
+
+/// <summary>A word that marks part of a found project. Its key opens those files in the Library.</summary>
+public sealed class GroupTag
+{
+    [JsonPropertyName("key")] public string Key { get; set; } = "";
+    [JsonPropertyName("title")] public string Title { get; set; } = "";
+    [JsonPropertyName("count")] public int Count { get; set; }
+}
+
+/// <summary>The found project a file is in, and the tags it has there.</summary>
+public sealed class FoundProject
+{
+    [JsonPropertyName("key")] public string Key { get; set; } = "";
+    [JsonPropertyName("title")] public string Title { get; set; } = "";
+    [JsonPropertyName("tags")] public List<GroupTag> Tags { get; set; } = [];
+}
+
+/// <summary>What the gallery keeps out of sight, and how much that is.</summary>
+public sealed class HideRules
+{
+    [JsonPropertyName("min_side")] public int MinSide { get; set; }
+    [JsonPropertyName("min_side_mode")] public string MinSideMode { get; set; } = "short";
+    [JsonPropertyName("textures")] public bool Textures { get; set; }
+    [JsonPropertyName("types")] public List<string> Types { get; set; } = [];
+    [JsonPropertyName("texture_count")] public int TextureCount { get; set; }
+    [JsonPropertyName("hidden")] public int Hidden { get; set; }
+    [JsonPropertyName("all_types")] public List<FileTypeCount> AllTypes { get; set; } = [];
+}
+
+public sealed class FileTypeCount
+{
+    [JsonPropertyName("type")] public string Type { get; set; } = "";
+    [JsonPropertyName("count")] public int Count { get; set; }
 }
 
 public sealed class DiscoverResponse
@@ -109,6 +149,7 @@ public sealed class FileDetails
 {
     [JsonPropertyName("colors")] public List<string> Colors { get; set; } = [];
     [JsonPropertyName("projects")] public List<ProjectRef> Projects { get; set; } = [];
+    [JsonPropertyName("found_projects")] public List<FoundProject> FoundProjects { get; set; } = [];
     [JsonPropertyName("folder")] public string Folder { get; set; } = "";
     [JsonPropertyName("tags")] public List<JsonElement> Tags { get; set; } = [];
     [JsonPropertyName("dimensions")] public List<int>? Dimensions { get; set; }

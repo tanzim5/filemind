@@ -421,10 +421,6 @@ internal sealed class WelcomeTour : Grid
             var t = Make(kind, tileW, 6); t.Height = tileH; Canvas.SetLeft(t, at.X); Canvas.SetTop(t, at.Y);
             places.Add(at); canvas.Children.Add(t);
         }
-        var edge = new RadialGradientBrush { MappingMode = BrushMappingMode.Absolute, RadiusX = 90, RadiusY = 90, GradientStops = { new GradientStop { Color = C(0xFFFFFFFF), Offset = 0 }, new GradientStop { Color = C(0x00FFFFFF), Offset = 1 } } };
-        var face = new RadialGradientBrush { MappingMode = BrushMappingMode.Absolute, RadiusX = 80, RadiusY = 80, GradientStops = { new GradientStop { Color = C(0x59FFFFFF), Offset = 0 }, new GradientStop { Color = C(0x00FFFFFF), Offset = 1 } } };
-        var glow = new Border { Width = tileW, Height = tileH, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1.5), BorderBrush = edge, Background = face, Opacity = 0, OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(120) } };
-        canvas.Children.Add(glow);
         var lines = new Canvas { Width = 540, Height = 350 };
         var guides = new Guides(lines, (area, into) => { foreach (var r in places) if (r.X < area.Right && r.Right > area.X && r.Y < area.Bottom && r.Bottom > area.Y) into.Add(new GuideBox(r, 6)); });
         var hand = new Polygon { Fill = B(0xFFFFFFFF), Stroke = B(0xFF15151A), StrokeThickness = 1.1, StrokeLineJoin = PenLineJoin.Round };
@@ -452,12 +448,8 @@ internal sealed class WelcomeTour : Grid
         {
             Canvas.SetLeft(hand, at.X); Canvas.SetTop(hand, at.Y);
             hand.Visibility = real is null ? Visibility.Visible : Visibility.Collapsed;
-            if (St.PointerGuides) guides.Move(at); else guides.Hide();
-            var on = places.FirstOrDefault(r => r.Contains(at));
-            if (!St.GlassHover || on.Width < 1) { glow.Opacity = 0; return; }
-            Canvas.SetLeft(glow, on.X); Canvas.SetTop(glow, on.Y);
-            edge.Center = face.Center = edge.GradientOrigin = face.GradientOrigin = new Point(at.X - on.X, at.Y - on.Y);
-            glow.Opacity = 1;
+            guides.Plain = !St.PointerGuides;
+            if (St.PointerGuides || St.GlassHover) guides.Move(at); else guides.Hide();
         }
         var clock = System.Diagnostics.Stopwatch.StartNew();
         EventHandler<object>? tick = null;
@@ -496,9 +488,9 @@ internal sealed class WelcomeTour : Grid
         }
         var effects = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var picks = new List<ToggleButton>();
-        foreach (var (name, hover, guide) in new[] { ("None", false, false), ("Glow", true, false), ("Guide lines", false, true) })
+        foreach (var (name, hover, guide) in new[] { ("None", false, false), ("Light", true, false), ("Guide lines", false, true) })
         {
-            var now = St.PointerGuides ? "Guide lines" : St.GlassHover ? "Glow" : "None";
+            var now = St.PointerGuides ? "Guide lines" : St.GlassHover ? "Light" : "None";
             var b = Choice(new TextBlock { Text = name, FontSize = 13, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 7, 16, 8) }, now == name, 8, "Pointer effect: " + name);
             b.Click += (_, _) =>
             {

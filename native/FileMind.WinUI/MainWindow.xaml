@@ -102,23 +102,6 @@
         </Border>
       </Grid>
       <Canvas x:Name="ChromeGuides" Grid.ColumnSpan="2" IsHitTestVisible="False"/>
-      <Canvas Grid.ColumnSpan="2" IsHitTestVisible="False">
-        <Border x:Name="GlassLight" CornerRadius="7" BorderThickness="1" Opacity="0">
-          <Border.OpacityTransition><ScalarTransition Duration="0:0:0.085"/></Border.OpacityTransition>
-          <Border.BorderBrush>
-            <RadialGradientBrush x:Name="EdgeLight" MappingMode="Absolute" RadiusX="80" RadiusY="80">
-              <GradientStop x:Name="LightCentre" Offset="0" Color="#DDFFFFFF"/>
-              <GradientStop Offset="1" Color="#00FFFFFF"/>
-            </RadialGradientBrush>
-          </Border.BorderBrush>
-          <Border.Background>
-            <RadialGradientBrush x:Name="FaceLight" MappingMode="Absolute" RadiusX="70" RadiusY="70">
-              <GradientStop x:Name="FaceCentre" Offset="0" Color="#25FFFFFF"/>
-              <GradientStop Offset="1" Color="#00FFFFFF"/>
-            </RadialGradientBrush>
-          </Border.Background>
-        </Border>
-      </Canvas>
     </Grid>
 
     <!-- First run, engine start-up and model download happen here, over the shell. -->

@@ -8,7 +8,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 
 namespace FileMind.Pages;
 
-/// <summary>Two sections, each with a line saying what it is: the visual themes in the library, and a few searches worth trying. Everything opens in the Library.</summary>
+/// <summary>What the library is made of, each part with a line saying what it is: the projects found in it, the user's spaces, visual themes, and a few searches worth trying. Everything opens in the Library.</summary>
 public sealed partial class DiscoverPage : Page
 {
     private const int SuggestionCount = 10;
@@ -22,6 +22,8 @@ public sealed partial class DiscoverPage : Page
         InitializeComponent();
         KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
         AllSpaces.Click += (_, _) => App.Window?.ShowPage("spaces");
+        AllProjects.Click += (_, _) => { _allProjects = !_allProjects; DrawProjects(true); };
+        HiddenProjects.Click += async (_, _) => await ShowAgainAsync();
         SpaceStrip.SizeChanged += (_, _) => DrawSpaces();
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Enabled;
         Loaded += async (_, _) =>
@@ -88,9 +90,10 @@ public sealed partial class DiscoverPage : Page
             {
                 var d = await Api.GetDiscoverAsync(ct);
                 ct.ThrowIfCancellationRequested();
+                TakeProjects(d.Groups);
                 DrawThemes(d.Groups);
                 if (!d.Building) break;
-                Note.Text = "Updating themes in the background…";
+                Note.Text = "Updating projects and themes in the background…";
                 await Task.Delay(wait, ct);
                 wait = Math.Min(30_000, (int)(wait * 1.6));
             }
@@ -106,6 +109,154 @@ public sealed partial class DiscoverPage : Page
     {
         LibraryPage.Request = request;
         App.Window?.ShowLibrary();
+    }
+
+    // ------------------------------------------------------------ projects
+    private List<DiscoverGroup> _found = [];
+    private bool _allProjects;
+    private string _drawnProjects = "";
+
+    private void TakeProjects(List<DiscoverGroup> groups)
+    {
+        _found = groups.Where(g => g.IsProject).ToList();
+        DrawProjects();
+    }
+
+    private static int ProjectColumns(double width) => Math.Max(1, (int)((width + 20) / 300));
+
+    private void Projects_SizeChanged(object sender, SizeChangedEventArgs e) => DrawProjects();
+
+    /// <summary>Two rows of what was worked on last, or all of them. Drawn again only when something in it changed.</summary>
+    private void DrawProjects(bool force = false)
+    {
+        var shown = _found.Where(g => !g.Hidden && g.Count > 0).ToList();
+        ProjectsBox.Visibility = _found.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var columns = ProjectColumns(Projects.ActualWidth > 0 ? Projects.ActualWidth : ActualWidth - 48);
+        var some = shown.Take(_allProjects ? int.MaxValue : columns * 2).ToList();
+        AllProjects.Visibility = shown.Count > columns * 2 ? Visibility.Visible : Visibility.Collapsed;
+        AllProjects.Content = _allProjects ? "Show fewer" : $"Show all {shown.Count:N0}";
+        var hidden = _found.Count - shown.Count;
+        HiddenProjects.Visibility = _allProjects && hidden > 0 ? Visibility.Visible : Visibility.Collapsed;
+        HiddenProjects.Content = hidden == 1 ? "Bring back 1 hidden project" : $"Bring back {hidden:N0} hidden projects";
+        var now = columns + "|" + string.Join("|", some.Select(g => $"{g.Key},{g.Title},{g.Count},{string.Join(".", g.Sample.Select(s => s.Id))},{string.Join(".", g.Tags.Select(t => t.Title))}"));
+        if (!force && now == _drawnProjects) return;
+        _drawnProjects = now;
+        Projects.Columns = columns;
+        Projects.Children.Clear();
+        foreach (var g in some) Projects.Children.Add(ProjectCard(g));
+    }
+
+    private static string WhenText(double unix)
+    {
+        var day = DateTimeOffset.FromUnixTimeSeconds((long)unix).LocalDateTime.Date;
+        var ago = (DateTime.Today - day).Days;
+        return ago <= 0 ? "Today" : ago == 1 ? "Yesterday" : ago < 7 ? $"{ago} days ago" : day.ToString(day.Year == DateTime.Today.Year ? "d MMM" : "MMM yyyy");
+    }
+
+    /// <summary>One large picture and up to three small ones, then the name, how much and when, and its tags.</summary>
+    private UIElement ProjectCard(DiscoverGroup g)
+    {
+        Grid Cell(int index)
+        {
+            var cell = new Grid { Background = Ui.Brush("GlassFillStrongBrush") };
+            if (index < g.Sample.Count) cell.Children.Add(new Image { Source = new BitmapImage(Api.ThumbUri(g.Sample[index].Id)) { DecodePixelWidth = index == 0 ? 420 : 160 }, Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+            else if (index == 0) cell.Children.Add(new LineIcon { Kind = "folder", Size = 30, Opacity = 0.5, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+            return cell;
+        }
+        var pic = new Grid { CornerRadius = new CornerRadius(8), ColumnSpacing = 2, MinHeight = 100 };
+        var small = Math.Min(3, g.Sample.Count - 1);
+        pic.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
+        pic.Children.Add(Cell(0));
+        if (small > 0)
+        {
+            pic.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var side = new Grid { RowSpacing = 2 };
+            for (var i = 0; i < small; i++)
+            {
+                side.RowDefinitions.Add(new RowDefinition());
+                var c = Cell(i + 1); Grid.SetRow(c, i); side.Children.Add(c);
+            }
+            Grid.SetColumn(side, 1); pic.Children.Add(side);
+        }
+        pic.SizeChanged += (_, e) => { var h = Math.Round(e.NewSize.Width * 0.56); if (double.IsNaN(pic.Height) || Math.Abs(pic.Height - h) > 1) pic.Height = h; };
+
+        var name = new TextBlock { Text = g.Title, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+        var facts = new TextBlock { Text = $"{g.Count:N0} files · {WhenText(g.Last)}", FontSize = 12, Foreground = Ui.Brush("GlassTextSecondaryBrush") };
+        var open = new StackPanel { Spacing = 8, Background = new SolidColorBrush(Colors.Transparent), Children = { pic, new StackPanel { Spacing = 1, Children = { name, facts } } } };
+        open.Tapped += (_, _) => Open(new LibraryRequest(new FileQuery { Discover = g.Key }, g.Title));
+        if (g.Detail.Length > 0) ToolTipService.SetToolTip(open, g.Detail);
+        var card = new StackPanel { Spacing = 8, Children = { open } };
+        if (g.Tags.Count > 0)
+        {
+            // One line of them; the rest are a click away, inside the project.
+            var row = new WrapPanel { Spacing = 5, MaxHeight = 25 };
+            foreach (var t in g.Tags.Take(5))
+            {
+                var chip = new Button { Style = Ui.Style("GlassButton"), Height = 24, MinWidth = 0, Padding = new Thickness(8, 0, 8, 0), CornerRadius = new CornerRadius(5), Content = new TextBlock { Text = "#" + t.Title, FontSize = 11.5 } };
+                ToolTipService.SetToolTip(chip, $"{t.Count:N0} files");
+                chip.Click += (_, _) => Open(new LibraryRequest(new FileQuery { Discover = t.Key }, $"{g.Title}: {t.Title}"));
+                row.Children.Add(chip);
+            }
+            card.Children.Add(new Grid { Height = 25, Children = { row } });
+            row.SizeChanged += (_, e) => row.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, 25) };
+        }
+
+        var menu = new MenuFlyout().Inside();
+        void Item(string text, string glyph, Action act) { var m = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } }; m.Click += (_, _) => act(); menu.Items.Add(m); }
+        Item("Rename", "\uE8AC", () => AskName(card, g));
+        Item("Keep as a space", "\uE710", async () => await KeepAsync(g));
+        if (g.Detail.Length > 0) Item("Open the folder", "\uE838", () => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(g.Detail) { UseShellExecute = true }); } catch (Exception ex) { App.Log("open-folder", ex, ex.Message); } });
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Item("Don't show this project", "\uED1A", async () => { g.Hidden = true; DrawProjects(true); await SayAsync(g, hidden: true); });
+        card.ContextFlyout = menu;
+        return card;
+    }
+
+    private void AskName(FrameworkElement at, DiscoverGroup g)
+    {
+        var box = new TextBox { Text = g.Title, Width = 240, MaxLength = 80 };
+        var flyout = new Flyout { Content = box, Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Bottom }.Inside();
+        box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.SelectAll(); };
+        box.KeyDown += async (_, e) =>
+        {
+            if (e.Key != Windows.System.VirtualKey.Enter) return;
+            e.Handled = true;
+            flyout.Hide();
+            var name = box.Text.Trim();
+            if (name == g.Title) return;
+            if (name.Length > 0) g.Title = name;
+            DrawProjects(true);
+            await SayAsync(g, name: name);
+        };
+        flyout.ShowAt(at);
+    }
+
+    private async Task SayAsync(DiscoverGroup g, string? name = null, bool? hidden = null)
+    {
+        try
+        {
+            await Api.SetFoundProjectAsync(g.Key, name, hidden);
+            if (name is { Length: 0 }) TakeProjects((await Api.GetDiscoverAsync()).Groups);      // an empty name gives it its own back
+        }
+        catch (Exception ex) { App.Log("project", ex, ex.Message); Note.Text = "Couldn't save that just now."; }
+    }
+
+    private async Task KeepAsync(DiscoverGroup g)
+    {
+        try
+        {
+            await Api.CreateProjectAsync(g.Title, await Api.GetFileIdsAsync(new FileQuery { Discover = g.Key }));
+            await LoadSpacesAsync(_cts.Token);
+        }
+        catch (Exception ex) { App.Log("project", ex, ex.Message); Note.Text = "Couldn't make the space just now."; }
+    }
+
+    private async Task ShowAgainAsync()
+    {
+        var back = _found.Where(g => g.Hidden).ToList();
+        foreach (var g in back) g.Hidden = false;
+        DrawProjects(true);
+        foreach (var g in back) await SayAsync(g, hidden: false);
     }
 
     // ------------------------------------------------------------ themes

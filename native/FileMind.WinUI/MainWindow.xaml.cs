@@ -14,14 +14,12 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        Shell.AddHandler(UIElement.PointerMovedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(TrackLight), true);
         Shell.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(TrackGuides), true);
         Shell.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, _) => { _edges.Clear(); _guides?.Pause(); }), true);
         Shell.LayoutUpdated += (_, _) => { if (_edges.Count > 0) _edges.Clear(); };
-        Shell.PointerExited += (_, _) => { HideLight(); HideGuides(); };
-        Shell.PointerCanceled += (_, _) => { HideLight(); HideGuides(); };
-        Shell.PointerCaptureLost += (_, _) => HideLight();
-        Activated += (_, args) => { if (args.WindowActivationState == WindowActivationState.Deactivated) { HideLight(); AutoScroll?.Stop(); } };
+        Shell.PointerExited += (_, _) => HideGuides();
+        Shell.PointerCanceled += (_, _) => HideGuides();
+        Activated += (_, args) => { if (args.WindowActivationState == WindowActivationState.Deactivated) { HideGuides(); AutoScroll?.Stop(); } };
         AutoScroll = Pages.AutoScroll.Attach(Root);
         SystemBackdrop = Backdrop(ThemeEngine.Find(AppRuntime.Current.Settings.Theme));
 
@@ -203,12 +201,7 @@ public sealed partial class MainWindow : Window
             if (p.Key == "amoled" && !st.Glass) return;
             byte a(double v) => (byte)(Math.Clamp(v, 0.05, 1) * 255);
             ThemeEngine.Apply(st, Root);
-            _hoverLight = st.GlassHover;
-            LightCentre.Color = p.Dark ? Windows.UI.Color.FromArgb(185, 255, 255, 255)
-                : Windows.UI.Color.FromArgb(145, 54, 70, 104);
-            FaceCentre.Color = p.Dark ? Windows.UI.Color.FromArgb(33, 255, 255, 255)
-                : Windows.UI.Color.FromArgb(25, 50, 70, 110);
-            HideLight();
+            HideGuides();
             RailCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.RailOpacity(st)), p.Rail.R, p.Rail.G, p.Rail.B));
             PanelCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.PanelOpacity(st)), p.Panel.R, p.Panel.G, p.Panel.B));
         }
@@ -225,31 +218,21 @@ public sealed partial class MainWindow : Window
         return _glass;
     }
 
-    private bool _hoverLight;
-    private FrameworkElement? _litControl;
-
-    private void HideLight()
-    {
-        if (_litControl == null) return;
-        _litControl.PointerExited -= LeaveLight;
-        _litControl.Unloaded -= LightUnloaded;
-        _litControl = null;
-        GlassLight.Opacity = 0;
-    }
-
-    // ---- Guide lines: the gallery lights its own tiles (its lines pass under the toolbar), this lights everything around it ----
+    // ---- The light around the pointer: the gallery lights its own tiles (its lines pass under the toolbar), this lights everything around it ----
     private Pages.Guides? _guides;
 
     private void TrackGuides(object sender, PointerRoutedEventArgs e)
     {
-        if (!AppRuntime.Current.Settings.PointerGuides || e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch) return;
+        if (AppRuntime.Current.Settings is { PointerGuides: false, GlassHover: false } || e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch) return;
         GuidesAt(e.GetCurrentPoint(Shell).Position);
     }
 
     private void GuidesAt(Windows.Foundation.Point at)
     {
-        if (ContentFrame.Content is Pages.ViewerPage && SettingsScrim.Visibility != Visibility.Visible) { HideGuides(); return; }      // nothing over a picture being looked at
-        (_guides ??= new Pages.Guides(ChromeGuides, FindEdges)).Move(at);
+        _guides ??= new Pages.Guides(ChromeGuides, FindEdges);
+        // No lines across a picture being looked at: there only the edges of the buttons and cards light up.
+        _guides.Plain = !AppRuntime.Current.Settings.PointerGuides || ContentFrame.Content is Pages.ViewerPage && SettingsScrim.Visibility != Visibility.Visible;
+        _guides.Move(at);
         if (ContentFrame.Content is not Pages.LibraryPage lib) return;
         if (SettingsScrim.Visibility == Visibility.Visible) lib.HideGuides();
         else lib.TrackGuides(Shell.TransformToVisual(lib.GuideLayer).TransformPoint(at));
@@ -270,7 +253,7 @@ public sealed partial class MainWindow : Window
         if (SettingsScrim.Visibility == Visibility.Visible) { Add(SettingsPanel, 0); return; }
         if (RailCard.Visibility == Visibility.Visible) Add(RailCard, 0);
         if (TopBar.Visibility == Visibility.Visible) Add(TopBar, 0);
-        if (ContentFrame.Content is Page page and not Pages.LibraryPage and not Pages.ViewerPage) Add(page, TopBar.ActualHeight);
+        if (ContentFrame.Content is Page page and not Pages.LibraryPage) Add(page, page is Pages.ViewerPage || TopBar.Visibility != Visibility.Visible ? 0 : TopBar.ActualHeight);
     }
 
     private readonly Dictionary<FrameworkElement, List<Pages.GuideBox>> _edges = [];
@@ -306,7 +289,8 @@ public sealed partial class MainWindow : Window
     /// <summary>Development aid: glides the light to a place in the window, as a pointer would.</summary>
     private async Task DevGuidesAsync()
     {
-        AppRuntime.Current.Settings.PointerGuides = true;
+        if (Environment.GetEnvironmentVariable("FILEMIND_DEV_LIGHT") is { Length: > 0 }) (AppRuntime.Current.Settings.PointerGuides, AppRuntime.Current.Settings.GlassHover) = (false, true);
+        else AppRuntime.Current.Settings.PointerGuides = true;
         var parts = (Environment.GetEnvironmentVariable("FILEMIND_DEV_AT") ?? "760,400").Split(',');
         var to = new Windows.Foundation.Point(double.Parse(parts[0]), double.Parse(parts[1]));
         await Task.Delay(4000);
@@ -328,39 +312,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void LeaveLight(object sender, PointerRoutedEventArgs e) => HideLight();
-    private void LightUnloaded(object sender, RoutedEventArgs e) => HideLight();
-
-    private void TrackLight(object sender, PointerRoutedEventArgs e)
-    {
-        if (!_hoverLight) return;
-        var point = e.GetCurrentPoint(Shell);
-        if (point.IsInContact) { HideLight(); return; }
-        var target = e.OriginalSource as DependencyObject;
-        while (target != null && target != Shell &&
-               target is not (Microsoft.UI.Xaml.Controls.Primitives.ButtonBase or NavigationViewItem
-                              or ToggleSwitch or Slider or TextBox or ComboBox
-                              or Grid { Tag: "ViewerSwatch" } or Border { Name: "DetailsCard" }))
-            target = VisualTreeHelper.GetParent(target);
-        if (target is not FrameworkElement control || control == Shell || control is Slider) { HideLight(); return; }
-        if (_litControl != control)
-        {
-            HideLight();
-            _litControl = control;
-            control.PointerExited += LeaveLight;
-            control.Unloaded += LightUnloaded;
-            GlassLight.CornerRadius = control is Control c ? c.CornerRadius : new CornerRadius(7);
-            GlassLight.Opacity = control is Border ? 0.55 : 1;
-        }
-        var local = e.GetCurrentPoint(control).Position;
-        GlassLight.Translation = new System.Numerics.Vector3((float)(point.Position.X - local.X),
-            (float)(point.Position.Y - local.Y), 0);
-        GlassLight.Width = control.ActualWidth;
-        GlassLight.Height = control.ActualHeight;
-        EdgeLight.Center = EdgeLight.GradientOrigin = local;
-        FaceLight.Center = FaceLight.GradientOrigin = local;
-    }
-
     public void ApplyGlass()
     {
         try
@@ -369,12 +320,7 @@ public sealed partial class MainWindow : Window
             byte a(double v) => (byte)(Math.Clamp(v, 0.05, 1) * 255);
             var p = ThemeEngine.Find(st.Theme);
             ThemeEngine.Apply(st, Root);
-            _hoverLight = st.GlassHover;
-            LightCentre.Color = p.Dark ? Windows.UI.Color.FromArgb(185, 255, 255, 255)
-                : Windows.UI.Color.FromArgb(145, 54, 70, 104);
-            FaceCentre.Color = p.Dark ? Windows.UI.Color.FromArgb(33, 255, 255, 255)
-                : Windows.UI.Color.FromArgb(25, 50, 70, 110);
-            HideLight();
+            HideGuides();
             Pages.LibraryPage.Current?.ApplySurface();
             (ContentFrame.Content as Pages.ViewerPage)?.ApplySurface();
             App.Launcher?.ApplyTheme();
@@ -490,7 +436,7 @@ public sealed partial class MainWindow : Window
 
     private void Show(Place place)
     {
-        HideLight(); HideGuides();
+        HideGuides();
         AutoScroll.Stop();
         FrameWatch.Mark(place.Page);
         switch (place.Page)
@@ -926,7 +872,7 @@ public sealed partial class MainWindow : Window
                 item.RightTapped += (_, e) =>
                 {
                     e.Handled = true;
-                    var menu = new MenuFlyout();
+                    var menu = Pages.Ui.Inside(new MenuFlyout());
                     foreach (var path in AppRuntime.Current.Settings.PinnedFolders)
                     {
                         var entry = new MenuFlyoutItem { Text = path };
@@ -993,6 +939,11 @@ public sealed partial class MainWindow : Window
             {
                 _devPageDone = true;
                 _ = Pages.LibraryPage.Current?.DevTimelineAsync(dev);
+            }
+            else if (!_devPageDone && dev is "menu-layout" or "menu-sort" or "menu-filters" or "menu-project")
+            {
+                _devPageDone = true;
+                _ = Pages.LibraryPage.Current?.DevOpenAsync(dev);
             }
             else if (!_devPageDone && dev == "guides")
             {

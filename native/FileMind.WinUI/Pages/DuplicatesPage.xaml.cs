@@ -204,7 +204,7 @@ public sealed partial class DuplicatesPage : Page
         ToolTipService.SetToolTip(tile, f.Path);
         tile.Tapped += (_, _) => Toggle(f.Id);
         tile.DoubleTapped += (_, _) => Open(f.Path);
-        var menu = new MenuFlyout();
+        var menu = new MenuFlyout().Inside();
         void Item(string text, Action a) { var m = new MenuFlyoutItem { Text = text }; m.Click += (_, _) => a(); menu.Items.Add(m); }
         Item("Open", () => Open(f.Path));
         Item("Show in folder", () => Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{f.Path}\"") { UseShellExecute = false }));

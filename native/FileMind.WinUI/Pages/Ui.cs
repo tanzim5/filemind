@@ -29,6 +29,29 @@ internal static class Ui
         return new SolidColorBrush(Windows.UI.Color.FromArgb(Convert.ToByte(hex[..2], 16), Convert.ToByte(hex[2..4], 16), Convert.ToByte(hex[4..6], 16), Convert.ToByte(hex[6..8], 16)));
     }
 
+    /// <summary>A menu or panel that stays inside the window. Windows otherwise lets it open past the edge, over the desktop.</summary>
+    public static T Inside<T>(this T flyout) where T : Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase
+    {
+        flyout.ShouldConstrainToRootBounds = true;
+        if (flyout is Microsoft.UI.Xaml.Controls.MenuFlyout menu)
+        {
+            menu.MenuFlyoutPresenterStyle = Solid(typeof(Microsoft.UI.Xaml.Controls.MenuFlyoutPresenter), 0);
+            // Submenus take their looks from the application, not from the menu they belong to.
+            menu.Opening += (_, _) => Application.Current.Resources["MenuFlyoutPresenterBackground"] = Brush("MenuBrush");
+        }
+        else if (flyout is Microsoft.UI.Xaml.Controls.Flyout panel) panel.FlyoutPresenterStyle = Solid(typeof(Microsoft.UI.Xaml.Controls.FlyoutPresenter), 420);
+        return flyout;
+    }
+
+    private static Style Solid(Type presenter, double width)
+    {
+        var s = new Style(presenter);
+        s.Setters.Add(new Setter(Microsoft.UI.Xaml.Controls.Control.BackgroundProperty, Brush("MenuBrush")));
+        s.Setters.Add(new Setter(Microsoft.UI.Xaml.Controls.Control.CornerRadiusProperty, new CornerRadius(8)));
+        if (width > 0) s.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, width));
+        return s;
+    }
+
     /// <summary>Applies the surface style to a floating pill: fully rounded and with an inner top highlight in liquid glass,
     /// the usual radius 8 in frosted glass. The first call wraps the pill's content so the highlight can sit behind it.</summary>
     public static void Surface(Microsoft.UI.Xaml.Controls.Border b, double pillRadius)
@@ -41,6 +64,13 @@ internal static class Ui
             g = new Microsoft.UI.Xaml.Controls.Grid { Tag = "sheen" };
             g.Children.Add(new Microsoft.UI.Xaml.Controls.Border { IsHitTestVisible = false, Margin = new Thickness(1), Background = Brush("LiquidSheenBrush") });
             g.Children.Add(new Microsoft.UI.Xaml.Controls.Border { IsHitTestVisible = false, Margin = new Thickness(-1), BorderThickness = new Thickness(1), BorderBrush = Brush("LiquidEdgeBrush") });
+            // The room around the content moves inwards with it, or the highlight would draw a second, smaller box inside the first.
+            if (child is Microsoft.UI.Xaml.FrameworkElement inner)
+            {
+                var (m, p) = (inner.Margin, b.Padding);
+                inner.Margin = new Thickness(m.Left + p.Left, m.Top + p.Top, m.Right + p.Right, m.Bottom + p.Bottom);
+                b.Padding = default;
+            }
             if (child is not null) g.Children.Add(child);
             b.Child = g;
         }

@@ -14,8 +14,13 @@ from .db import DATA_DIR
 
 SEQ_EXT = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".exr", ".dpx", ".tga", ".bmp", ".webp"}
 FFMPEG_ONLY = {".exr", ".dpx"}                    # formats PIL cannot read: ffmpeg makes their thumbnails and frames
-MIN_FRAMES = 24                                   # fewer than this is a handful of pictures, not an animation
-MIN_DENSITY = 0.8                                 # at least this share of the numbers between first and last must exist
+SURE_FRAMES = 24                                  # this many evenly numbered frames are an animation, whatever they show
+MIN_FRAMES = 12                                   # from here on they are one if neighbouring frames also look alike
+MIN_DENSITY = 0.8                                 # at least this share of the expected frames between first and last must exist
+MAX_STEP = 25                                     # a preview render may skip frames: every 2nd, every 10th, 24 frames down to 10
+# Mean difference (0..1) between neighbouring frames, seen as tiny pictures. In a real library (17,000 files) animations sat
+# below 0.053 and folders of numbered stills above 0.06. A plain "1, 2, 3" is less of a hint than "0001", so it has to be closer.
+LOOK_ALIKE, LOOK_ALIKE_PLAIN = 0.055, 0.035
 DEFAULT_FPS = 24.0
 PROXY_DIR = DATA_DIR / "proxies"
 _mov_lock = threading.Lock()
@@ -95,8 +100,9 @@ def build_mov_preview(path: Path, fid: int = 0) -> Path:
             _mov_lock.release()
 
 
-_NUM = re.compile(r"^(?P<prefix>.*?)(?P<sep>[._\- ]?)(?P<num>\d{3,8})$")
+_NUM = re.compile(r"^(?P<prefix>.*?)(?P<sep>[._\- ]?)(?P<num>\d{1,8})$")
 _NOT_SEQUENCES = ("camera", "screenshot", "whatsapp")      # IMG_0001.jpg, Screenshot 0001.png...: photos, not frames
+_PAGES = re.compile(r"(?i)(^|[^a-z])(pages?|scans?|slides?|sheets?|panels?|pg)$")      # page-001.jpg: read, not played
 
 
 def frame_name(info: dict, n: int) -> str:
@@ -122,10 +128,10 @@ def detect(filenames) -> list[dict]:
         buckets.setdefault((m["prefix"], m["sep"], ext), {})[int(m["num"])] = m["num"]
     found = []
     for (prefix, sep, ext), nums in buckets.items():
-        if len(nums) < MIN_FRAMES:
+        if len(nums) < MIN_FRAMES or _PAGES.search(prefix):
             continue
         widths = {len(t) for t in nums.values()}
-        padded = any(t.startswith("0") for t in nums.values())
+        padded = any(len(t) > 1 and t.startswith("0") for t in nums.values())
         if padded and len(widths) != 1:
             continue                                   # mixed zero padding: not one numbering
         pad = widths.pop() if len(widths) == 1 else 0  # one width (0001.., or 1000..1200) is kept; 998..1002 is plain numbers
@@ -134,14 +140,61 @@ def detect(filenames) -> list[dict]:
         if len(have) < MIN_FRAMES:
             continue
         first, last = have[0], have[-1]
-        if len(have) / (last - first + 1) < MIN_DENSITY:
+        step = _step(have)
+        if step is None:
             continue
         if names.source_of(frame_name(info, first)) in _NOT_SEQUENCES:
             continue
         gaps = set(range(first, last + 1)) - set(have)
-        info.update(first=first, last=last, count=len(have), missing=sorted(gaps), missing_count=len(gaps))
+        # A render that skips frames on purpose misses nothing: only every frame of an ordinary one can be "missing".
+        info.update(first=first, last=last, count=len(have), missing=sorted(gaps), missing_count=len(gaps) if step == 1 else 0)
+        if step > 1:
+            info["step"] = step
+        # Plain counting (1, 2, 3), skipped frames and short runs are also how unrelated pictures get numbered, so those have to look the part.
+        if len(have) < SURE_FRAMES or step > 1 or not pad or pad < 3:
+            info["check"] = LOOK_ALIKE if pad >= 3 else LOOK_ALIKE_PLAIN
         found.append(info)
     return found
+
+
+def _step(have: list[int]) -> float | None:
+    """How far apart the frames are: 1 for every frame, 2.4 when 24 frames a second were rendered as 10. None if the numbers
+    jump about, which is what a folder of unrelated numbered pictures looks like."""
+    span = have[-1] - have[0]
+    if len(have) / (span + 1) >= MIN_DENSITY:
+        return 1
+    jumps = sorted(b - a for a, b in zip(have, have[1:]))
+    usual = jumps[len(jumps) // 2]
+    if usual < 2 or usual > MAX_STEP:
+        return None
+    even = [j for j in jumps if abs(j - usual) <= 1]              # 2, 3, 2, 3... is an even step of two and a half
+    if len(even) / len(jumps) < 0.9:
+        return None
+    return round(sum(even) / len(even), 3)
+
+
+def _look_alike(frames: list[str], limit: float) -> bool:
+    """Neighbouring frames of an animation are nearly the same picture. Four places along the way are compared."""
+    from PIL import Image
+    import numpy as np
+
+    def tiny(path):
+        with Image.open(path) as im:
+            im.draft("RGB", (128, 128))                            # a JPEG is read at a fraction of its size
+            if im.mode in ("RGBA", "LA", "P"):                     # see-through parts keep colours nobody sees
+                im = im.convert("RGBA")
+                flat = Image.new("RGBA", im.size, (0, 0, 0, 255))
+                flat.alpha_composite(im)
+                im = flat
+            return np.asarray(im.convert("RGB").resize((32, 32), Image.BILINEAR), np.float32) / 255
+
+    last = len(frames) - 2
+    spots = sorted({0, last // 3, 2 * last // 3, last})
+    away = sorted(float(np.abs(tiny(frames[i]) - tiny(frames[i + 1])).mean()) for i in spots)
+    return away[len(away) // 2] <= limit                      # the middle one, so that a single cut doesn't decide
+
+
+_unlike: set = set()          # numbered pictures that turned out not to be one animation, so they aren't opened again and again
 
 
 def frame_paths(info: dict) -> list[str]:
@@ -150,8 +203,9 @@ def frame_paths(info: dict) -> list[str]:
     return [os.path.join(info["dir"], frame_name(info, n)) for n in range(info["first"], info["last"] + 1) if n not in skip]
 
 
-def verify(info: dict) -> bool:
-    """Three sample frames must share one size, or this is a folder of unrelated numbered pictures."""
+def verify(info: dict, known: bool = False) -> bool:
+    """Three sample frames must share one size, or this is a folder of unrelated numbered pictures. Where the numbers alone
+    don't settle it the pictures have to look alike too, unless this is a sequence already <known>."""
     frames = frame_paths(info)
     if info["ext"].lower() in FFMPEG_ONLY or len(frames) < 3:
         return True
@@ -161,16 +215,58 @@ def verify(info: dict) -> bool:
         for f in (frames[0], frames[len(frames) // 2], frames[-1]):
             with Image.open(f) as im:
                 sizes.add(im.size)
-        return len(sizes) == 1
+        if len(sizes) != 1:
+            return False
+        if not info.get("check") or known:
+            return True
+        key = (info["dir"], info["prefix"], info["ext"], info["count"], info["last"])
+        if key in _unlike:
+            return False
+        if _look_alike(frames, info["check"]):
+            return True
+        _unlike.add(key)
+        return False
     except Exception:
         return False
+
+
+def same_numbering(a: dict | None, b: dict) -> bool:
+    """The same sequence, perhaps with more frames than before."""
+    return bool(a) and all(a.get(k) == b.get(k) for k in ("prefix", "sep", "ext", "first"))
+
+
+def exr_layer(frame: str) -> list[str]:
+    """What ffmpeg needs to know to read an EXR. Blender names its layers ("ViewLayer.Combined.R"), and ffmpeg only
+    looks for plain R, G and B unless it is told the name. Such a file holds linear light, so it is brightened for a screen."""
+    if os.path.splitext(frame)[1].lower() != ".exr":
+        return []
+    try:
+        with open(frame, "rb") as f:
+            head = f.read(65536)
+        at = head.index(b"channels\0chlist\0") + 16
+        size = int.from_bytes(head[at:at + 4], "little")
+        chans, at, end = [], at + 4, min(at + 4 + size, len(head))
+        while at < end and head[at]:
+            stop = head.index(b"\0", at, end)
+            chans.append(head[at:stop].decode("utf-8", "replace"))
+            at = stop + 17                            # the name, its end, then type, linear and sampling
+    except (OSError, ValueError):
+        return []
+    if "R" in chans:
+        return []
+    layers = [c[:-2] for c in chans if c.endswith(".R") and c[:-2] + ".G" in chans and c[:-2] + ".B" in chans]
+    if not layers:
+        return []
+    best = next((name for name in layers if name.split(".")[-1] == "Combined"), layers[0])
+    return ["-layer", best, "-apply_trc", "iec61966_2_1"]
 
 
 def to_jpg(frame: str, out: Path, height: int = 448) -> bool:
     """One frame as a small jpg. PIL for ordinary pictures, ffmpeg for EXR and DPX."""
     try:
         if os.path.splitext(frame)[1].lower() in FFMPEG_ONLY:
-            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", frame, "-frames:v", "1", "-vf", f"scale=-2:{height}", str(out)],
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *exr_layer(frame), "-i", frame, "-frames:v", "1",
+                            "-vf", f"scale=-2:{height}", str(out)],
                            capture_output=True, timeout=60)
             return out.exists()
         from PIL import Image
@@ -194,7 +290,19 @@ def make_thumb(info: dict, out: Path) -> str | None:
     """The middle frame is the thumbnail. Replaces an older one: the frames may have changed."""
     out.unlink(missing_ok=True)
     mid = sample(info, 1)
-    return out.name if mid and to_jpg(mid[0], out, 480) else None
+    if not mid or not to_jpg(mid[0], out, 480):
+        return None
+    # Only the first layer of a layered render can be read, and it may be empty. Better no tile than a black one.
+    if exr_layer(mid[0]) and _black(out) and not any(to_jpg(f, out, 480) and not _black(out) for f in sample(info, 5)):
+        out.unlink(missing_ok=True)
+        return None
+    return out.name
+
+
+def _black(picture: Path) -> bool:
+    from PIL import Image
+    with Image.open(picture) as im:
+        return im.convert("L").getextrema()[1] < 16
 
 
 def sample_jpgs(info: dict, k: int, tmp_dir: Path) -> list[str]:
@@ -260,7 +368,8 @@ def build_proxy(info: dict, fps: float | None = None) -> Path:
         tmp = out.with_suffix(".part.mp4")
         try:
             run = subprocess.run(
-                ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(listing),
+                ["ffmpeg", "-y", "-loglevel", "error", *exr_layer(os.path.join(info["dir"], frame_name(info, have[0]))),
+                 "-f", "concat", "-safe", "0", "-i", str(listing),
                  "-vf", "scale=-2:'min(720,ih)':flags=bicubic,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
                  "-r", f"{fps:g}", "-movflags", "+faststart", str(tmp)],
                 capture_output=True, text=True, timeout=1800)

@@ -18,11 +18,11 @@ def _mj(n: str) -> bool:
 
 
 RULES = [
-    ("huggingface", "Hugging Face", "#e9a800", lambda n: n.startswith(("hf_", "huggingface", "hugging_face", "hugging-face"))),
+    ("huggingface", "Hugging Face", "#e9a800", lambda n: n.startswith(("huggingface", "hugging_face", "hugging-face"))),
     ("chatgpt", "ChatGPT", "#10a37f", lambda n: n.startswith("chatgpt image") or n.startswith("chatgpt")),
     ("nanobanana", "Nano Banana / Gemini", "#f2b705", lambda n: bool(re.search(r"nano[ _-]?banana|gemini_generated|^gemini", n))),
     ("flow", "Google Flow / Veo", "#4285f4", lambda n: bool(re.match(r"^(flow|whisk|veo)[ _\-]", n)) or "google flow" in n),
-    ("higgsfield", "Higgsfield", "#e5484d", lambda n: n.startswith("higgsfield")),
+    ("higgsfield", "Higgsfield", "#e5484d", lambda n: n.startswith(("hf_", "higgsfield"))),
     ("dreamina", "Dreamina", "#00b4d8", lambda n: n.startswith("dreamina")),
     ("seedance", "Seedance", "#ff7a45", lambda n: n.startswith("seedance") or "seedance" in n[:20]),
     ("comfyui", "ComfyUI", "#46a876", lambda n: n.startswith("comfyui")),
@@ -48,7 +48,7 @@ RULES = [
 ORIGINS = [
     ("/screenshots/", "screenshot"), ("/screenshot/", "screenshot"), ("/screen captures/", "screenshot"), ("/snipping tool/", "screenshot"),
     ("/screen recordings/", "screenrec"), ("/captures/", "screenrec"),
-    ("/whatsapp/", "whatsapp"), ("/dcim/", "camera"), ("/camera roll/", "camera"),
+    ("/higgsfield/", "higgsfield"), ("/whatsapp/", "whatsapp"), ("/dcim/", "camera"), ("/camera roll/", "camera"),
     ("/content.outlook/", "attachments"), ("/inetcache/", "attachments"), ("/attachments/", "attachments"), ("/attachment/", "attachments"),
     ("/telegram desktop/", "attachments"), ("/discord/", "attachments"), ("/downloads/", "downloads"),
 ]
@@ -125,7 +125,7 @@ def parse(name: str) -> dict:
             m = re.search(r"(\w{3})\w* (\d{1,2}), (\d{4}), (\d{2})_(\d{2})", stem)
             if m and m.group(1).lower() in _MONTHS:
                 out["date"] = f"{m.group(3)}-{_MONTHS[m.group(1).lower()]:02d}-{int(m.group(2)):02d} {m.group(4)}:{m.group(5)}"
-        elif src == "huggingface":
+        elif src == "higgsfield":                                   # downloads are named hf_<date>_<time>_<id>
             m = re.match(r"hf_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})", n)
             if m:
                 out["date"] = f"{m.group(1)}-{m.group(2)}-{m.group(3)} {m.group(4)}:{m.group(5)}"

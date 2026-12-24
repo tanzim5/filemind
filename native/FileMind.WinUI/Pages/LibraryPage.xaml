@@ -309,25 +309,26 @@
         <Button x:Name="SortBtn" Style="{StaticResource BoxButton}" Padding="10,0" ToolTipService.ToolTip="Sort" AutomationProperties.Name="Sort">
           <StackPanel Orientation="Horizontal" Spacing="7"><local:LineIcon Kind="sort" Size="14"/><TextBlock x:Name="SortText" Text="Newest" FontSize="12.5"/></StackPanel>
           <Button.Flyout>
-            <MenuFlyout>
-              <MenuFlyoutItem Text="Newest first" Tag="mtime" Click="Sort_Click"/>
-              <MenuFlyoutItem Text="Name A–Z" Tag="name" Click="Sort_Click"/>
-              <MenuFlyoutItem Text="Largest first" Tag="size" Click="Sort_Click"/>
-              <MenuFlyoutItem Text="By colour (rainbow)" Tag="color" Click="Sort_Click"/>
-              <MenuFlyoutItem Text="By colour label" Tag="label" Click="Sort_Click"/>
+            <MenuFlyout x:Name="SortMenu" Placement="BottomEdgeAlignedRight" ShouldConstrainToRootBounds="True" Opening="ToolbarMenu_Opening">
+              <RadioMenuFlyoutItem Text="Newest first" Tag="mtime" GroupName="sort" Click="Sort_Click"/>
+              <RadioMenuFlyoutItem Text="Name A–Z" Tag="name" GroupName="sort" Click="Sort_Click"/>
+              <RadioMenuFlyoutItem Text="Largest first" Tag="size" GroupName="sort" Click="Sort_Click"/>
+              <RadioMenuFlyoutItem Text="By colour (rainbow)" Tag="color" GroupName="sort" Click="Sort_Click"/>
+              <RadioMenuFlyoutItem Text="By colour label" Tag="label" GroupName="sort" Click="Sort_Click"/>
             </MenuFlyout>
           </Button.Flyout>
         </Button>
-        <Button Style="{StaticResource BoxButton}" ToolTipService.ToolTip="Layout" AutomationProperties.Name="Layout">
+        <Button x:Name="LayoutBtn" Style="{StaticResource BoxButton}" ToolTipService.ToolTip="Layout" AutomationProperties.Name="Layout">
           <local:LineIcon x:Name="LayoutIcon" Kind="grid" Size="15"/>
           <Button.Flyout>
-            <MenuFlyout>
-              <MenuFlyoutItem Text="Masonry · original shapes" Tag="masonry" Click="Layout_Click"/>
-              <MenuFlyoutItem Text="Rows · edge-to-edge gallery" Tag="rows" Click="Layout_Click"/>
-              <MenuFlyoutItem Text="Contact sheet · see more at once" Tag="contact" Click="Layout_Click"/>
-              <MenuFlyoutItem Text="Compact spacing" Tag="compact" Click="Density_Click"/>
-              <MenuFlyoutItem Text="Comfortable spacing" Tag="comfortable" Click="Density_Click"/>
-              <MenuFlyoutItem Text="Storyboard · wide frames" Tag="story" Click="Layout_Click"/>
+            <MenuFlyout x:Name="LayoutMenu" Placement="BottomEdgeAlignedRight" ShouldConstrainToRootBounds="True" Opening="ToolbarMenu_Opening">
+              <RadioMenuFlyoutItem Text="Masonry · original shapes" Tag="masonry" GroupName="layout" Click="Layout_Click"/>
+              <RadioMenuFlyoutItem Text="Rows · edge-to-edge gallery" Tag="rows" GroupName="layout" Click="Layout_Click"/>
+              <RadioMenuFlyoutItem Text="Contact sheet · see more at once" Tag="contact" GroupName="layout" Click="Layout_Click"/>
+              <RadioMenuFlyoutItem Text="Storyboard · wide frames" Tag="story" GroupName="layout" Click="Layout_Click"/>
+              <MenuFlyoutSeparator/>
+              <RadioMenuFlyoutItem Text="Compact spacing" Tag="compact" GroupName="spacing" Click="Density_Click"/>
+              <RadioMenuFlyoutItem Text="Comfortable spacing" Tag="comfortable" GroupName="spacing" Click="Density_Click"/>
             </MenuFlyout>
           </Button.Flyout>
         </Button>
@@ -343,7 +344,10 @@
       <Grid ColumnSpacing="14" MinHeight="36">
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <TextBlock x:Name="PageTitle" Text="Library" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,0,1" MaxWidth="260" TextTrimming="CharacterEllipsis"/>
-        <TextBlock x:Name="Summary" Grid.Column="1" Style="{StaticResource SecondaryText}" FontSize="12.5" VerticalAlignment="Center" Margin="0,2,0,0"/>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <TextBlock x:Name="Summary" Style="{StaticResource SecondaryText}" FontSize="12.5" VerticalAlignment="Center" Margin="0,2,0,0"/>
+          <Button x:Name="HiddenNote" Visibility="Collapsed" Style="{StaticResource GlassButton}" FontSize="11.5" Padding="8,0" Height="22" CornerRadius="5" VerticalAlignment="Center" Click="HiddenNote_Click"/>
+        </StackPanel>
         <local:WrapPanel x:Name="ActiveChips" Grid.Column="2" Spacing="4" VerticalAlignment="Center" Margin="0,5"/>
         <StackPanel x:Name="IndexStrip" Grid.Column="3" Visibility="Collapsed" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
           <TextBlock x:Name="IndexText" FontSize="12" VerticalAlignment="Center" Foreground="{StaticResource GlassTextSecondaryBrush}"/>

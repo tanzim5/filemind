@@ -116,7 +116,7 @@ public sealed partial class FoldersPage : Page
     {
         if (sender is not FrameworkElement { DataContext: FolderCard card } row) return;
         e.Handled = true;
-        var menu = new MenuFlyout();
+        var menu = new MenuFlyout().Inside();
         var toggle = new MenuFlyoutItem { Text = card.Pinned ? "Unpin folder" : "Pin folder" };
         toggle.Click += (_, _) =>
         {

@@ -170,6 +170,7 @@ public sealed class FileQuery
         if (Project is not null) body["project"] = Project;
         if (Color is not null) body["color"] = Color;
         if (Source is not null) body["source"] = Source;
+        if (Discover is not null) body["discover"] = Discover;
         if (Tag is not null) body["tag"] = Tag;
         if (Label is not null) body["label"] = Label;
         var f = DetailFilters();

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from app import db, indexer, main, transcribe, understand, workspace
+from app import db, hide, indexer, main, transcribe, understand, workspace
 
 
 class LocalWorkspace(unittest.TestCase):
@@ -20,7 +20,7 @@ class LocalWorkspace(unittest.TestCase):
         for mod, key, value in ((db, "conn", lambda: self.c), (indexer, "conn", lambda: self.c),
                                 (db, "DATA_DIR", self.root), (indexer, "_prefs", {}),
                                 (indexer, "_prefs_path", self.root / "pref.json"),
-                                (indexer, "_cache", {}), (main, "_min_side", lambda: (0, "short"))):
+                                (indexer, "_cache", {}), (hide, "sql", lambda: "")):
             p = patch.object(mod, key, value)
             p.start()
             self.addCleanup(p.stop)

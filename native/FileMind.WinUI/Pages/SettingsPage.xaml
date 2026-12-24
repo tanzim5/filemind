@@ -42,14 +42,17 @@
                       StepFrequency="5" Foreground="{StaticResource AccentBrush}" ValueChanged="Glass_Changed"/>
             </StackPanel>
               <Grid>
-                <TextBlock Text="Pointer light" VerticalAlignment="Center"/>
-                <ToggleSwitch x:Name="HoverSwitch" HorizontalAlignment="Right" AutomationProperties.Name="Hover highlight"
+                <StackPanel VerticalAlignment="Center">
+                  <TextBlock Text="Pointer light"/>
+                  <TextBlock Text="Edges near the pointer light up" Style="{StaticResource SecondaryText}"/>
+                </StackPanel>
+                <ToggleSwitch x:Name="HoverSwitch" HorizontalAlignment="Right" AutomationProperties.Name="Pointer light"
                               OnContent="" OffContent="" Toggled="HoverSwitch_Toggled"/>
               </Grid>
               <Grid>
                 <StackPanel VerticalAlignment="Center">
                   <TextBlock Text="Guide lines"/>
-                  <TextBlock Text="Edges light up around the pointer" Style="{StaticResource SecondaryText}"/>
+                  <TextBlock Text="Adds corner handles, lines and sizes" Style="{StaticResource SecondaryText}"/>
                 </StackPanel>
                 <ToggleSwitch x:Name="GuidesSwitch" HorizontalAlignment="Right" AutomationProperties.Name="Guide lines"
                               OnContent="" OffContent="" Toggled="Guides_Toggled"/>
@@ -99,17 +102,7 @@
               <StackPanel Spacing="2"><TextBlock Text="Show file names"/><TextBlock Text="Under every tile." Style="{StaticResource Helper}"/></StackPanel>
               <ToggleSwitch x:Name="NamesSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Names_Toggled"/>
             </Grid>
-            <Grid ColumnSpacing="12">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Hide small pictures and clips"/><TextBlock Text="Anything smaller than this is left out of every view and search. Nothing is deleted, and turning it off brings everything back." Style="{StaticResource Helper}" TextWrapping="Wrap"/></StackPanel>
-              <ComboBox x:Name="MinSideBox" Grid.Column="1" Width="120" VerticalAlignment="Center" SelectionChanged="MinSide_Changed">
-                <ComboBoxItem Content="Show all" Tag="0"/><ComboBoxItem Content="256 px" Tag="256"/><ComboBoxItem Content="300 px" Tag="300"/><ComboBoxItem Content="512 px" Tag="512"/>
-                <ComboBoxItem Content="720 px" Tag="720"/><ComboBoxItem Content="1080 px" Tag="1080"/>
-              </ComboBox>
-              <ComboBox x:Name="MinSideModeBox" Grid.Column="2" Width="130" VerticalAlignment="Center" SelectionChanged="MinSide_Changed">
-                <ComboBoxItem Content="Shorter side" Tag="short"/><ComboBoxItem Content="Longer side" Tag="long"/>
-              </ComboBox>
-            </Grid>
+            <local:HidePanel/>
           </StackPanel>
         </Border>
 

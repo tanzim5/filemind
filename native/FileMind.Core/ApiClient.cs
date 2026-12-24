@@ -120,6 +120,24 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
     {
         try { using var r = await _http.PostAsJsonAsync("/api/prefs", new { min_side = pixels, min_side_mode = mode }); } catch (Exception) { }
     }
+    public Task<HideRules> GetHideRulesAsync(CancellationToken ct = default) => GetAsync<HideRules>("/api/prefs", ct);
+    /// <summary>Changes what the gallery hides. Only what is given changes; nothing is ever deleted.</summary>
+    public Task SetHideRulesAsync(bool? textures = null, IEnumerable<string>? types = null, bool? showHidden = null, CancellationToken ct = default)
+    {
+        var body = new Dictionary<string, object?>();
+        if (textures is { } t) body["textures"] = t;
+        if (types is not null) body["types"] = types.ToArray();
+        if (showHidden is { } s) body["show_hidden"] = s;
+        return PostAsync<JsonElement>("/api/prefs", body, ct);
+    }
+    /// <summary>Renames a found project ("" gives it its own name back) or stops showing it.</summary>
+    public Task SetFoundProjectAsync(string key, string? name = null, bool? hidden = null, CancellationToken ct = default)
+    {
+        var body = new Dictionary<string, object?> { ["key"] = key };
+        if (name is not null) body["name"] = name;
+        if (hidden is { } h) body["hidden"] = h;
+        return PostAsync<JsonElement>("/api/discover/project", body, ct);
+    }
     public Task<TagList> GetTagsAsync(CancellationToken ct = default) => GetAsync<TagList>("/api/tags", ct);
     public Task<TagList> TagFilesAsync(IEnumerable<int> ids, IEnumerable<string>? add, IEnumerable<string>? remove, CancellationToken ct = default) =>
         PostAsync<TagList>("/api/tags", new { ids = ids.ToList(), add = add?.ToList() ?? [], remove = remove?.ToList() ?? [] }, ct);
