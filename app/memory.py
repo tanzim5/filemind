@@ -6,9 +6,14 @@ that are needed after all come straight back, so the next search is about 40 ms 
 import gc
 import os
 import threading
+import time
+
+IDLE_SECONDS = 45.0
 
 _lock = threading.Lock()
 _timer: threading.Timer | None = None
+_watching = False
+_last_used = 0.0
 
 
 def trim() -> bool:
@@ -34,3 +39,28 @@ def trim_soon(seconds: float = 8.0) -> None:
         _timer = threading.Timer(seconds, trim)
         _timer.daemon = True
         _timer.start()
+
+
+def used() -> None:
+    """A request did some work. Once nothing has for a while, what it touched is let go of. Costs one clock reading."""
+    global _last_used, _watching
+    _last_used = time.monotonic()
+    if not _watching:
+        _watching = True
+        _look_in(IDLE_SECONDS)
+
+
+def _look_in(seconds: float) -> None:
+    t = threading.Timer(seconds, _look)
+    t.daemon = True
+    t.start()
+
+
+def _look() -> None:
+    global _watching
+    left = IDLE_SECONDS - (time.monotonic() - _last_used)
+    if left > IDLE_SECONDS * 0.05:
+        _look_in(left)
+        return
+    _watching = False
+    trim()

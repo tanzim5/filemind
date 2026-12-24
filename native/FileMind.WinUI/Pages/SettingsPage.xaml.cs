@@ -529,7 +529,7 @@ public sealed partial class SettingsPage : Page
     private async Task FillAsync()
     {
         var rt = AppRuntime.Current;
-        var gpu = rt.Gpu;
+        var gpu = await Task.Run(() => rt.Gpu);
         string? device = null;
         try { device = (await rt.Api!.GetModelAsync()).Device; } catch (Exception) { }
 

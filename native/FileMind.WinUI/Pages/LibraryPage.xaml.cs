@@ -337,7 +337,7 @@ public sealed partial class LibraryPage : Page
         TileRepeater.ItemsSource = Layout.Items = _tiles;
         Layout.Target = Settings.TileSize; Layout.Gap = Settings.TileGap;
         Layout.Mode = ParseMode(Settings.Layout);
-        _timer.Tick += async (_, _) => await PollAsync();
+        _timer.Tick += async (_, _) => { if (App.Window is not { Resting: true }) await PollAsync(); };
         _goneTimer.Tick += async (_, _) => await HideGoneAsync();
         _forgetTimer.Tick += async (_, _) => await ForgetGoneAsync();
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); Toast.IsOpen = false; };
@@ -430,9 +430,15 @@ public sealed partial class LibraryPage : Page
         if (_ready) return;
         _timer.Start();
         _ready = true;
-        await RefreshFacetsAsync();
-        await ApplyWantedAsync(true);
+        if (!_fromSnapshot) { await RefreshFacetsAsync(); await ApplyWantedAsync(true); return; }
+        // The pictures are already up. The live page and the sidebar's counts are fetched side by side.
+        await Task.WhenAll(RefreshFacetsAsync(), ApplyWantedAsync(true));
+        UpdateTitle();
+        if (_tiles.Count > 0) SaveSnapshot(_tiles.Take(LibrarySnapshot.MaxItems).Select(t => t.Item).ToList());
     }
+
+    /// <summary>The window is back on screen: catch up at once instead of at the next status check.</summary>
+    public void Wake() { if (_ready && IsLoaded) _ = PollAsync(); }
 
     private Task _snapshotWrite = Task.CompletedTask;
     private void SaveSnapshot(List<FileItem> items)

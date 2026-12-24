@@ -13,7 +13,6 @@ import threading
 import time
 
 import numpy as np
-import requests
 
 from . import transcribe
 
@@ -208,6 +207,7 @@ def prepare():
 
     def run():
         try:
+            import requests     # only for this download
             with requests.Session() as session:
                 session.headers["User-Agent"] = "FileMind"
                 for repo, folder in ((REPO, MODEL_DIR),):

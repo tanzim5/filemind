@@ -12,7 +12,6 @@ import time
 from collections import Counter
 from functools import lru_cache, wraps
 from pathlib import Path
-from send2trash import send2trash
 
 import numpy as np
 from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile, WebSocket
@@ -331,6 +330,11 @@ def add_root(body: dict = Body(...)):
 
 
 _drop_files = indexer.drop_files
+
+
+def send2trash(paths):
+    from send2trash import send2trash as recycle     # loaded when something is deleted, not at every start
+    recycle(paths)
 
 
 @app.post("/api/reconcile")
@@ -2171,6 +2175,8 @@ class _Guard:
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http" and (code := _refusal(Request(scope))):
             return await JSONResponse({"detail": "Not allowed."}, status_code=code)(scope, receive, send)
+        if scope["type"] == "http" and scope["path"] not in ("/api/status", "/api/health"):     # the app's own idle questions are not use
+            memory.used()
         return await self.app(scope, receive, send)
 
 

@@ -6,7 +6,6 @@ import time
 from functools import lru_cache
 from pathlib import Path
 
-import requests
 
 from . import db, embedder
 
@@ -67,6 +66,7 @@ def _ensure_model(fid):
     missing = [name for name in FILES if not (MODEL_DIR / name).exists()]
     if not missing:
         return
+    import requests     # only for this download
     with requests.Session() as session:
         session.headers["User-Agent"] = "FileMind"
         for index, name in enumerate(missing):

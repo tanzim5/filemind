@@ -8,6 +8,8 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -27,6 +29,7 @@ class IndexCase(unittest.TestCase):
         self.dir = Path(tmp.name)
         self.c = sqlite3.connect(self.dir / "index.db")
         self.c.row_factory = sqlite3.Row
+        self.c.execute("PRAGMA synchronous=OFF")
         self.addCleanup(self.c.close)
         for target in (db, indexer):
             p = patch.object(target, "conn", return_value=self.c); p.start(); self.addCleanup(p.stop)
@@ -73,6 +76,33 @@ class DeletedFilesTests(IndexCase):
         gone = []
         indexer.prune_missing(self.c, [str(self.root / "TRIP_1")], gone)
         self.assertEqual((sorted(gone), self.left()), ([3, 4], [1, 2, 5]))
+
+    def test_many_go_to_the_bin_together(self):
+        files = [self.dir / f"{n}.jpg" for n in range(5)]
+        for n, f in enumerate(files, 11):
+            f.write_bytes(b"x")
+            self.add(n, f)
+        with patch.object(main.db, "conn", return_value=self.c), \
+             patch.object(main, "send2trash", side_effect=lambda paths: [os.remove(p) for p in paths]) as bin_:
+            before = indexer.removal_epoch
+            reply = main.file_actions({"action": "delete", "file_ids": [11, 12, 13, 14]})
+        bin_.assert_called_once()
+        self.assertEqual((reply["ids"], reply["since"], reply["epoch"]), ([11, 12, 13, 14], before, before + 1))
+        self.assertEqual([r[0] for r in self.c.execute("SELECT id FROM files WHERE id>10")], [15])
+
+    def test_a_half_done_delete_forgets_only_what_went(self):
+        files = [self.dir / f"{n}.jpg" for n in range(3)]
+        for n, f in enumerate(files, 11):
+            f.write_bytes(b"x")
+            self.add(n, f)
+
+        def jam(paths):
+            os.remove(paths[0])
+            raise OSError("in use")
+        with patch.object(main.db, "conn", return_value=self.c), patch.object(main, "send2trash", side_effect=jam):
+            with self.assertRaises(main.HTTPException):
+                main.file_actions({"action": "delete", "file_ids": [11, 12, 13]})
+        self.assertEqual([r[0] for r in self.c.execute("SELECT id FROM files WHERE id>10 ORDER BY id")], [12, 13])
 
     def test_the_reply_names_what_went(self):
         self.files[2].unlink()
@@ -183,6 +213,17 @@ class StartTests(unittest.TestCase):
         self.assertEqual(out.stdout.strip(), "fine", out.stderr)
 
     @unittest.skipUnless(os.name == "nt", "Windows only")
+    def test_memory_goes_back_once_nothing_is_asked(self):
+        done = threading.Event()
+        with patch.object(memory, "IDLE_SECONDS", 0.6), patch.object(memory, "_watching", False), patch.object(memory, "trim", done.set):
+            memory.used()
+            self.assertTrue(memory._watching)
+            time.sleep(0.4)
+            memory.used()                                   # still busy: the wait starts again
+            self.assertFalse(done.wait(0.4))
+            self.assertTrue(done.wait(2))
+            self.assertFalse(memory._watching)
+
     def test_memory_can_be_handed_back(self):
         self.assertTrue(memory.trim())
 
