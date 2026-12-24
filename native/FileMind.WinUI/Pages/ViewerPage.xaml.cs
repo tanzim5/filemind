@@ -870,7 +870,11 @@ public sealed partial class ViewerPage : Page
             full = true;
             var whole = new BitmapImage(LocalFiles.UriOf(_item.Path) ?? Api.FileUri(_item.Id));
             var holder = new Image { Source = whole, Opacity = 0, IsHitTestVisible = false, Width = 1, Height = 1 };
-            holder.ImageOpened += (_, _) => { if (_imageScroller == sv) img.Source = whole; frame.Children.Remove(holder); };
+            holder.ImageOpened += (_, _) =>
+            {
+                if (_imageScroller == sv) { img.Source = whole; if (_up is { } was) { _up = (was.Id, whole, true); Release(was.Picture); } }
+                frame.Children.Remove(holder);
+            };
             holder.ImageFailed += (_, _) => frame.Children.Remove(holder);
             frame.Children.Add(holder);
         }
@@ -949,6 +953,7 @@ public sealed partial class ViewerPage : Page
         {
             if (token.IsCancellationRequested) return;
             // Read from the disk first; the engine is asked only for a file Windows won't open by its path.
+            _up = null;
             if (!viaEngine) { viaEngine = true; full = true; App.Log("viewer-disk", null, $"{item.Ext} would not open from the disk; asking the engine"); img.Source = new BitmapImage(Api.FileUri(item.Id)); return; }
             ShowStageMessage("This picture could not be opened.");
         };
@@ -959,6 +964,9 @@ public sealed partial class ViewerPage : Page
         var (picture, whole) = Picture(item);
         full = whole;
         img.Source = picture;
+        var before = _last;
+        _last = _up; _up = (item.Id, picture, whole);
+        if (before is { } b) Release(b.Picture);
         if (picture.PixelWidth > 0) { decoded = true; Reveal(); }      // stepped onto a picture that was already waiting
     }
 
@@ -966,9 +974,20 @@ public sealed partial class ViewerPage : Page
     private readonly Dictionary<int, (BitmapImage Picture, bool Whole, Image Holder)> _ahead = [];
     // Windows only decodes a picture that is part of the page, so the waiting ones sit here, unseen.
     private Grid? _waiting;
+    // On the stage now, and the one before it: stepping back to that one needs no second decode.
+    private (int Id, BitmapImage Picture, bool Whole)? _up, _last;
+
+    /// <summary>Gives a picture's pixels back at once instead of whenever .NET next tidies up. It may still be fading out, so it waits for that.</summary>
+    private async void Release(BitmapImage picture)
+    {
+        await Task.Delay(400);
+        if (_up?.Picture == picture || _last?.Picture == picture || _ahead.Values.Any(a => a.Picture == picture)) return;
+        picture.UriSource = null;
+    }
 
     private (BitmapImage Picture, bool Whole) Picture(FileItem f)
     {
+        if (_last is { } last && last.Id == f.Id) return (last.Picture, last.Whole);
         if (_ahead.Remove(f.Id, out var ready))
         {
             // Let go of it only after the stage has it, so the decoded picture is never dropped in between.
@@ -997,7 +1016,9 @@ public sealed partial class ViewerPage : Page
             foreach (var id in _ahead.Keys.Where(id => wanted.All(f => f.Id != id)).ToList())
             {
                 _waiting?.Children.Remove(_ahead[id].Holder);
+                var old = _ahead[id].Picture;
                 _ahead.Remove(id);
+                Release(old);
             }
             foreach (var f in wanted)
             {
@@ -1017,7 +1038,14 @@ public sealed partial class ViewerPage : Page
         });
     }
 
-    private void DropAhead() { _ahead.Clear(); _waiting?.Children.Clear(); }
+    private void DropAhead()
+    {
+        var old = _ahead.Values.Select(a => a.Picture).ToList();
+        if (_last is { } last) old.Add(last.Picture);
+        if (_up is { } up) old.Add(up.Picture);
+        _ahead.Clear(); _waiting?.Children.Clear(); _up = _last = null;
+        foreach (var p in old) Release(p);
+    }
 
     /// <summary>A numbered image sequence plays as a small preview video, made the first time it is opened.</summary>
     private async Task BuildSequenceAsync()
