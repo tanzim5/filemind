@@ -39,7 +39,7 @@ public sealed class TileLayout : VirtualizingLayout
         }
 
         var view = context.RealizationRect;
-        var pad = Math.Max(view.Height, 600) * 0.6;
+        var pad = Math.Clamp(view.Height * 0.15, 120, 320);
         // Bias the existing realization budget towards the direction of travel.
         var bias = Math.Clamp(view.Y - _previousY, -pad * .5, pad * .5);
         _previousY = view.Y;

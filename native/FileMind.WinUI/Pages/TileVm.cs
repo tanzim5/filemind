@@ -50,8 +50,8 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
     public FileItem Item { get; } = item;
     public string Name => Item.Name;
     public bool HasThumb => Item.HasThumb;
-    private bool IsWord => Item.Ext.Equals(".docx", StringComparison.OrdinalIgnoreCase);
-    public Visibility DocumentVisible => IsWord ? Visibility.Visible : Visibility.Collapsed;
+    public bool IsWord => Item.Ext.Equals(".docx", StringComparison.OrdinalIgnoreCase);
+
     private string? _excerpt;
     public string DocumentText
     {
@@ -73,7 +73,7 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
     }
     public Visibility ThumbVisible => Item.HasThumb && !IsWord ? Visibility.Visible : Visibility.Collapsed;
     public Visibility GlyphVisible => IsWord || Item.HasThumb || Item.Kind == "audio" ? Visibility.Collapsed : Visibility.Visible;
-    public Visibility AudioVisible => Item.Kind == "audio" ? Visibility.Visible : Visibility.Collapsed;
+    public bool IsAudio => Item.Kind == "audio";
     public string IconKind => Item.Kind switch { "audio" => "music", "video" => "video", _ => "file" };
     public Visibility LabelVisible => Item.Label is null ? Visibility.Collapsed : Visibility.Visible;
     private static readonly Dictionary<string, Microsoft.UI.Xaml.Media.SolidColorBrush> Brushes = [];
