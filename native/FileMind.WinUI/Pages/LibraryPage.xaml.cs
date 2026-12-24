@@ -932,7 +932,8 @@ public sealed partial class LibraryPage : Page
         if (ext.Length is > 1 and < 7 && !MediaExt.Contains(ext) && ext.Skip(1).Any(char.IsLetter) && ext.Skip(1).All(char.IsLetterOrDigit)) return;
         bool first;
         lock (_gone) { first = _gone.Count == 0; _gone.Add(path); }
-        if (first) DispatcherQueue.TryEnqueue(_goneTimer.Start);
+        // Not TryEnqueue(_goneTimer.Start): Windows would take the timer itself for the callback, and that ends the app.
+        if (first) DispatcherQueue.TryEnqueue(() => _goneTimer.Start());
     }
 
     private async Task HideGoneAsync()

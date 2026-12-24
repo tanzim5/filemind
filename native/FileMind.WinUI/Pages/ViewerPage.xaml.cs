@@ -949,7 +949,7 @@ public sealed partial class ViewerPage : Page
         {
             if (token.IsCancellationRequested) return;
             // Read from the disk first; the engine is asked only for a file Windows won't open by its path.
-            if (!viaEngine) { viaEngine = true; full = true; img.Source = new BitmapImage(Api.FileUri(item.Id)); return; }
+            if (!viaEngine) { viaEngine = true; full = true; App.Log("viewer-disk", null, $"{item.Ext} would not open from the disk; asking the engine"); img.Source = new BitmapImage(Api.FileUri(item.Id)); return; }
             ShowStageMessage("This picture could not be opened.");
         };
         _pendingImage = sv;
@@ -1045,13 +1045,19 @@ public sealed partial class ViewerPage : Page
         var id = _item.Id;
         _stale = null;
         MediaHost.Children.Clear();
-        MediaHost.Children.Add(new Image { Source = new TileVm(_item, Api).Thumb, Stretch = Stretch.Uniform });
-        MediaHost.Children.Add(new ProgressRing { IsActive = true, Width = 32, Height = 32 });
+        var still = new Image { Source = new TileVm(_item, Api).Thumb, Stretch = Stretch.Uniform, IsHitTestVisible = false };
+        var ring = new ProgressRing { IsActive = false, Width = 32, Height = 32 };
+        MediaHost.Children.Add(still);
+        MediaHost.Children.Add(ring);
         try
         {
-            var made = await Api.PrepareMovAsync(id, ct);
+            var making = Api.PrepareMovAsync(id, ct);
+            // Most are ready in a moment. A spinner only for the ones that aren't.
+            if (await Task.WhenAny(making, Task.Delay(250, ct)) != making && !ct.IsCancellationRequested) ring.IsActive = true;
+            var made = await making;
             if (ct.IsCancellationRequested || _item.Id != id) return;
-            MediaHost.Children.Clear();
+            MediaHost.Children.Remove(ring);
+            _stale = [still];      // stays until the film itself is on screen
             BuildVideo(LocalFiles.UriOf(made), Api.MovUri(id));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
@@ -1108,7 +1114,7 @@ public sealed partial class ViewerPage : Page
             DispatcherQueue.TryEnqueue(() =>
             {
                 if (_player != player) return;
-                if (local is not null) { local = null; player.Source = MediaSource.CreateFromUri(viaEngine); return; }
+                if (local is not null) { local = null; App.Log("viewer-disk", null, $"{_item.Ext} would not open from the disk ({reason}); asking the engine"); player.Source = MediaSource.CreateFromUri(viaEngine); return; }
                 App.Log("viewer-video", null, reason);
                 Teardown();
                 ShowStageMessage("This video could not be played. Try Open to use another app.");
@@ -1156,7 +1162,7 @@ public sealed partial class ViewerPage : Page
         _settingPosition = true;
         try { SeekSlider.Value = 0; } finally { _settingPosition = false; }
         NowText.Text = TotalText.Text = "0:00";
-        _duration = 0; _playedBars = 0; _shownSecond = 0; _shownLength = 0; _overBar = -1;
+        _duration = 0; _playedBars = 0; _pausedFor = 0; _shownSecond = 0; _shownLength = 0; _overBar = -1;
     }
 
     private void Play_Click(object sender, RoutedEventArgs e) { TogglePlay(); Focus(FocusState.Programmatic); }
@@ -1289,9 +1295,11 @@ public sealed partial class ViewerPage : Page
         }
     }
 
-    private int _shownSecond, _overBar = -1;
+    private int _shownSecond, _overBar = -1, _pausedFor;
     private double _shownLength;
     private bool _scrubbing;
+    // The clock of the first film after a start runs ahead of its picture while Windows sets up the decoder.
+    private static bool _playedOne;
     private Image? _videoCover;
     private Action? _revealVideo;
     private void UpdateProgress()
@@ -1302,13 +1310,16 @@ public sealed partial class ViewerPage : Page
             var d = _player.PlaybackSession.NaturalDuration.TotalSeconds;
             if (d <= 0) d = _duration;
             var p = _player.PlaybackSession.Position.TotalSeconds;
-            if ((_videoCover != null || _revealVideo != null) && (p > 0 || _player.PlaybackSession.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Paused))
+            // A player says "paused" for a moment while it is still opening. Only one that stays that way has no first frame coming.
+            _pausedFor = _player.PlaybackSession.PlaybackState == MediaPlaybackState.Paused ? _pausedFor + 1 : 0;
+            if ((_videoCover != null || _revealVideo != null) && (p > (_playedOne ? 0.1 : 0.4) || _pausedFor > 3))
             {
                 if (Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") == "viewer-mov")
                     App.Log("dev-mov", null, $"Playback position {p:F3}s");
+                _playedOne = true;
                 _revealVideo?.Invoke();
                 _revealVideo = null;
-                if (_videoCover != null) MediaHost.Children.Remove(_videoCover);
+                if (_videoCover != null) FadeAway([_videoCover]);
                 _videoCover = null;
                 LookAhead();
             }

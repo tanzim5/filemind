@@ -7,9 +7,11 @@ public class LocalFilesTests
 {
     [Theory]
     [InlineData(@"C:\Pics\a.jpg", "file:///C:/Pics/a.jpg")]
-    [InlineData(@"C:\Pics\50% #1 [x].jpg", "file:///C:/Pics/50%25%20%231%20[x].jpg")]
+    [InlineData(@"C:\Pics\50% #1 [x].jpg", "file:///C:/Pics/50%25 %231 [x].jpg")]
     [InlineData(@"C:\Pics\100%20.jpg", "file:///C:/Pics/100%2520.jpg")]
-    [InlineData(@"\\nas\media\a b.mp4", "file://nas/media/a%20b.mp4")]
+    [InlineData(@"\\nas\media\a b.mp4", "file://nas/media/a b.mp4")]
+    [InlineData(@"C:\Pics\日本 é 😀.png", "file:///C:/Pics/日本 é 😀.png")]
+    [InlineData(@"C:\Pics\বাংলা 5% #2.png", "file:///C:/Pics/বাংলা 5%25 %232.png")]
     public void EveryNameKeepsItsOwnCharacters(string path, string address)
     {
         var uri = LocalFiles.UriOf(path)!;

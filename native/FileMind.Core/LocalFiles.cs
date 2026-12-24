@@ -9,8 +9,10 @@ public static class LocalFiles
         if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || path.StartsWith(@"\\?\", StringComparison.Ordinal)) return null;
         try
         {
-            // Windows reads the text the address was made from, so it is made from the escaped form: a bare # or % would cut the name short.
-            return new Uri(new Uri(path).AbsoluteUri);
+            // Windows' picture loader reads the text the address was made from. A bare # or % would cut the name short, but
+            // letters outside English have to stay as they are: it doesn't put escaped ones back together.
+            var text = path.Replace("%", "%25").Replace("#", "%23").Replace('\\', '/');
+            return new Uri(text.StartsWith("//", StringComparison.Ordinal) ? "file:" + text : "file:///" + text);
         }
         catch (UriFormatException) { return null; }
     }
