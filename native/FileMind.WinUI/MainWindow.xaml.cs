@@ -811,6 +811,11 @@ public sealed partial class MainWindow : Window
                 _devPageDone = true;
                 _ = CheckTextLayerAsync();
             }
+            else if (!_devPageDone && dev == "viewer-speed")
+            {
+                _devPageDone = true;
+                _ = CheckViewerSpeedAsync();
+            }
             else if (!_devPageDone && dev == "viewer-return")
             {
                 _devPageDone = true;
@@ -925,6 +930,32 @@ public sealed partial class MainWindow : Window
             App.Log("viewer-return", null, $"same page: {ReferenceEquals(ContentFrame.Content, library)}, offset: {before} -> {library.ScrollOffset}");
         }
         catch (Exception ex) { App.Log("viewer-return", ex, ex.Message); }
+    }
+
+    /// <summary>Development aid: opens big photos and then clips one after another, and logs how long each took to appear.</summary>
+    private async Task CheckViewerSpeedAsync()
+    {
+        try
+        {
+            await Task.Delay(3000);
+            var api = AppRuntime.Current.Api!;
+            foreach (var (kind, wide, steps, pause) in new[] { ("image", 2400, 24, 650), ("video", 0, 10, 900) })
+            {
+                var page = await api.GetFilesAsync(new Core.FileQuery { Kind = kind, MinWidth = wide > 0 ? wide : null }, steps + 1, 0);
+                var times = new List<double>();
+                Pages.ViewerPage.Timed = (_, ms) => times.Add(ms);
+                OpenViewer(new Pages.ViewerRequest(page.Files[0], page.Files));
+                await Task.Delay(1500);
+                if (ContentFrame.Content is not Pages.ViewerPage viewer) return;
+                for (var i = 0; i < steps; i++) { if (!viewer.DevNext()) break; await Task.Delay(pause); }
+                var first = times.Count > 0 ? times[0] : 0; times.Sort();
+                App.Log("viewer-speed", null, $"{kind}: {times.Count} shown, first {first:0} ms, median {(times.Count > 0 ? times[times.Count / 2] : 0):0}, p90 {(times.Count > 0 ? times[times.Count * 9 / 10] : 0):0}, worst {(times.Count > 0 ? times[^1] : 0):0}, memory {Environment.WorkingSet >> 20} MB");
+                await GoBackAnyAsync();
+                await Task.Delay(600);
+            }
+            Pages.ViewerPage.Timed = null;
+        }
+        catch (Exception ex) { App.Log("viewer-speed", ex, ex.Message); }
     }
 
     private async Task CheckTextLayerAsync()

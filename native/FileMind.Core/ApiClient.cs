@@ -45,7 +45,9 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
 
     public Task<List<FolderGroup>> GetDirectoriesAsync(CancellationToken ct = default) => GetAsync<List<FolderGroup>>("/api/directories", ct);
     public Task<List<RootFolder>> GetRootsAsync(CancellationToken ct = default) => GetAsync<List<RootFolder>>("/api/roots", ct);
-    public Task<int> ReconcileAsync() => PostAsync<int>("/api/reconcile", null, default);
+    /// <summary>Asks the engine to forget files that are no longer on disk: just these, or every one of them when none are named.</summary>
+    public Task<Reconciled> ReconcileAsync(IReadOnlyCollection<string>? paths = null, CancellationToken ct = default) =>
+        PostAsync<Reconciled>("/api/reconcile", paths is null ? null : new { paths }, ct);
     public Task<IndexState> GetStatusAsync(CancellationToken ct = default) => GetAsync<IndexState>("/api/status", ct);
     public Task<LibraryStats> GetStatsAsync(CancellationToken ct = default) => GetAsync<LibraryStats>("/api/stats", ct);
 
@@ -96,8 +98,9 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
 
     /// <summary>Makes the preview video of a sequence (the first time only) so it can be played.</summary>
     public Uri MovUri(int id) => new(baseUri, $"/api/mov/{id}/preview.mp4{TokenQuery('?')}");
-    public Task PrepareMovAsync(int id, CancellationToken ct = default) => PostAsync<JsonElement>($"/api/mov/{id}/preview", null, ct);
-    public Task PrepareSequenceAsync(int id, CancellationToken ct = default) => PostAsync<JsonElement>($"/api/sequence/{id}/proxy", null, ct);
+    /// <summary>Makes the playable copy of a .mov (or a numbered sequence) if there is none yet, and says where it is on this PC.</summary>
+    public async Task<string?> PrepareMovAsync(int id, CancellationToken ct = default) => (await PostAsync<PreparedMedia>($"/api/mov/{id}/preview", null, ct)).Path;
+    public async Task<string?> PrepareSequenceAsync(int id, CancellationToken ct = default) => (await PostAsync<PreparedMedia>($"/api/sequence/{id}/proxy", null, ct)).Path;
     public Task SetSequenceFpsAsync(int id, double fps, CancellationToken ct = default) => PostAsync<JsonElement>($"/api/sequence/{id}/fps", new { fps }, ct);
     public Task<LabelList> GetLabelsAsync(CancellationToken ct = default) => GetAsync<LabelList>("/api/labels", ct);
     /// <summary>Gives files a colour label, or clears it with null.</summary>
@@ -191,6 +194,9 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
         PostAsync<JsonElement>($"/api/projects/{project}/remove", new { file_ids = fileIds.ToArray() }, ct);
 
     /// <summary>"copy", "move" or "delete" (to the Recycle Bin) on indexed originals. The engine never overwrites.</summary>
+    /// <summary>Moves files to the Recycle Bin and says which ones went.</summary>
+    public Task<Reconciled> DeleteFilesAsync(IEnumerable<int> fileIds, CancellationToken ct = default) =>
+        PostAsync<Reconciled>("/api/file_actions", new { action = "delete", file_ids = fileIds.ToArray() }, ct);
     public Task FileActionAsync(string action, IEnumerable<int> fileIds, string? destination = null, CancellationToken ct = default) =>
         PostAsync<JsonElement>("/api/file_actions", new { action, file_ids = fileIds.ToArray(), destination }, ct);
 

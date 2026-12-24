@@ -337,14 +337,15 @@ _drop_files = indexer.drop_files
 def reconcile(body: dict | None = Body(None)):
     """{paths?}: forgets files that are no longer on disk. With paths, only those (or what was inside them) are looked at.
     Replies with the ids that went, so the app can take exactly those off the screen."""
+    since = indexer.removal_epoch
     if indexer.state["running"]:
-        return {"busy": True, "removed": 0, "ids": [], "epoch": indexer.removal_epoch}
+        return {"busy": True, "removed": 0, "ids": [], "since": since, "epoch": since}
     paths = (body or {}).get("paths")
     if paths is not None:
         paths = [str(p) for p in paths if str(p).strip()][:5000]
     gone: list[int] = []
     removed = indexer.prune_missing(db.conn(), paths, gone)
-    return {"busy": False, "removed": removed, "ids": gone, "epoch": indexer.removal_epoch}
+    return {"busy": False, "removed": removed, "ids": gone, "since": since, "epoch": indexer.removal_epoch}
 
 
 def _sweep_thumbs(c) -> None:
@@ -1715,17 +1716,21 @@ def file_actions(body: dict = Body(...)):
         info = sequences_mod.load(r["seq_json"]) if r["seq_json"] else None
         return sequences_mod.frame_paths(info) if info else [r["path"]]
     if action == "delete":
-        done = 0
-        for r in files:
-            try:
-                for p in paths_of(r):
-                    if os.path.exists(p):
-                        send2trash(p)
-            except OSError as exc:
-                raise HTTPException(500, f"Moved {done} files to Trash; the next file failed: {exc}") from exc
-            _drop_files(c, "id=?", (r["id"],))      # the row, its tags, moments, names and thumbnail
-            done += 1
-        return {"done": done, "action": action}
+        since = indexer.removal_epoch
+        paths = {r["id"]: paths_of(r) for r in files}
+        failed = None
+        try:
+            there = [os.path.normpath(p) for each in paths.values() for p in each if os.path.exists(p)]
+            if there:
+                send2trash(there)                   # all in one go: Windows takes a list as fast as a single file
+        except OSError as exc:
+            failed = exc
+        went = list(paths) if failed is None else [fid for fid, each in paths.items() if not any(os.path.exists(p) for p in each)]
+        if went:                                    # the rows, their tags, moments, names and thumbnails
+            _drop_files(c, f"id IN ({','.join('?' for _ in went)})", tuple(went))
+        if failed is not None:
+            raise HTTPException(500, f"Moved {len(went)} files to Trash; the next file failed: {failed}") from failed
+        return {"done": len(went), "action": action, "ids": went, "since": since, "epoch": indexer.removal_epoch}
     destination = Path(str(body.get("destination") or "")).expanduser()
     if not destination.is_dir():
         raise HTTPException(400, "Choose an existing destination folder.")

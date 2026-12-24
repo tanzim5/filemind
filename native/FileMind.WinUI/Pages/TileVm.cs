@@ -40,7 +40,11 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
             }
             catch (Exception) { _onDisk = []; }
         }
-        return _onDisk.Contains(file);
+        if (_onDisk.Contains(file)) return true;
+        // Made since the names were read (a new file), or not there at all.
+        if (!System.IO.File.Exists(System.IO.Path.Combine(dir, file))) return false;
+        _onDisk.Add(file);
+        return true;
     }
     private bool _checked, _hover, _focused, _anyChecked, _always;
 

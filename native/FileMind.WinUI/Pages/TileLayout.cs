@@ -12,12 +12,15 @@ public sealed class TileLayout : VirtualizingLayout
 {
     private TileMode _mode = TileMode.Masonry;
     private double _target = 260, _gap = 12;
-    private Rect[] _rects = [];
+    private Rect[] _rects = [];      // room for more than _count, so adding a page of tiles doesn't throw the whole table away
     private double _width, _height;
     private int _count = -1;
     private bool _dirty = true;
     private HashSet<int> _realized = [], _wanted = [];
     private double _maxHeight, _previousY;
+
+    /// <summary>The tiles themselves. Asking the layout context for one crosses into Windows and back, which adds up over thousands.</summary>
+    public IReadOnlyList<TileVm>? Items { get; set; }
 
     public TileMode Mode { get => _mode; set { if (_mode != value) { _mode = value; _dirty = true; InvalidateMeasure(); } } }
     public double Target { get => _target; set { if (Math.Abs(_target - value) > 0.5) { _target = value; _dirty = true; InvalidateMeasure(); } } }
@@ -32,7 +35,8 @@ public sealed class TileLayout : VirtualizingLayout
     protected override Size MeasureOverride(VirtualizingLayoutContext context, Size available)
     {
         var width = double.IsInfinity(available.Width) || available.Width < 50 ? 900 : available.Width;
-        if (_dirty || Math.Abs(width - _width) > 0.5 || context.ItemCount != _count)
+        var count = context.ItemCount;
+        if (_dirty || Math.Abs(width - _width) > 0.5 || count != _count)
         {
             Compute(context, width);
             _dirty = false;
@@ -49,7 +53,7 @@ public sealed class TileLayout : VirtualizingLayout
         // Every layout emits nondecreasing top edges, including shortest-column
         // masonry. Start early enough to include tall tiles crossing the viewport.
         var first = 0;
-        var end = _rects.Length;
+        var end = _count;
         while (first < end)
         {
             var mid = first + (end - first) / 2;
@@ -57,11 +61,11 @@ public sealed class TileLayout : VirtualizingLayout
             else end = mid;
         }
         _wanted.Clear();
-        for (var i = first; i < _rects.Length && _rects[i].Y <= bottom; i++)
+        for (var i = first; i < _count && _rects[i].Y <= bottom; i++)
             if (_rects[i].Bottom >= top) _wanted.Add(i);
 
         foreach (var i in _realized)
-            if (!_wanted.Contains(i) && i < context.ItemCount)
+            if (!_wanted.Contains(i) && i < count)
                 context.RecycleElement(context.GetOrCreateElementAt(i));
         foreach (var i in _wanted)
             context.GetOrCreateElementAt(i).Measure(new Size(_rects[i].Width, _rects[i].Height));
@@ -71,23 +75,25 @@ public sealed class TileLayout : VirtualizingLayout
 
     protected override Size ArrangeOverride(VirtualizingLayoutContext context, Size final)
     {
+        var count = Math.Min(_count, context.ItemCount);
         foreach (var i in _realized)
         {
-            if (i >= _rects.Length || i >= context.ItemCount) continue;
+            if (i >= count) continue;
             context.GetOrCreateElementAt(i).Arrange(_rects[i]);
         }
         return final;
     }
+
+    private double AspectOf(VirtualizingLayoutContext context, int i) =>
+        Items is { } items && i < items.Count ? items[i].Aspect : context.GetItemAt(i) is TileVm t ? t.Aspect : 1.35;
 
     private void Compute(VirtualizingLayoutContext context, double width)
     {
         _maxHeight = 0;
         _width = width;
         _count = context.ItemCount;
-        _rects = new Rect[_count];
+        if (_rects.Length < _count) _rects = new Rect[Math.Max(_count, _rects.Length * 2)];
         var gap = _gap;
-
-        double AspectOf(int i) => context.GetItemAt(i) is TileVm t ? t.Aspect : 1.35;
 
         switch (_mode)
         {
@@ -98,7 +104,7 @@ public sealed class TileLayout : VirtualizingLayout
                 var heights = new double[cn];
                 for (var i = 0; i < _count; i++)
                 {
-                    var h = Math.Round(Math.Clamp(w / AspectOf(i), w * 0.42, w * 1.9));
+                    var h = Math.Round(Math.Clamp(w / AspectOf(context, i), w * 0.42, w * 1.9));
                     var c = 0;
                     for (var k = 1; k < cn; k++) if (heights[k] < heights[c]) c = k;
                     _rects[i] = new Rect(c * (w + gap), heights[c], w, h);
@@ -116,7 +122,7 @@ public sealed class TileLayout : VirtualizingLayout
                 double sum = 0;
                 for (var i = 0; i < _count; i++)
                 {
-                    sum += Math.Clamp(AspectOf(i), 0.55, 2.4);
+                    sum += Math.Clamp(AspectOf(context, i), 0.55, 2.4);
                     var n = i - start + 1;
                     if (sum * target + gap * (n - 1) >= width)
                     {
@@ -157,7 +163,7 @@ public sealed class TileLayout : VirtualizingLayout
         double x = 0;
         for (var i = first; i <= last; i++)
         {
-            var a = Math.Clamp(context.GetItemAt(i) is TileVm t ? t.Aspect : 1.35, 0.55, 2.4);
+            var a = Math.Clamp(AspectOf(context, i), 0.55, 2.4);
             var w = Math.Floor(a * h);
             _rects[i] = new Rect(x, y, w, h);
             x += w + gap;

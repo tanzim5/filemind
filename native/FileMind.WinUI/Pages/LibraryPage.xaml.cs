@@ -37,7 +37,7 @@ public sealed partial class LibraryPage : Page
     /// <summary>Set by the shell or another page right before navigating here.</summary>
     public static LibraryRequest? Request { get; set; }
 
-    private readonly ObservableCollection<TileVm> _tiles = [];
+    private readonly TileList _tiles = [];
     private readonly HashSet<int> _sel = [];
     private (LibraryState? State, double Scroll)? _wanted;
     private string _shownKey = "";
@@ -334,10 +334,12 @@ public sealed partial class LibraryPage : Page
         {
             if (_hovered != null && Vm(args.Element) == _hovered) StopScrub();
         };
-        TileRepeater.ItemsSource = _tiles;
+        TileRepeater.ItemsSource = Layout.Items = _tiles;
         Layout.Target = Settings.TileSize; Layout.Gap = Settings.TileGap;
         Layout.Mode = ParseMode(Settings.Layout);
         _timer.Tick += async (_, _) => await PollAsync();
+        _goneTimer.Tick += async (_, _) => await HideGoneAsync();
+        _forgetTimer.Tick += async (_, _) => await ForgetGoneAsync();
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); Toast.IsOpen = false; };
         _detailDebounce.Tick += async (_, _) => { _detailDebounce.Stop(); await ApplyDetailFieldsAsync(); };
 
@@ -417,7 +419,7 @@ public sealed partial class LibraryPage : Page
         _fromSnapshot = true;
         _stats = new LibraryStats { Total = snap.Total, Kinds = new Dictionary<string, int>(snap.Kinds) };
         _total = snap.Total;
-        foreach (var item in snap.Items) _tiles.Add(new TileVm(item, null));
+        _tiles.AddRange(snap.Items.Select(item => new TileVm(item, null)).ToList());
         UpdateTitle();
         UpdateInsets();
     }
@@ -565,7 +567,7 @@ public sealed partial class LibraryPage : Page
     {
         const double S = 78;
         var g = new Grid { Width = S, Height = S, CornerRadius = new CornerRadius(6), Background = Ui.Brush("GlassFillStrongBrush") };
-        if (f.HasThumb) g.Children.Add(new Image { Source = new BitmapImage(Api.ThumbUri(f.Id)) { DecodePixelHeight = 160 }, Stretch = Stretch.UniformToFill });
+        if (f.HasThumb) g.Children.Add(new Image { Source = new BitmapImage { DecodePixelHeight = 160, UriSource = TileVm.PreviewUri(f, Api) }, Stretch = Stretch.UniformToFill });
         else g.Children.Add(new LineIcon { Kind = f.Kind switch { "audio" => "music", "video" => "video", _ => "file" }, Size = 24, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.6 });
         g.Children.Add(new Microsoft.UI.Xaml.Shapes.Rectangle { Height = 34, VerticalAlignment = VerticalAlignment.Bottom, Fill = Ui.Brush("TileScrimBrush"), IsHitTestVisible = false });
         Button Round(string icon, Brush? bg, string tip, HorizontalAlignment h)
@@ -651,11 +653,9 @@ public sealed partial class LibraryPage : Page
             if (ct.IsCancellationRequested) return;
             if (_fromSnapshot) { _tiles.Clear(); _fromSnapshot = false; }
             if (_offset == 0) SaveSnapshot(items);
-            foreach (var item in items)
-            {
-                var vm = new TileVm(item, Api) { AnyChecked = _sel.Count > 0, AlwaysName = Layout.Mode == TileMode.Story || Settings.ShowNames, Checked = _sel.Contains(item.Id) };
-                _tiles.Add(vm);
-            }
+            // The list can have moved by a file or two since the last page was read; nothing is shown twice.
+            var shown = _tiles.Select(t => t.Item.Id).ToHashSet();
+            _tiles.AddRange(items.Where(item => shown.Add(item.Id)).Select(NewTile).ToList());
             _offset += items.Count;
             UpdateTitle();
             ShowEmptyIfNeeded();
@@ -674,8 +674,38 @@ public sealed partial class LibraryPage : Page
         }
     }
 
+    private TileVm NewTile(FileItem item) =>
+        new(item, Api) { AnyChecked = _sel.Count > 0, AlwaysName = Layout.Mode == TileMode.Story || Settings.ShowNames, Checked = _sel.Contains(item.Id) };
+
+    private bool _behind;
+
+    /// <summary>Brings the grid up to date without clearing it: files that stay keep their tile and their picture.</summary>
+    private async Task RefreshQuietlyAsync()
+    {
+        if (!IsPlainBrowse) return;
+        if (_loading || _fromSnapshot || _tiles.Count == 0) { await ReloadAsync(); return; }
+        // Further down the page nothing moves under the pointer; what is new is added on the way back up.
+        if (TileScroll.VerticalOffset > TileScroll.ViewportHeight) { _behind = true; return; }
+        _behind = false;
+        var ct = _cts.Token;
+        try
+        {
+            var page = await Api.GetFilesAsync(_q, PageSize, 0, ct);
+            if (ct.IsCancellationRequested || _loading) return;
+            ListSync.Merge(_tiles, page.Files.Select(NewTile).ToList(), t => t.Item.Id,
+                (was, now) => was.Item.Mtime != now.Item.Mtime || was.Item.Size != now.Item.Size || was.Item.ThumbFile != now.Item.ThumbFile || was.Item.Path != now.Item.Path);
+            _offset = _tiles.Count; _total = page.Total; _more = _offset < _total;
+            SaveSnapshot(page.Files);
+            UpdateTitle();
+            ShowEmptyIfNeeded();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { App.Log("quiet-refresh", ex, ex.Message); }
+    }
+
     private void TileScroll_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
     {
+        if (_behind && TileScroll.VerticalOffset < 40) _ = RefreshQuietlyAsync();
         if (!_more || _loading) return;
         if (TileScroll.ExtentHeight - TileScroll.VerticalOffset - TileScroll.ViewportHeight < 1500)
             _ = LoadMoreAsync(_cts.Token);
@@ -848,7 +878,6 @@ public sealed partial class LibraryPage : Page
                     // A busy tree (a build, a big copy) overruns the default 8 KB and the watcher gives up.
                     InternalBufferSize = 64 * 1024,
                 };
-                void Dirty(object sender, FileSystemEventArgs args) => queue.TryEnqueue(() => _checkMissing = true);
                 void Added(object sender, FileSystemEventArgs args) => queue.TryEnqueue(() =>
                 {
                     // Files arrive in bursts (a camera import, a download). Wait for the folder to go
@@ -859,8 +888,8 @@ public sealed partial class LibraryPage : Page
                 });
                 watcher.Created += Added;
                 watcher.Renamed += Added;
-                watcher.Deleted += Dirty;
-                watcher.Renamed += Dirty;
+                watcher.Deleted += (_, args) => Went(args.FullPath);
+                watcher.Renamed += (_, args) => Went(args.OldFullPath);
                 watcher.Error += (_, _) => queue.TryEnqueue(() =>
                 {
                     _checkMissing = true;
@@ -882,6 +911,97 @@ public sealed partial class LibraryPage : Page
         }
     }
 
+    // ---- files that went away: their tiles go at once, and the index forgets them a moment later ----
+    private readonly HashSet<string> _gone = new(StringComparer.OrdinalIgnoreCase);      // filled on the watchers' own threads: lock it
+    private readonly HashSet<string> _forget = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<int> _hidden = [];
+    private readonly DispatcherTimer _goneTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    // Some apps save by deleting the old file and writing it again. Forgetting it straight away would lose its labels and tags.
+    private readonly DispatcherTimer _forgetTimer = new() { Interval = TimeSpan.FromSeconds(3) };
+
+    private void Went(string path)
+    {
+        // A file of a kind that is never indexed: a build or a browser deletes these all day. (A folder has no such ending.)
+        var ext = Path.GetExtension(path);
+        if (ext.Length is > 1 and < 7 && !MediaExt.Contains(ext) && ext.Skip(1).Any(char.IsLetter) && ext.Skip(1).All(char.IsLetterOrDigit)) return;
+        bool first;
+        lock (_gone) { first = _gone.Count == 0; _gone.Add(path); }
+        if (first) DispatcherQueue.TryEnqueue(_goneTimer.Start);
+    }
+
+    private async Task HideGoneAsync()
+    {
+        _goneTimer.Stop();
+        HashSet<string> gone;
+        lock (_gone) { gone = new(_gone, StringComparer.OrdinalIgnoreCase); _gone.Clear(); }
+        if (gone.Count == 0) return;
+        _forget.UnionWith(gone);
+        _forgetTimer.Stop(); _forgetTimer.Start();
+        bool Inside(string file)
+        {
+            for (var p = file; p is not null; p = Path.GetDirectoryName(p)) if (gone.Contains(p)) return true;
+            return false;
+        }
+        var there = _tiles.Where(t => t.Item.Seq is null).Select(t => (t.Item.Id, t.Item.Path)).ToList();
+        var ids = await Task.Run(() => there.Where(t => Inside(t.Path) && !File.Exists(t.Path)).Select(t => t.Id).ToHashSet());
+        if (ids.Count == 0) return;
+        _hidden.UnionWith(ids);
+        TakeTiles(ids);
+    }
+
+    private async Task ForgetGoneAsync()
+    {
+        _forgetTimer.Stop();
+        if (_forget.Count == 0 || AppRuntime.Current.Api is null) return;
+        if (_forget.Count > 4000) { _forget.Clear(); _hidden.Clear(); _checkMissing = true; return; }      // that many at once: looking at everything is quicker
+        var paths = _forget.ToList();
+        _forget.Clear();
+        try
+        {
+            var r = await Api.ReconcileAsync(paths);
+            if (r.Busy) { _forget.UnionWith(paths); _forgetTimer.Start(); return; }
+            await TakeAsync(r);
+            var back = _hidden.Except(r.Ids).Any();      // written again in the meantime
+            _hidden.Clear();
+            if (back) await RefreshQuietlyAsync();
+        }
+        catch (Exception ex) { App.Log("forget", ex, ex.Message); _hidden.Clear(); _checkMissing = true; }
+    }
+
+    /// <summary>These files have left the index. Only their tiles go: the place in the list and the other pictures stay as they are.</summary>
+    public async Task TakeAsync(Reconciled r)
+    {
+        if (_removed == r.Since) _removed = r.Epoch;      // dealt with here, so the next status check doesn't refresh the page for it
+        if (r.Ids.Count == 0) return;
+        TakeTiles(r.Ids.ToHashSet());
+        if (!_ready) return;
+        await RefreshFacetsAsync();
+        if (_tiles.Count > 0 && !_fromSnapshot && IsPlainBrowse && !_q.IsNarrowed) SaveSnapshot(_tiles.Take(LibrarySnapshot.MaxItems).Select(t => t.Item).ToList());
+        else
+        {
+            var paths = AppRuntime.Current.Paths;
+            _snapshotWrite = _snapshotWrite.ContinueWith(_ => LibrarySnapshot.Invalidate(paths), TaskScheduler.Default);
+        }
+        UpdateTitle();
+    }
+
+    private void TakeTiles(HashSet<int> ids)
+    {
+        if (_focused is { } focused && ids.Contains(focused.Item.Id)) SetFocus(null);
+        if (_hovered is { } hovered && ids.Contains(hovered.Item.Id)) StopScrub();
+        var picked = _sel.Count;
+        _sel.ExceptWith(ids);
+        var taken = ListSync.Remove(_tiles, ids, t => t.Item.Id);
+        if (picked != _sel.Count) AfterSelectionChange();
+        if (taken == 0) return;
+        _lastChecked = -1;
+        _offset = Math.Max(0, _offset - taken);
+        _total = Math.Max(0, _total - taken);
+        UpdateTitle();
+        if (_tiles.Count == 0 && _more) _ = LoadMoreAsync(_cts.Token);
+        else ShowEmptyIfNeeded();
+    }
+
     private async Task PollAsync()
     {
         if (_polling) return;
@@ -898,7 +1018,9 @@ public sealed partial class LibraryPage : Page
                 _checkMissing = false;
                 try
                 {
-                    if (await Api.ReconcileAsync() < 0) _checkMissing = true;
+                    var r = await Api.ReconcileAsync();
+                    if (r.Busy) _checkMissing = true;
+                    else await TakeAsync(r);
                 }
                 catch { _checkMissing = true; throw; }
             }
@@ -906,8 +1028,8 @@ public sealed partial class LibraryPage : Page
             if (!IsLoaded) return;
             if (_removed != s.Removed && !s.Running)
             {
+                // Something was removed elsewhere (a folder taken out in Settings): which files is not known here.
                 _removed = s.Removed;
-                TileVm.DropCache();
                 ClearSelection();
                 var paths = AppRuntime.Current.Paths;
                 _snapshotWrite = _snapshotWrite.ContinueWith(_ => LibrarySnapshot.Invalidate(paths), TaskScheduler.Default);
@@ -941,7 +1063,7 @@ public sealed partial class LibraryPage : Page
             else if (_wasIndexing)
             {
                 await RefreshFacetsAsync();
-                if (IsPlainBrowse) await ReloadAsync();
+                await RefreshQuietlyAsync();
             }
             _wasIndexing = s.Running;
         }
@@ -2217,7 +2339,7 @@ public sealed partial class LibraryPage : Page
         DSpacesBox.Visibility = Visibility.Collapsed;
         if (f.Kind == "image")
         {
-            var full = new BitmapImage(Api.FileUri(f.Id)) { DecodePixelWidth = 900 };
+            var full = new BitmapImage { DecodePixelWidth = 700, UriSource = LocalFiles.UriOf(f.Path) ?? Api.FileUri(f.Id) };
             full.ImageFailed += (_, _) => Preview.Source = tile.Thumb;   // formats the system cannot decode fall back to the thumbnail
             Preview.Source = full;
         }
@@ -2469,11 +2591,16 @@ public sealed partial class LibraryPage : Page
         if (!await AskAsync($"Delete {ids.Count:N0} item{(ids.Count == 1 ? "" : "s")}?", SequenceInfo.DeleteWarning(_tiles.Where(t => targets.Contains(t.Item.Id)).Select(t => t.Item)), "Delete")) return;
         try
         {
-            await Api.FileActionAsync("delete", ids);
+            var went = new Reconciled { Since = -1 };
+            foreach (var chunk in ids.Chunk(500))
+            {
+                var r = await Api.DeleteFilesAsync(chunk);
+                if (went.Since < 0) went.Since = r.Since;
+                went.Epoch = r.Epoch; went.Ids.AddRange(r.Ids);
+            }
             ClearSelection();
-            await RefreshFacetsAsync();
-            await ReloadAsync();
             ShowToast("Moved to the Recycle Bin.");
+            await TakeAsync(went);
         }
         catch (Exception ex) { ShowToast(ex.Message); }
     }

@@ -154,11 +154,24 @@ public sealed class AudioCard : Grid
         _current?.Reset();
         _current = this;
         _player ??= new MediaPlayer { AutoPlay = false, Volume = AppRuntime.Current.Settings.Volume };
-        _player.Source = MediaSource.CreateFromUri(api.FileUri(vm.Item.Id));
+        _viaEngine = LocalFiles.UriOf(vm.Item.Path) is null ? null : api.FileUri(vm.Item.Id);
+        _player.Source = MediaSource.CreateFromUri(LocalFiles.UriOf(vm.Item.Path) ?? api.FileUri(vm.Item.Id));
+        _player.MediaFailed -= Failed; _player.MediaFailed += Failed;
         _player.MediaEnded -= Ended; _player.MediaEnded += Ended;
         _player.MediaOpened -= Opened; _player.MediaOpened += Opened;
         _player.Play(); Look(true); Tick.Start();
     }
+
+    // Where to try next when Windows won't open a sound by its path; null once that has been tried.
+    private static Uri? _viaEngine;
+    private static void Failed(MediaPlayer s, MediaPlayerFailedEventArgs a) => _current?.DispatcherQueue.TryEnqueue(() =>
+    {
+        if (_current is null) return;
+        if (_viaEngine is not { } next) { _current.Reset(); return; }
+        _viaEngine = null;
+        s.Source = MediaSource.CreateFromUri(next);
+        s.Play();
+    });
 
     private static void Opened(MediaPlayer s, object a)
     {

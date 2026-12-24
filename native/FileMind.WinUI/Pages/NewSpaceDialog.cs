@@ -154,7 +154,7 @@ internal static class NewSpaceDialog
     private static UIElement Thumb(ApiClient api, FileItem f)
     {
         var cell = new Grid { Height = 56, CornerRadius = new CornerRadius(6), Background = Ui.Brush("GlassFillStrongBrush") };
-        if (f.HasThumb) cell.Children.Add(new Image { Source = new BitmapImage(api.ThumbUri(f.Id)) { DecodePixelWidth = 140 }, Stretch = Stretch.UniformToFill });
+        if (f.HasThumb) cell.Children.Add(new Image { Source = new BitmapImage { DecodePixelWidth = 140, UriSource = TileVm.PreviewUri(f, api) }, Stretch = Stretch.UniformToFill });
         else cell.Children.Add(new LineIcon { Kind = f.Kind == "audio" ? "f-music" : "f-file", Size = 16, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.6 });
         ToolTipService.SetToolTip(cell, f.Name);
         return cell;

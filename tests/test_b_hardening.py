@@ -62,7 +62,7 @@ class HardeningTests(unittest.TestCase):
         p = os.path.join(_tmp, "gone.txt"); __import__("pathlib").Path(p).write_bytes(b"x")
         self._add(1, p)
         self.c.execute("INSERT OR IGNORE INTO file_tags(file_id, tag) VALUES(1, 'x')"); self.c.commit()
-        with patch.object(main, "send2trash", lambda path: os.remove(path)):
+        with patch.object(main, "send2trash", lambda paths: [os.remove(p) for p in paths]):
             main.file_actions({"action": "delete", "file_ids": [1]})
         self.assertEqual(self.c.execute("SELECT COUNT(*) FROM file_tags").fetchone()[0], 0)
         self.assertEqual(self.c.execute("SELECT COUNT(*) FROM files").fetchone()[0], 0)
