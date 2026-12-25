@@ -25,6 +25,16 @@
           <TextBlock x:Name="SpaceHint" Style="{StaticResource SecondaryText}" Text="Loading spaces…"/>
         </StackPanel>
 
+        <StackPanel x:Name="PeopleBox" Spacing="8" Visibility="Collapsed">
+          <Grid>
+            <TextBlock Text="People" FontWeight="SemiBold" FontSize="19" VerticalAlignment="Center"/>
+            <Button x:Name="NewPerson" Content="New person" HorizontalAlignment="Right" Style="{StaticResource GlassButton}"/>
+          </Grid>
+          <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" MaxWidth="640" HorizontalAlignment="Left"
+                     Text="Pick a few pictures of someone and give them a name. File Mind then offers more that look alike, and you say yes or no. It compares whole pictures and does not recognise faces."/>
+          <local:WrapPanel x:Name="People" Spacing="12"/>
+        </StackPanel>
+
         <StackPanel x:Name="ThemesBox" Spacing="8" Visibility="Collapsed">
           <TextBlock Text="Themes" FontWeight="SemiBold" FontSize="19"/>
           <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" MaxWidth="640" HorizontalAlignment="Left"

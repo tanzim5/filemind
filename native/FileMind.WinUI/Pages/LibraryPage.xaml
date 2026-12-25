@@ -6,7 +6,7 @@
     <local:TileLayout x:Key="TileLayoutInstance"/>
 
     <DataTemplate x:Key="TileTemplate" x:DataType="local:TileVm">
-      <Grid CornerRadius="6" Background="{x:Bind Placeholder, Mode=OneWay}" CanDrag="True" Tag="{x:Bind}"
+      <local:Pressable CornerRadius="6" Background="{x:Bind Placeholder, Mode=OneWay}" CanDrag="True" Tag="{x:Bind}"
             DragStarting="Tile_DragStarting" Tapped="Tile_Tapped" RightTapped="Tile_RightTapped"
             PointerMoved="Tile_Moved" PointerEntered="Tile_PointerEntered" PointerExited="Tile_PointerExited">
         <Image Source="{x:Bind Thumb, Mode=OneWay}" Opacity="{x:Bind ThumbOpacity, Mode=OneWay}" Stretch="UniformToFill" Visibility="{x:Bind ThumbVisible}">
@@ -34,7 +34,7 @@
         </Border>
         <Border Visibility="{x:Bind BadgeVisible}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,10,0"
                 Background="#99000000" CornerRadius="4" Padding="8,2">
-          <TextBlock Text="{x:Bind Badge}" FontSize="11" Foreground="White"/>
+          <TextBlock Text="{x:Bind Badge}" FontSize="12" Foreground="White"/>
         </Border>
         <Border x:Name="TogetherLine" x:Load="{x:Bind Together, Mode=OneWay}" Height="3" VerticalAlignment="Bottom" Background="{StaticResource AccentBrush}" IsHitTestVisible="False"/>
         <Border x:Name="StackBadge" x:Load="{x:Bind StackShown, Mode=OneWay}" Tapped="Stack_Tapped" HorizontalAlignment="Right" VerticalAlignment="Top"
@@ -54,7 +54,7 @@
         </Border>
         <Border BorderBrush="{StaticResource AccentBrush}" BorderThickness="2.5" CornerRadius="8" IsHitTestVisible="False"
                 Visibility="{x:Bind RingVisible, Mode=OneWay}"/>
-      </Grid>
+      </local:Pressable>
     </DataTemplate>
   </Page.Resources>
 
@@ -167,8 +167,8 @@
             <Grid ColumnSpacing="10">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <TextBlock Text="Suggested for this space" Style="{StaticResource SectionLabel}"/>
-                <TextBlock x:Name="SuggestCount" FontSize="11.5" Foreground="{StaticResource GlassTextTertiaryBrush}"/>
+                <TextBlock x:Name="SuggestTitle" Text="Suggested for this space" Style="{StaticResource SectionLabel}"/>
+                <TextBlock x:Name="SuggestCount" FontSize="12" Foreground="{StaticResource GlassTextTertiaryBrush}"/>
               </StackPanel>
               <Button x:Name="SuggestAllBtn" Grid.Column="1" Content="Add all shown" FontSize="12" Height="26" Padding="10,0" CornerRadius="6"
                       Style="{StaticResource GlassButton}" Click="SuggestAll_Click"/>
@@ -205,10 +205,12 @@
             <Button Style="{StaticResource GlassButton}" Click="LabelSel_Click" Padding="9,5" ToolTipService.ToolTip="Colour-label the selected files">
               <StackPanel Orientation="Horizontal" Spacing="6"><local:LineIcon Kind="tag" Size="13"/><TextBlock Text="Label" FontSize="12.5"/></StackPanel></Button>
             <Border Width="1" Height="18" Background="{StaticResource DividerBrush}" Margin="4,0"/>
-            <ComboBox x:Name="SpacePick" MinWidth="130" PlaceholderText="Choose a space" VerticalAlignment="Center" FontSize="12.5"/>
-            <Button Style="{StaticResource GlassAccentButton}" Click="AddToSpace_Click" Padding="9,5">
+            <Button x:Name="PersonBtn" Style="{StaticResource GlassAccentButton}" Click="Person_Click" Padding="9,5" Visibility="Collapsed" AutomationProperties.Name="Name this person" ToolTipService.ToolTip="These are pictures of one person">
+              <StackPanel Orientation="Horizontal" Spacing="6"><local:LineIcon Kind="user" Size="13" Foreground="White"/><TextBlock Text="Name this person…" FontSize="12.5"/></StackPanel></Button>
+            <ComboBox x:Name="SpacePick" AutomationProperties.Name="Space to add the selected files to" MinWidth="130" PlaceholderText="Choose a space" VerticalAlignment="Center" FontSize="12.5"/>
+            <Button x:Name="AddToSpaceBtn" Style="{StaticResource GlassAccentButton}" Click="AddToSpace_Click" Padding="9,5">
               <StackPanel Orientation="Horizontal" Spacing="6"><local:LineIcon Kind="plus" Size="12" Foreground="White"/><TextBlock Text="Add" FontSize="12.5"/></StackPanel></Button>
-            <Button Style="{StaticResource GlassButton}" Click="NewSpaceFromSel_Click" Padding="9,5" ToolTipService.ToolTip="Make a new space from these files">
+            <Button x:Name="NewSpaceBtn" Style="{StaticResource GlassButton}" Click="NewSpaceFromSel_Click" Padding="9,5" ToolTipService.ToolTip="Make a new space from these files">
               <StackPanel Orientation="Horizontal" Spacing="6"><local:LineIcon Kind="folderplus" Size="13"/><TextBlock Text="New space" FontSize="12.5"/></StackPanel></Button>
             <Button x:Name="RemoveFromSpaceBtn" Style="{StaticResource GlassButton}" Content="Remove" FontSize="12.5" Click="RemoveFromSpace_Click" Padding="9,5" Visibility="Collapsed"/>
             <Border Width="1" Height="18" Background="{StaticResource DividerBrush}" Margin="4,0"/>
@@ -251,7 +253,7 @@
               <TextBlock Text="In spaces" Style="{StaticResource SectionLabel}"/>
               <local:WrapPanel x:Name="DSpaces"/>
             </StackPanel>
-            <TextBlock x:Name="DPath" Style="{StaticResource SecondaryText}" Foreground="{StaticResource GlassTextTertiaryBrush}" TextWrapping="Wrap" FontSize="11" IsTextSelectionEnabled="True"/>
+            <TextBlock x:Name="DPath" Style="{StaticResource SecondaryText}" Foreground="{StaticResource GlassTextTertiaryBrush}" TextWrapping="Wrap" FontSize="12" IsTextSelectionEnabled="True"/>
             <Grid ColumnSpacing="8" RowSpacing="8">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
               <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -321,7 +323,7 @@
         <Button x:Name="FiltersBtn" Style="{StaticResource BoxButton}" Padding="10,0" ToolTipService.ToolTip="Filters (Ctrl+Shift+F)" AutomationProperties.Name="Filters">
           <StackPanel Orientation="Horizontal" Spacing="7"><local:LineIcon Kind="filter" Size="14"/><TextBlock Text="Filters" FontSize="12.5"/>
             <Border x:Name="FilterBadge" Visibility="Collapsed" CornerRadius="8" MinWidth="16" Height="16" Padding="5,0" Background="{StaticResource AccentBrush}" VerticalAlignment="Center">
-              <TextBlock x:Name="FilterBadgeText" FontSize="10.5" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border></StackPanel>
+              <TextBlock x:Name="FilterBadgeText" FontSize="12" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border></StackPanel>
         </Button>
         <Button x:Name="SortBtn" Style="{StaticResource BoxButton}" Padding="10,0" ToolTipService.ToolTip="Sort" AutomationProperties.Name="Sort">
           <StackPanel Orientation="Horizontal" Spacing="7"><local:LineIcon Kind="sort" Size="14"/><TextBlock x:Name="SortText" Text="Newest" FontSize="12.5"/></StackPanel>
@@ -363,13 +365,13 @@
         <TextBlock x:Name="PageTitle" Text="Library" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,0,1" MaxWidth="260" TextTrimming="CharacterEllipsis"/>
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
           <TextBlock x:Name="Summary" Style="{StaticResource SecondaryText}" FontSize="12.5" VerticalAlignment="Center" Margin="0,2,0,0"/>
-          <Button x:Name="HiddenNote" Visibility="Collapsed" Style="{StaticResource GlassButton}" FontSize="11.5" Padding="8,0" Height="22" CornerRadius="5" VerticalAlignment="Center" Click="HiddenNote_Click"/>
+          <Button x:Name="HiddenNote" Visibility="Collapsed" Style="{StaticResource GlassButton}" FontSize="12" Padding="8,0" Height="22" CornerRadius="5" VerticalAlignment="Center" Click="HiddenNote_Click"/>
         </StackPanel>
         <local:WrapPanel x:Name="ActiveChips" Grid.Column="2" Spacing="4" VerticalAlignment="Center" Margin="0,5"/>
         <StackPanel x:Name="IndexStrip" Grid.Column="3" Visibility="Collapsed" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
           <TextBlock x:Name="IndexText" FontSize="12" VerticalAlignment="Center" Foreground="{StaticResource GlassTextSecondaryBrush}"/>
           <ProgressBar x:Name="IndexBar" Width="120" Minimum="0" Maximum="1" VerticalAlignment="Center"/>
-          <Button Style="{StaticResource GlassButton}" Content="Pause" FontSize="11.5" Click="PauseIndex_Click" Padding="8,0" Height="22" VerticalAlignment="Center" CornerRadius="5"/>
+          <Button Style="{StaticResource GlassButton}" Content="Pause" FontSize="12" Click="PauseIndex_Click" Padding="8,0" Height="22" VerticalAlignment="Center" CornerRadius="5"/>
         </StackPanel>
       </Grid>
     </Border>

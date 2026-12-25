@@ -37,12 +37,23 @@ public sealed class CoverRef
     [JsonPropertyName("kind")] public string Kind { get; set; } = "";
 }
 
+/// <summary>Tags written into the pictures themselves (from /api/tags/in-files): switched on or not, and how far that is.</summary>
+public sealed class TagsInFiles
+{
+    [JsonPropertyName("on")] public bool On { get; set; }
+    [JsonPropertyName("written")] public int Written { get; set; }
+    [JsonPropertyName("skipped")] public int Skipped { get; set; }
+    [JsonPropertyName("waiting")] public int Waiting { get; set; }
+}
+
 public sealed class ProjectEntry
 {
     [JsonPropertyName("id")] public int Id { get; set; }
     [JsonPropertyName("name")] public string Name { get; set; } = "";
     [JsonPropertyName("count")] public int Count { get; set; }
     [JsonPropertyName("smart")] public bool Smart { get; set; }
+    /// <summary>The pictures of someone (the People row in Discover).</summary>
+    [JsonPropertyName("person")] public bool Person { get; set; }
     [JsonPropertyName("cover")] public List<CoverRef> Cover { get; set; } = [];
 }
 

@@ -31,7 +31,7 @@
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <StackPanel Spacing="2"><TextBlock Text="Glass"/><TextBlock Text="Blend the desktop into frosted panels." Style="{StaticResource Helper}"/></StackPanel>
-              <ToggleSwitch x:Name="GlassSwitch" Grid.Column="1" OnContent="" OffContent="" Toggled="GlassSwitch_Toggled"/>
+              <ToggleSwitch x:Name="GlassSwitch" AutomationProperties.Name="Glass" Grid.Column="1" OnContent="" OffContent="" Toggled="GlassSwitch_Toggled"/>
             </Grid>
             <StackPanel x:Name="GlassOptions" Spacing="4">
               <Grid>
@@ -73,7 +73,7 @@
             <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="f-library" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Library" Style="{StaticResource CardTitle}"/></StackPanel>
             <StackPanel Spacing="6">
               <TextBlock Text="Thumbnail cache budget"/>
-              <ComboBox x:Name="CacheBudget" SelectionChanged="Cache_Changed">
+              <ComboBox x:Name="CacheBudget" AutomationProperties.Name="Space for previews" SelectionChanged="Cache_Changed">
                 <ComboBoxItem Content="64 MB" Tag="64"/><ComboBoxItem Content="128 MB" Tag="128"/>
                 <ComboBoxItem Content="256 MB" Tag="256"/><ComboBoxItem Content="512 MB" Tag="512"/>
               </ComboBox>
@@ -83,29 +83,29 @@
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
               <StackPanel Spacing="2"><TextBlock Text="Tile size"/><TextBlock Text="How large the tiles are." Style="{StaticResource Helper}"/></StackPanel>
-              <Slider x:Name="SizeSlider" Grid.Column="1" Width="220" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Minimum="140" Maximum="560" StepFrequency="10" ValueChanged="Look_Changed"/>
+              <Slider x:Name="SizeSlider" AutomationProperties.Name="Tile size" Grid.Column="1" Width="220" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Minimum="140" Maximum="560" StepFrequency="10" ValueChanged="Look_Changed"/>
               <TextBlock x:Name="SizeLabel" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource SecondaryText}"/>
             </Grid>
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
               <StackPanel Spacing="2"><TextBlock Text="Spacing"/><TextBlock Text="The gap between tiles." Style="{StaticResource Helper}"/></StackPanel>
-              <Slider x:Name="GapSlider" Grid.Column="1" Width="220" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Minimum="2" Maximum="32" StepFrequency="1" ValueChanged="Look_Changed"/>
+              <Slider x:Name="GapSlider" AutomationProperties.Name="Space between tiles" Grid.Column="1" Width="220" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Minimum="2" Maximum="32" StepFrequency="1" ValueChanged="Look_Changed"/>
               <TextBlock x:Name="GapLabel" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource SecondaryText}"/>
             </Grid>
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <StackPanel Spacing="2"><TextBlock Text="Only pictures and videos on All"/><TextBlock Text="The All page leaves out text, PDFs and sounds; they stay one tap away in File types." Style="{StaticResource Helper}"/></StackPanel>
-              <ToggleSwitch x:Name="MediaOnlySwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="MediaOnly_Toggled"/>
+              <ToggleSwitch x:Name="MediaOnlySwitch" AutomationProperties.Name="Only pictures and videos on All" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="MediaOnly_Toggled"/>
             </Grid>
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <StackPanel Spacing="2"><TextBlock Text="Stack takes of the same picture"/><TextBlock Text="Nearly the same and made within minutes of each other: one tile with a number, the best on top. The number opens it." Style="{StaticResource Helper}"/></StackPanel>
-              <ToggleSwitch x:Name="StacksSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Stacks_Toggled"/>
+              <ToggleSwitch x:Name="StacksSwitch" AutomationProperties.Name="Stack takes of the same picture" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Stacks_Toggled"/>
             </Grid>
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <StackPanel Spacing="2"><TextBlock Text="Show file names"/><TextBlock Text="Under every tile." Style="{StaticResource Helper}"/></StackPanel>
-              <ToggleSwitch x:Name="NamesSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Names_Toggled"/>
+              <ToggleSwitch x:Name="NamesSwitch" AutomationProperties.Name="Show file names" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Names_Toggled"/>
             </Grid>
             <local:HidePanel/>
           </StackPanel>
@@ -127,7 +127,7 @@
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
               <StackPanel Spacing="2"><TextBlock Text="Default volume"/><TextBlock Text="What videos and sounds start at." Style="{StaticResource Helper}"/></StackPanel>
-              <Slider x:Name="VolumeSlider" Grid.Column="1" Width="220" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Minimum="0" Maximum="100" ValueChanged="Volume_Changed"/>
+              <Slider x:Name="VolumeSlider" AutomationProperties.Name="Volume" Grid.Column="1" Width="220" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Minimum="0" Maximum="100" ValueChanged="Volume_Changed"/>
               <TextBlock x:Name="VolumeLabel" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource SecondaryText}"/>
             </Grid>
             <StackPanel Spacing="4">
@@ -156,19 +156,26 @@
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <StackPanel Spacing="2"><TextBlock Text="Voice engine"/><TextBlock x:Name="VoiceEngineNote" Style="{StaticResource Helper}" TextWrapping="Wrap"/></StackPanel>
-              <ComboBox x:Name="VoiceEngineBox" Grid.Column="1" MinWidth="190" SelectionChanged="VoiceEngine_Changed">
+              <ComboBox x:Name="VoiceEngineBox" AutomationProperties.Name="Voice engine" Grid.Column="1" MinWidth="190" SelectionChanged="VoiceEngine_Changed">
                 <ComboBoxItem Content="Whisper (on this PC)"/><ComboBoxItem Content="Windows speech"/>
               </ComboBox>
             </Grid>
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <StackPanel Spacing="2"><TextBlock Text="Keep running in the tray"/><TextBlock Text="When the window is closed, so the shortcut keeps working." Style="{StaticResource Helper}"/></StackPanel>
-              <ToggleSwitch x:Name="KeepSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Keep_Toggled"/>
+              <ToggleSwitch x:Name="KeepSwitch" AutomationProperties.Name="Keep running in the tray" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Keep_Toggled"/>
             </Grid>
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <StackPanel Spacing="2"><TextBlock Text="Use Windows' recent files"/><TextBlock Text="Helps with “the one I had open an hour ago”. Windows already keeps this list; File Mind only reads it here on this PC." Style="{StaticResource Helper}" TextWrapping="Wrap"/></StackPanel>
               <ToggleSwitch x:Name="RecentSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Recent_Toggled" AutomationProperties.Name="Use Windows' recent files"/>
+            </Grid>
+            <Grid ColumnSpacing="16">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel Spacing="2"><TextBlock Text="Write tags into the files"/>
+                <TextBlock Text="Other programs, such as Lightroom, then find your tags too. This changes your JPEG and PNG files: the tags are added, the picture stays exactly as it is. Anyone you send a file to can read its tags." Style="{StaticResource Helper}" TextWrapping="Wrap"/>
+                <TextBlock x:Name="TagFilesNote" Style="{StaticResource Helper}" TextWrapping="Wrap" Visibility="Collapsed"/></StackPanel>
+              <ToggleSwitch x:Name="TagFilesSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="TagFiles_Toggled" AutomationProperties.Name="Write tags into the files"/>
             </Grid>
             <RadioButtons x:Name="OcrChoice" Header="Find words inside pictures (OCR)" SelectionChanged="Ocr_Changed">
               <RadioButton Tag="screens" Content="Screenshots only"/>
@@ -219,8 +226,8 @@
         <Border x:Name="SecFolders" Style="{StaticResource GlassCard}">
           <StackPanel Spacing="14">
             <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="f-spaces" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Folders" Style="{StaticResource CardTitle}"/></StackPanel>
-            <TextBlock Text="File Mind only reads these. Removing one forgets it in File Mind and never touches the files." Style="{StaticResource Helper}"/>
-            <ItemsControl x:Name="Roots">
+            <TextBlock Text="Where File Mind looks for files. Removing one forgets it in File Mind and never touches the files." Style="{StaticResource Helper}"/>
+            <ItemsControl x:Name="Roots" IsTabStop="False">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="x:String">
                   <TextBlock Text="{x:Bind}" Margin="0,0,0,6"/>

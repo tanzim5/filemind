@@ -28,6 +28,7 @@ public sealed partial class SpacesPage : Page
         row.Children.Add(new LineIcon { Kind = "sparkle", Size = 14, Foreground = white, VerticalAlignment = VerticalAlignment.Center });
         row.Children.Add(new TextBlock { Text = "Organise for me", FontSize = 12.5, Foreground = white, VerticalAlignment = VerticalAlignment.Center });
         _organise = new Button { Style = Ui.Style("GlassAccentButton"), Height = 28, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6), Content = row, VerticalAlignment = VerticalAlignment.Center };
+        Ui.Name(_organise);
         ToolTipService.SetToolTip(_organise, "Group the files that are in no space into suggested spaces");
         _organise.Click += Organise_Click;
         var plus = new Button { Style = Ui.Style("BarButton"), Content = new LineIcon { Kind = "plus", Size = 16 } };
@@ -79,14 +80,14 @@ public sealed partial class SpacesPage : Page
         var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, HorizontalAlignment = HorizontalAlignment.Center };
         label.Children.Add(new Ellipse { Width = 10, Height = 10, Stroke = Ui.Hex(ring), StrokeThickness = 2.2, VerticalAlignment = VerticalAlignment.Center });
         label.Children.Add(new TextBlock { Text = name, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 130 });
-        label.Children.Add(new TextBlock { Text = count.ToString("N0"), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextTertiaryBrush") });
+        label.Children.Add(new TextBlock { Text = count.ToString("N0"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextTertiaryBrush") });
         var card = new StackPanel { Spacing = 10, Background = new SolidColorBrush(Colors.Transparent) };
         card.Children.Add(stack); card.Children.Add(label);
-        card.Tapped += (_, _) => open();
-        if (extra is null) return card;
+        var press = Pressable.Around(card, () => $"{name}, {count:N0} files", open);
+        if (extra is null) return press;
         // a card that comes with its own buttons (the suggestions): the buttons must not trigger the open
         var outer = new StackPanel { Spacing = 10 };
-        outer.Children.Add(card); outer.Children.Add(extra);
+        outer.Children.Add(press); outer.Children.Add(extra);
         return outer;
     }
 
@@ -125,8 +126,7 @@ public sealed partial class SpacesPage : Page
         var card = new StackPanel { Spacing = 10, Background = new SolidColorBrush(Colors.Transparent) };
         card.Children.Add(stack);
         card.Children.Add(new TextBlock { Text = "New space", FontSize = 13, HorizontalAlignment = HorizontalAlignment.Center, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
-        card.Tapped += (_, _) => NewSpace_Click(this, new RoutedEventArgs());
-        return card;
+        return Pressable.Around(card, () => "New space", () => NewSpace_Click(this, new RoutedEventArgs()));
     }
 
     public void DevNewSpace() => NewSpace_Click(this, new RoutedEventArgs());
@@ -195,7 +195,7 @@ public sealed partial class SpacesPage : Page
             keep.IsEnabled = dismiss.IsEnabled = false;
             try
             {
-                await Api.CreateProjectAsync(c.Name, c.FileIds, _cts.Token);
+                await Api.CreateProjectAsync(c.Name, c.FileIds, ct: _cts.Token);
                 _cache?.Clusters.Remove(c);
                 Remove(card); await LoadAsync();
             }

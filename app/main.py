@@ -24,7 +24,7 @@ from fastapi.routing import APIRoute
 from . import colors as colors_mod
 from . import names as names_mod
 from . import commit as commit_mod
-from . import db, embedder, extract, hide, indexer, media_meta, memory, named, prompts
+from . import db, embedder, extract, hide, indexer, keywords, media_meta, memory, named, prompts
 from . import understand as understand_mod
 from . import workspace
 from . import recycle
@@ -123,6 +123,7 @@ def _settle():
         _backfill_parents(c)
         media_meta.backfill()
         stacks_mod.refresh(wait=lambda: time.sleep(0.05))
+        keywords.kick()
         prompts.backfill(wait=lambda: time.sleep(0.3 if indexer.state["running"] else 0.08))
         time.sleep(20)
         _sweep_thumbs(c)
@@ -703,6 +704,19 @@ def set_prefs(body: dict = Body(...)):
     return hide.save(body)
 
 
+@app.get("/api/tags/in-files")
+def tags_in_files():
+    """Whether tags are written into the pictures themselves, and how far that is: {on, written, skipped, waiting}."""
+    return keywords.status()
+
+
+@app.post("/api/tags/in-files")
+def set_tags_in_files(body: dict = Body(...)):
+    """{on}. Switched off, what was written stays in the files."""
+    keywords.switch(bool(body["on"]))
+    return keywords.status()
+
+
 @app.post("/api/opened/{fid}")
 def file_opened(fid: int):
     """The person looked at this file (or opened it in another app) just now."""
@@ -776,6 +790,7 @@ def tags_apply(body: dict = Body(...)):
     for t in remove:
         c.executemany("DELETE FROM file_tags WHERE file_id=? AND tag=?", [(i, t) for i in ids])
     c.commit(); _tag_cache = None
+    keywords.kick()
     return tags_list()
 
 
@@ -796,6 +811,7 @@ def tags_define(body: dict = Body(...)):
         c.execute("UPDATE OR IGNORE file_tags SET tag=? WHERE tag=?", (new, name))
         c.execute("DELETE FROM file_tags WHERE tag=?", (name,))
     c.commit(); _tag_cache = None
+    keywords.kick()
     return tags_list()
 
 
@@ -807,6 +823,7 @@ def tags_delete(name: str):
     c = db.conn()
     c.execute("DELETE FROM file_tags WHERE tag=?", (name,)); c.execute("DELETE FROM tags WHERE name=?", (name,))
     c.commit(); _tag_cache = None
+    keywords.kick()
     return tags_list()
 
 
@@ -2077,6 +2094,7 @@ def _undo_commit(result: dict, text: str) -> None:
 def _forget_metadata() -> None:
     global _tag_cache, _label_cache
     _tag_cache = _label_cache = None
+    keywords.kick()
 
 
 @app.get("/api/undo")
@@ -2132,7 +2150,7 @@ def projects():
             n = len(smart_ids)
             cover = c.execute(f"SELECT id,kind FROM files WHERE id IN ({','.join('?' for _ in smart_ids) or 'NULL'}) "
                               "AND ((thumb IS NOT NULL AND thumb!='') OR kind='audio') ORDER BY mtime DESC LIMIT 3", tuple(smart_ids)).fetchall()
-        out.append({"id": p["id"], "name": p["name"], "count": n, "smart": smart_ids is not None,
+        out.append({"id": p["id"], "name": p["name"], "count": n, "smart": smart_ids is not None, "person": bool(p["person"]),
                     "cover": [{"id": r["id"], "kind": r["kind"]} for r in cover]})
     return out
 
@@ -2158,7 +2176,8 @@ def create_project(body: dict = Body(...)):
                    "min_width", "min_height", "min_pixels", "min_duration", "max_duration", "min_fps", "aspect", "codec"}
         spec = {key: value for key, value in spec.items() if key in allowed and value is not None}
     c = db.conn()
-    cur = c.execute("INSERT INTO projects(name, created) VALUES(?,?)", (name, time.time()))
+    person = bool(body.get("person")) and spec is None
+    cur = c.execute("INSERT INTO projects(name, created, person) VALUES(?,?,?)", (name, time.time(), int(person)))
     pid = cur.lastrowid
     if spec is not None:
         c.execute("INSERT INTO smart_spaces VALUES(?,?,?)", (pid, json.dumps(spec), vec))
@@ -2166,7 +2185,7 @@ def create_project(body: dict = Body(...)):
         for fid in body.get("file_ids", []):
             c.execute("INSERT OR IGNORE INTO project_files VALUES(?,?)", (pid, fid))
         if fids := list(body.get("file_ids") or []):
-            undo_mod.add(f"Made the space “{name}” with {{n}}", len(fids), lambda: _delete_space(pid) or len(fids))
+            undo_mod.add(f"Put {{n}} under “{name}”" if person else f"Made the space “{name}” with {{n}}", len(fids), lambda: _delete_space(pid) or len(fids))
     c.commit()
     return {"id": pid}
 
@@ -2219,7 +2238,7 @@ def project_add(pid: int, body: dict = Body(...)):
     c.executemany("INSERT OR IGNORE INTO project_files VALUES(?,?)", [(pid, i) for i in new])
     c.commit()
     undo_mod.add(f"Added {{n}} to “{_space_name(pid)}”", len(new), lambda: _space_files(pid, new, False), ids=new)
-    return {"ok": True}
+    return {"ok": True, "added": len(new)}
 
 
 def _space_name(pid: int) -> str:
@@ -2241,7 +2260,7 @@ def _dismissals_table(c):
 
 
 @app.get("/api/projects/{pid}/suggestions")
-def project_suggestions(pid: int, limit: int = 40):
+def project_suggestions(pid: int, limit: int = 40, stacks: bool = False):
     """Files that probably belong in this space: nearest to the average of its members, not yet members, not
     dismissed for this space, and similar enough (space_suggest.MIN_SIMILARITY). Nothing is added here."""
     c = db.conn()
@@ -2253,12 +2272,17 @@ def project_suggestions(pid: int, limit: int = 40):
     members = [r[0] for r in c.execute("SELECT file_id FROM project_files WHERE project_id=?", (pid,))]
     dismissed = [r[0] for r in c.execute("SELECT file_id FROM space_dismissals WHERE project_id=?", (pid,))]
     ids, mat = indexer.matrix()
-    found = space_suggest.suggest(ids, mat, members, dismissed, max(1, min(int(limit), 200)))
+    limit = max(1, min(int(limit), 200))
+    found = space_suggest.suggest(ids, mat, members, dismissed, limit * 25 if stacks else limit)
     if not found:
         return {"files": []}
+    takes = {}
+    if stacks:
+        asked = space_suggest.questions(ids, mat, found, limit)
+        found, takes = [(fid, score) for fid, score, _ in asked], {fid: group for fid, _, group in asked if len(group) > 1}
     rows = {r["id"]: r for r in c.execute(
         f"SELECT * FROM files WHERE status='done' AND id IN ({','.join('?' for _ in found)})", [fid for fid, _ in found])}
-    return {"files": [_file_dict(rows[fid], score) for fid, score in found if fid in rows]}
+    return {"files": [{**_file_dict(rows[fid], score), **({"takes": takes[fid]} if fid in takes else {})} for fid, score in found if fid in rows]}
 
 
 @app.post("/api/projects/{pid}/suggestions/dismiss")

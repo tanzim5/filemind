@@ -75,7 +75,7 @@
                   <!-- The scrubber, with the marked part drawn under it as an accent range. -->
                   <Grid x:Name="SeekHost" Grid.Column="2" Height="28" VerticalAlignment="Center" SizeChanged="SeekHost_SizeChanged">
                     <Border x:Name="TrimRange" Visibility="Collapsed" Height="6" CornerRadius="3" HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False" Background="{StaticResource AccentTintStrongBrush}"/>
-                    <Slider x:Name="SeekSlider" MinHeight="0" Height="28" Minimum="0" Maximum="1000" Value="0" VerticalAlignment="Center" Foreground="{StaticResource AccentBrush}" ValueChanged="Seek_Changed"/>
+                    <Slider x:Name="SeekSlider" AutomationProperties.Name="Position" MinHeight="0" Height="28" Minimum="0" Maximum="1000" Value="0" VerticalAlignment="Center" Foreground="{StaticResource AccentBrush}" ValueChanged="Seek_Changed"/>
                     <!-- Two small handles on the marked range: drag them to move the clip's start and end. -->
                     <Border x:Name="StartHandle" Visibility="Collapsed" Width="10" Height="22" CornerRadius="4" HorizontalAlignment="Left" VerticalAlignment="Center"
                             Background="{StaticResource AccentBrush}" BorderBrush="#CCFFFFFF" BorderThickness="1.5" ToolTipService.ToolTip="Drag to move the clip start"

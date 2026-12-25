@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 
 namespace FileMind.Pages;
@@ -57,6 +58,19 @@ internal static class Ui
         s.Setters.Add(new Setter(Microsoft.UI.Xaml.Controls.Control.CornerRadiusProperty, new CornerRadius(8)));
         if (width > 0) s.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, width));
         return s;
+    }
+
+    /// <summary>Gives a button that is made of an icon and texts those texts as its name, for screen readers. (Windows only does it for plain text.)</summary>
+    public static void Name(ContentControl c, string before = "")
+    {
+        static IEnumerable<string> Texts(object? o) => o switch
+        {
+            TextBlock t => [t.Text],
+            Panel p => p.Children.SelectMany(Texts),
+            Microsoft.UI.Xaml.Controls.Border b => Texts(b.Child),
+            _ => [],
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(c, before + string.Join(" ", Texts(c.Content).Where(t => t.Length > 0)));
     }
 
     /// <summary>Applies the surface style to a floating pill: fully rounded and with an inner top highlight in liquid glass,

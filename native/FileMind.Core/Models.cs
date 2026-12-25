@@ -90,8 +90,10 @@ public sealed class Understood
 {
     [JsonPropertyName("text")] public string Text { get; set; } = "";
     [JsonPropertyName("without")] public string? Without { get; set; }
-    /// <summary>Said to File Mind instead of about a file: "clear" (start over), "back" (scratch that) or "done" (that's it).</summary>
+    /// <summary>Said to File Mind instead of about a file: "clear" (start over), "back" (scratch that), "done" (that's it) or "space" (put them in a space).</summary>
     [JsonPropertyName("command")] public string? Command { get; set; }
+    /// <summary>With the command "space" (put them in a space called Farm): its name.</summary>
+    [JsonPropertyName("name")] public string? Name { get; set; }
     [JsonPropertyName("filters")] public Dictionary<string, JsonElement> Filters { get; set; } = [];
     [JsonPropertyName("kinds")] public List<string> Kinds { get; set; } = [];
     [JsonPropertyName("color")] public string? Color { get; set; }

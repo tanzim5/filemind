@@ -39,6 +39,8 @@ class FileActionTests(unittest.TestCase):
             CREATE TABLE file_labels (file_id INTEGER, label TEXT);
             CREATE TABLE moment_runs (file_id INTEGER);
             CREATE TABLE space_dismissals (project_id INTEGER, file_id INTEGER);
+            CREATE TABLE file_keywords (file_id INTEGER, tags TEXT, mine TEXT, skipped TEXT);
+            CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
             INSERT INTO project_files VALUES (4, 1);
             INSERT INTO proposed_names VALUES (1, 'new name');
         """)

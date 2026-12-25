@@ -59,7 +59,7 @@ public sealed partial class MainWindow : Window
         _ui.ColorValuesChanged += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
             var st = AppRuntime.Current.Settings;
-            if (st.Theme == "system" || st.Accent == "system") ApplyGlass();
+            if (st.Theme == "system" || st.Accent == "system" || ThemeEngine.HighContrast != _contrast || _contrast) ApplyGlass();
         });
         ContentFrame.Navigated += (_, e) =>
         {
@@ -87,6 +87,7 @@ public sealed partial class MainWindow : Window
     }
 
     private readonly Windows.UI.ViewManagement.UISettings _ui = new();
+    private bool _contrast;
     internal Pages.AutoScroll AutoScroll { get; }       // middle-click scrolling, in every list of the window
 
     /// <summary>Minimised or in the notification area: nothing is drawn, so nothing is asked for and memory goes back to Windows.</summary>
@@ -322,6 +323,7 @@ public sealed partial class MainWindow : Window
             byte a(double v) => (byte)(Math.Clamp(v, 0.05, 1) * 255);
             var p = ThemeEngine.Find(st.Theme);
             ThemeEngine.Apply(st, Root);
+            _contrast = ThemeEngine.HighContrast;
             HideGuides();
             Pages.LibraryPage.Current?.ApplySurface();
             (ContentFrame.Content as Pages.ViewerPage)?.ApplySurface();
@@ -688,7 +690,8 @@ public sealed partial class MainWindow : Window
 
     // ---- Undo: whatever a page does to files, the engine keeps the way back and this bar offers it ----
     private readonly DispatcherTimer _undoTimer = new() { Interval = TimeSpan.FromSeconds(7) };
-    private int _undoId;
+    private int _undoId, _newest;
+    private string _newestText = "";
     private bool _undoing;
 
     private async Task OfferUndoAsync()
@@ -697,8 +700,8 @@ public sealed partial class MainWindow : Window
         {
             if (AppRuntime.Current.Api is not { } api) return;
             var step = await api.LatestUndoAsync();
-            if (step.Id == 0 || step.Id == _undoId && UndoTray.IsOpen && UndoTray.Message == step.Text) return;       // nothing changed
-            _undoId = step.Id;
+            if (step.Id < _newest || (step.Id, step.Text) == (_newest, _newestText)) return;       // the last action changed nothing (they were in that space already)
+            (_undoId, _newest, _newestText) = (step.Id, step.Id, step.Text);
             SayUndo(step.Text, true);
         }
         catch (Exception ex) { App.Log("undo-offer", ex, null); }
@@ -707,6 +710,10 @@ public sealed partial class MainWindow : Window
     private Action? _offered;
 
     private void SayUndo(string text, bool offer) => Say(text, offer ? "Undo" : null, () => _ = UndoAsync(_undoId));
+
+    internal Task DevUndoAsync() => UndoAsync(null);
+    /// <summary>Screenshot helper: presses the button in the corner.</summary>
+    internal void DevAccept() { if (UndoTray.IsOpen) _offered?.Invoke(); }
 
     /// <summary>A line in the corner with one thing that can be done about it.</summary>
     public void Offer(string text, string button, Action act) => Say(text, button, act);
@@ -986,6 +993,18 @@ public sealed partial class MainWindow : Window
         RunDevPage();
     }
 
+    /// <summary>Goes through the pages and lists what a screen reader could not name.</summary>
+    private async Task DevNamesAsync()
+    {
+        await Task.Delay(2500);
+        NameCheck.Run("library", Root);
+        foreach (var page in new[] { "folders", "discover", "spaces", "duplicates" }) { Select(page); await Task.Delay(2500); NameCheck.Run(page, Root); }
+        Select("library"); await Task.Delay(1000);
+        Pages.LibraryPage.Current?.DevOpenFirst(); await Task.Delay(2500); NameCheck.Run("viewer", Root);
+        await GoBackAnyAsync(); await Task.Delay(800);
+        OpenSettings(); await Task.Delay(1500); NameCheck.Run("settings", Root);
+    }
+
     private void RunDevPage()
     {
         if (!_devPageDone && AppRuntime.Current.Api is not null)
@@ -996,6 +1015,21 @@ public sealed partial class MainWindow : Window
             {
                 _devPageDone = true;
                 _ = CheckNavigationAsync();
+            }
+            else if (!_devPageDone && dev == "person")
+            {
+                _devPageDone = true;
+                _ = Pages.LibraryPage.Current?.DevPersonAsync().ContinueWith(_ => DispatcherQueue.TryEnqueue(async () => { await Task.Delay(4000); Select("discover"); }));
+            }
+            else if (!_devPageDone && dev == "keys")
+            {
+                _devPageDone = true;
+                _ = Pages.LibraryPage.Current?.DevKeysAsync();
+            }
+            else if (!_devPageDone && dev == "names")
+            {
+                _devPageDone = true;
+                _ = DevNamesAsync();
             }
             else if (!_devPageDone && dev is "folders" or "discover" or "spaces" or "duplicates")
             {

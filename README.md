@@ -50,6 +50,7 @@ The features below describe the Windows app. See the [Mac preview guide](https:/
 ### 🧭 Explore your library
 - **Discover** visual themes (architecture, products, illustrations…) or start from a suggested question.
 - **Discover > Spaces.** Group files into collections. *Live* spaces keep matching files added later; *snapshots* stay fixed. **Auto-group** suggests named collections for you to review.
+- **Discover > People.** Pick a few pictures of someone and give them a name; File Mind offers more that look alike and you say yes or no. It compares whole pictures and does not recognise faces, so it is a helper, not automatic sorting.
 - **Review duplicates**: byte-identical copies and visually similar matches. The last scan is remembered, so the page opens instantly; Scan again only re-reads files that changed. Nothing is deleted for you.
 - **Image sequences as one clip.** A folder of numbered frames (`render_0001.png`… PNG, JPG, TIFF, EXR, DPX, TGA) shows as one item with its frame count, searchable by a few sample frames and playable as a video with a speed menu. Delete, copy and move act on every frame.
 - **Hide small pictures.** Settings > Library can leave out anything under 256 to 1080 px. Nothing is deleted.
@@ -59,6 +60,9 @@ The features below describe the Windows app. See the [Mac preview guide](https:/
 ### 🖱️ Work with your files
 
 - **Select a batch.** Tick a thumbnail to open the floating toolbar. Favourite, label, add to a space, copy, move, export or delete selected items. The white trash icon on red identifies Delete.
+- **Say what to do with the results.** Search by voice, then say *put them in a space called Farm* (or *egula farm name ekta space e rakho*). File Mind asks before it adds a whole list.
+- **Work without a mouse.** Arrow keys walk through the gallery, Enter opens, Space previews. Every control has a name for screen readers, and Windows' contrast themes are followed.
+- **Tags other programs can read.** Settings > Search & voice > *Write tags into the files* (off by default) stores your tags as standard keywords inside JPEG and PNG files. The picture data stays byte for byte the same; signed files are left alone.
 - **Keep the Library current.** When you delete a file in Explorer, File Mind checks for missing items and updates the grid and counts. It clears related thumbnails, labels, tags, space memberships and cached results. Offline roots and excluded subfolders keep their entries. Checks resume when you return to Library or indexing finishes.
 - **Play MOV files locally.** File Mind prepares a compatible H.264 preview on this PC and keeps the original intact. Large movies can take time or exceed the preview timeout. Use Open to play the original in another app.
 
@@ -141,7 +145,7 @@ Python and FFmpeg are bundled. Initial setup downloads the model and runtime. Lo
 
 - Everything runs on your computer. Your files, the index and every search stay there.
 - Workspace tools run locally. Model and runtime setup can require downloads. You can disable GitHub update checks in Settings. Keep Whisper selected for local voice recognition. Optional Windows speech may send audio to Microsoft. See [Privacy](PRIVACY.md).
-- Indexing only reads your folders. Staged renames and moves happen when you press commit and can be undone. Copy, Move and Delete act immediately; deleted files go to the Recycle Bin.
+- Indexing only reads your folders. Your tags are written into JPEG and PNG files only if you turn that on. Staged renames and moves happen when you press commit and can be undone. Copy, Move and Delete act immediately; deleted files go to the Recycle Bin.
 - Installed builds store the index under %LOCALAPPDATA%\File Mind\data. Source checkouts use the repository’s data folder by default. Forgetting a folder removes its index entries and cached thumbnails. Originals stay on disk.
 
 

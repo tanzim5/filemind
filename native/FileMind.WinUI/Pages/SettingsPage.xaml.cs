@@ -37,7 +37,7 @@ public sealed partial class SettingsPage : Page
         VoiceEngineBox.SelectedIndex = St.VoiceEngine == "windows" ? 1 : 0; ShowVoiceNote();
         BuildOrder();
         _ = BuildStorageAsync();
-        _ = ShowRecentAsync();
+        _ = ShowRecentAsync(); _ = ShowTagFilesAsync();
         ShowHotkey(); KeepSwitch.IsOn = St.KeepRunning;
         SimilarChoice.SelectedIndex = St.SimilarFiles == "side" ? 1 : 0;
         SizeSlider.Value = St.TileSize;
@@ -401,6 +401,43 @@ public sealed partial class SettingsPage : Page
         RecentSwitch.Tag = true;                              // from here on a change is the person's
     }
 
+    private async Task ShowTagFilesAsync()
+    {
+        try { if (AppRuntime.Current.Api is { } api) NoteTagFiles(await api.GetTagsInFilesAsync()); }
+        catch (Exception ex) { App.Log("settings-tags", ex, ex.Message); }
+        TagFilesSwitch.Tag = true;                            // from here on a change is the person's
+    }
+
+    private void NoteTagFiles(TagsInFiles now)
+    {
+        if (TagFilesSwitch.IsOn != now.On) TagFilesSwitch.IsOn = now.On;
+        static string Files(int n) => n == 1 ? "1 file" : $"{n:N0} files";
+        TagFilesNote.Text = string.Join(" ", new[]
+        {
+            now.Written > 0 ? $"{Files(now.Written)} carry their tags{(now.On ? "" : "; they stay in there")}." : "",
+            now.Waiting > 0 ? $"{now.Waiting:N0} to go." : "",
+            now.Skipped > 0 ? $"{Files(now.Skipped)} left alone, because a change would break something in them (a signature, for example)." : "",
+        }.Where(t => t.Length > 0));
+        TagFilesNote.Visibility = TagFilesNote.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void TagFiles_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (TagFilesSwitch.Tag is null || AppRuntime.Current.Api is not { } api) return;
+        try
+        {
+            var on = TagFilesSwitch.IsOn;
+            var now = await api.SetTagsInFilesAsync(on);
+            NoteTagFiles(now);
+            for (var i = 0; i < 600 && on && now.Waiting > 0 && IsLoaded && TagFilesSwitch.IsOn; i++)      // the count goes down while you watch
+            {
+                await Task.Delay(1000);
+                NoteTagFiles(now = await api.GetTagsInFilesAsync());
+            }
+        }
+        catch (Exception ex) { App.Log("settings-tags", ex, ex.Message); }
+    }
+
     private async void Recent_Toggled(object sender, RoutedEventArgs e)
     {
         if (RecentSwitch.Tag is null || AppRuntime.Current.Api is not { } api) return;
@@ -434,6 +471,7 @@ public sealed partial class SettingsPage : Page
         foreach (var (key, label) in Layouts)
         {
             var chip = new ToggleButton { Style = Ui.Style("GlassChip"), Content = label, IsChecked = key == St.Layout, Padding = new Thickness(13, 6, 13, 6), CornerRadius = new CornerRadius(6) };
+            Ui.Name(chip);
             chip.Click += (_, _) => { St.Layout = key; Save(); LibraryPage.Current?.ApplyLook(); BuildLayouts(); };
             LayoutRow.Children.Add(chip);
         }

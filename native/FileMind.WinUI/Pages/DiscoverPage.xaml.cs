@@ -25,6 +25,8 @@ public sealed partial class DiscoverPage : Page
         AllProjects.Click += (_, _) => { _allProjects = !_allProjects; DrawProjects(true); };
         HiddenProjects.Click += async (_, _) => await ShowAgainAsync();
         SpaceStrip.SizeChanged += (_, _) => DrawSpaces();
+        People.SizeChanged += (_, e) => People.Columns = Math.Max(1, (int)(e.NewSize.Width / 208));
+        NewPerson.Click += (_, _) => Open(new LibraryRequest(new FileQuery { Discover = LibraryPage.PeopleKey }, "Pick a few pictures of one person"));
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Enabled;
         Loaded += async (_, _) =>
         {
@@ -35,7 +37,7 @@ public sealed partial class DiscoverPage : Page
         Unloaded += (_, _) => _cts.Cancel();
     }
 
-    private List<ProjectEntry> _spaces = [];
+    private List<ProjectEntry> _spaces = [], _allSpaces = [];
     private int _shown = -1;
     private async Task LoadSpacesAsync(CancellationToken ct)
     {
@@ -44,10 +46,14 @@ public sealed partial class DiscoverPage : Page
             var spaces = (await Api.GetProjectsAsync(ct)).Where(s => s.Count > 0)
                 .OrderByDescending(s => s.Cover.Count()).ThenByDescending(s => s.Count).ToList();
             ct.ThrowIfCancellationRequested();
-            if (_spaces.Count > 0 && _spaces.Count == spaces.Count && _spaces.Zip(spaces).All(p =>
+            if (_allSpaces.Count > 0 && _allSpaces.Count == spaces.Count && _allSpaces.Zip(spaces).All(p =>
                 p.First.Id == p.Second.Id && p.First.Name == p.Second.Name && p.First.Count == p.Second.Count &&
                 p.First.Cover.Select(f => f.Id).SequenceEqual(p.Second.Cover.Select(f => f.Id)))) return;
-            _spaces = spaces;
+            _allSpaces = spaces;
+            _spaces = spaces.Where(s => !s.Person).ToList();
+            People.Children.Clear();
+            foreach (var p in spaces.Where(s => s.Person).OrderByDescending(s => s.Count))
+                People.Children.Add(SpacesPage.Card(p.Name, p.Count, p.Cover.Take(3).Select(x => x.Id).ToList(), LibraryPage.SpaceRing(p.Id), () => SpacesPage.Open(p)));
             _shown = -1;
             SpaceHint.Text = "Create a space to collect related files.";
             SpaceHint.Visibility = _spaces.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -183,16 +189,15 @@ public sealed partial class DiscoverPage : Page
         var name = new TextBlock { Text = g.Title, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
         var facts = new TextBlock { Text = $"{g.Count:N0} files · {WhenText(g.Last)}", FontSize = 12, Foreground = Ui.Brush("GlassTextSecondaryBrush") };
         var open = new StackPanel { Spacing = 8, Background = new SolidColorBrush(Colors.Transparent), Children = { pic, new StackPanel { Spacing = 1, Children = { name, facts } } } };
-        open.Tapped += (_, _) => Open(new LibraryRequest(new FileQuery { Discover = g.Key }, g.Title));
         if (g.Detail.Length > 0) ToolTipService.SetToolTip(open, g.Detail);
-        var card = new StackPanel { Spacing = 8, Children = { open } };
+        var card = new StackPanel { Spacing = 8, Children = { Pressable.Around(open, () => $"{g.Title}, {g.Count:N0} files", () => Open(new LibraryRequest(new FileQuery { Discover = g.Key }, g.Title))) } };
         if (g.Tags.Count > 0)
         {
             // One line of them; the rest are a click away, inside the project.
             var row = new WrapPanel { Spacing = 5, MaxHeight = 25 };
             foreach (var t in g.Tags.Take(5))
             {
-                var chip = new Button { Style = Ui.Style("GlassButton"), Height = 24, MinWidth = 0, Padding = new Thickness(8, 0, 8, 0), CornerRadius = new CornerRadius(5), Content = new TextBlock { Text = "#" + t.Title, FontSize = 11.5 } };
+                var chip = new Button { Style = Ui.Style("GlassButton"), Height = 24, MinWidth = 0, Padding = new Thickness(8, 0, 8, 0), CornerRadius = new CornerRadius(5), Content = new TextBlock { Text = "#" + t.Title, FontSize = 12 } };
                 ToolTipService.SetToolTip(chip, $"{t.Count:N0} files");
                 chip.Click += (_, _) => Open(new LibraryRequest(new FileQuery { Discover = t.Key }, $"{g.Title}: {t.Title}"));
                 row.Children.Add(chip);
@@ -272,7 +277,7 @@ public sealed partial class DiscoverPage : Page
         {
             for (var i = 0; i < next.Count && i < Themes.Children.Count; i++)
             {
-                if (Themes.Children[i] is not StackPanel card) continue;
+                if (Themes.Children[i] is not Pressable { Children: [StackPanel card] }) continue;
                 UpdateThemeCard(card, _themes[i], next[i]);
             }
             _themes = next;
@@ -282,6 +287,8 @@ public sealed partial class DiscoverPage : Page
         Themes.Children.Clear();
         foreach (var g in _themes) Themes.Children.Add(ThemeCard(g));
         ThemesBox.Visibility = _themes.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        NewPerson.Visibility = _themes.Any(t => t.Key == LibraryPage.PeopleKey) ? Visibility.Visible : Visibility.Collapsed;      // the themes may still be on their way
+        PeopleBox.Visibility = _allSpaces.Any(s => s.Person) || _themes.Any(t => t.Key == LibraryPage.PeopleKey) ? Visibility.Visible : Visibility.Collapsed;
         Themes.Columns = ColumnsFor(Themes.ActualWidth);
     }
 
@@ -314,10 +321,10 @@ public sealed partial class DiscoverPage : Page
         card.Children.Add(pic);
         var text = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         text.Children.Add(new TextBlock { Text = g.Title, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 150 });
-        text.Children.Add(new TextBlock { Text = $"{g.Count:N0}", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
+        var count = new TextBlock { Text = $"{g.Count:N0}", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextSecondaryBrush") };
+        text.Children.Add(count);
         card.Children.Add(text);
-        card.Tapped += (_, _) => Open(new LibraryRequest(new FileQuery { Discover = g.Key }, "Theme: " + g.Title));
-        return card;
+        return Pressable.Around(card, () => $"{g.Title}, {count.Text} files", () => Open(new LibraryRequest(new FileQuery { Discover = g.Key }, "Theme: " + g.Title)));
     }
 
     // ------------------------------------------------------------ searches worth trying
@@ -341,6 +348,7 @@ public sealed partial class DiscoverPage : Page
             if (faces.Children.Count > 0) row.Children.Add(faces);
             row.Children.Add(new TextBlock { Text = Capital(idea.Q), FontSize = 13, VerticalAlignment = VerticalAlignment.Center });
             var chip = new Button { Style = Ui.Style("GlassButton"), Padding = new Thickness(10, 6, 14, 6), CornerRadius = new CornerRadius(8), Content = row };
+            Ui.Name(chip);
             chip.Click += (_, _) => Open(new LibraryRequest(new FileQuery(), "", [(idea.Q, idea.Q)]));
             Thoughts.Children.Add(chip);
         }
@@ -350,6 +358,7 @@ public sealed partial class DiscoverPage : Page
             moreRow.Children.Add(new LineIcon { Kind = "refresh", Size = 13 });
             moreRow.Children.Add(new TextBlock { Text = "More", FontSize = 13 });
             var more = new Button { Style = Ui.Style("GlassButton"), Padding = new Thickness(14, 6, 14, 6), CornerRadius = new CornerRadius(8), Content = moreRow };
+            Ui.Name(more);
             more.Click += (_, _) => { _at = (_at + SuggestionCount) % _ideas.Count; DrawSuggestions(); };
             Thoughts.Children.Add(more);
         }

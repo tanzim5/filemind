@@ -141,7 +141,7 @@ public sealed partial class MonthRail : Grid
             Canvas.SetTop(line, Math.Round(m.At));
             _marks.Children.Add(line);
             if (m.YearLabel is null) continue;
-            var year = new TextBlock { Text = m.YearLabel, FontSize = 11, Width = 40, TextAlignment = TextAlignment.Right, Foreground = Ui.Brush("GlassTextSecondaryBrush") };
+            var year = new TextBlock { Text = m.YearLabel, FontSize = 12, Width = 40, TextAlignment = TextAlignment.Right, Foreground = Ui.Brush("GlassTextSecondaryBrush") };
             Canvas.SetLeft(year, Width - 19 - year.Width);
             Canvas.SetTop(year, Math.Clamp(Math.Round(m.At) - 8, 0, ActualHeight - 14));
             _years.Children.Add(year);

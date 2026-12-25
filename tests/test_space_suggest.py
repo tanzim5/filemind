@@ -94,6 +94,13 @@ class EndpointTests(unittest.TestCase):
         main.project_add(1, {"file_ids": [4]})
         self.assertEqual(self.ids(), [5])
 
+    def test_versions_of_one_picture_are_one_question(self):
+        asked = lambda: [(f["id"], f.get("takes")) for f in main.project_suggestions(1, stacks=True)["files"]]
+        self.assertEqual(asked(), [(4, None), (5, None)])
+        with patch.object(space_suggest, "ALIKE", 0.8):
+            self.assertEqual(asked(), [(4, [4, 5])])
+            self.assertEqual(self.ids(), [4, 5])                            # an older app asks one by one
+
     def test_live_and_missing_spaces(self):
         self.assertEqual(self.ids(2), [])
         with self.assertRaises(HTTPException):

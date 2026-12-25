@@ -18,6 +18,14 @@ public sealed class TileLayout : VirtualizingLayout
     private bool _dirty = true;
     private HashSet<int> _realized = [], _wanted = [];
     private double _maxHeight, _previousY;
+    private long _measuredAt;
+    private bool _quick;
+
+    /// <summary>The list flies by so fast that nobody can see a picture. Called before the tiles of that moment are built.</summary>
+    public Action? Racing { get; set; }
+
+    /// <summary>More than this many screens a second is flying by.</summary>
+    private const double Fast = 8;
 
     /// <summary>The tiles themselves. Asking the layout context for one crosses into Windows and back, which adds up over thousands.</summary>
     public IReadOnlyList<TileVm>? Items { get; set; }
@@ -47,6 +55,15 @@ public sealed class TileLayout : VirtualizingLayout
 
         var view = context.RealizationRect;
         var pad = Math.Clamp(view.Height * 0.15, 120, 320);
+        var now = Environment.TickCount64;
+        var moved = Math.Abs(view.Y - _previousY);
+        var quick = view.Height > 0 && moved > view.Height * .1 && moved / view.Height > Fast * Math.Clamp(now - _measuredAt, 16, 250) / 1000.0;
+        if (quick && _quick && now - _measuredAt < 250)      // one jump (back to where you were) is not flying by
+        {
+            Racing?.Invoke();
+            pad = 0;                                         // what is just outside will never be seen either
+        }
+        (_quick, _measuredAt) = (quick, now);
         // Bias the existing realization budget towards the direction of travel.
         var bias = Math.Clamp(view.Y - _previousY, -pad * .5, pad * .5);
         _previousY = view.Y;
@@ -87,8 +104,9 @@ public sealed class TileLayout : VirtualizingLayout
         return final;
     }
 
-    /// <summary>How tall all the tiles are together.</summary>
+    /// <summary>How tall all the tiles are together, and how wide the gallery is.</summary>
     public double Height => _height;
+    public double Width => _width;
 
     /// <summary>Where a tile is, counted from the top of the gallery.</summary>
     public Rect? RectOf(int index) => index >= 0 && index < _count ? _rects[index] : null;

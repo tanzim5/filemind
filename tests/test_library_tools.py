@@ -28,6 +28,7 @@ class LibraryToolTests(unittest.TestCase):
             CREATE TABLE smart_spaces(project_id INTEGER PRIMARY KEY, spec TEXT, query_vec BLOB);
             CREATE TABLE moments(file_id INTEGER, start REAL, end REAL, vec BLOB, size INTEGER, mtime REAL);
             CREATE TABLE moment_runs(file_id INTEGER PRIMARY KEY, size INTEGER, mtime REAL, status TEXT, error TEXT);
+            CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
             CREATE TABLE tags(name TEXT PRIMARY KEY COLLATE NOCASE, color TEXT NOT NULL DEFAULT '#8B5CF6', created REAL NOT NULL DEFAULT 0);
             CREATE TABLE file_tags(file_id INTEGER NOT NULL, tag TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY(file_id, tag));
         """)

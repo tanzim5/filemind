@@ -85,6 +85,10 @@ class Undo(unittest.TestCase):
         self.assertEqual(main.undo_run({})["done"], 0)
         self.assertEqual((self.lib / "1.txt").read_text(), "another one")
 
+    def test_numbers_go_up_after_a_restart(self):
+        self.assertGreater(undo.add("x {n}", 1, lambda: 1), 100_000_000)
+        self.assertLess(undo.latest()["id"], 2**31)
+
     def test_labels_and_tags(self):
         red, blue = main.LABELS[0], main.LABELS[1]
         main.labels_apply({"ids": [1], "label": red}); main.labels_apply({"ids": [1, 2], "label": blue})
@@ -109,6 +113,14 @@ class Undo(unittest.TestCase):
         main.undo_run({}); self.assertEqual((inside(), self.all("SELECT name FROM projects")), ([1, 2], [("Farm",)]))
         main.undo_run({}); self.assertEqual(inside(), [1])
         main.undo_run({}); self.assertEqual((inside(), self.all("SELECT name FROM projects")), ([], []))
+
+    def test_a_person_is_a_space_that_says_so(self):
+        pid = main.create_project({"name": "Asha", "file_ids": [1, 2], "person": True})["id"]
+        main.create_project({"name": "Farm", "file_ids": [3]})
+        said = lambda: {p["name"]: p["person"] for p in main.projects()}
+        self.assertEqual(said(), {"Asha": True, "Farm": False})
+        main.undo_run({}); self.assertEqual(main.undo_latest()["text"], "Put 2 files under “Asha”")
+        main.delete_project(pid); main.undo_run({}); self.assertEqual(said(), {"Asha": True})        # it is still a person after an undo
 
     def test_moves_and_renames(self):
         there = Path(tempfile.mkdtemp())

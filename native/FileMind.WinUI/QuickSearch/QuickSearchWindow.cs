@@ -53,7 +53,7 @@ public sealed class QuickSearchWindow : Window
     {
         Background = Res("GlassFillStrongBrush"), CornerRadius = new CornerRadius(5), Padding = new Thickness(7, 2, 7, 2), MinWidth = 22,
         VerticalAlignment = VerticalAlignment.Center,
-        Child = new TextBlock { Text = text, FontSize = 11.5, HorizontalAlignment = HorizontalAlignment.Center, Foreground = Res("GlassTextPrimaryBrush") },
+        Child = new TextBlock { Text = text, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, Foreground = Res("GlassTextPrimaryBrush") },
     };
 
     private static TextBlock Label(string text, bool strong = false)
@@ -429,7 +429,7 @@ public sealed class QuickSearchWindow : Window
         {
             case "clear": _said.Clear(); _beforeVoice = ""; break;
             case "back": if (_said.Count > 0) _said.RemoveAt(_said.Count - 1); break;
-            case "done": break;
+            case "done" or "space": break;                 // nothing can be selected here, so there is nothing to put in a space
             default:
                 if (_said.Count == 0 && Refines(said, thought.Understood)) _said.Add(_beforeVoice.Trim());
                 _said.Add(said);
@@ -724,7 +724,7 @@ public sealed class QuickSearchWindow : Window
               <TextBlock FontSize="13.5" TextTrimming="CharacterEllipsis"/>
               <TextBlock FontSize="11" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource GlassTextTertiaryBrush}"/>
             </StackPanel>
-            <TextBlock Grid.Column="2" FontSize="11.5" VerticalAlignment="Center" Foreground="{ThemeResource GlassTextTertiaryBrush}"/>
+            <TextBlock Grid.Column="2" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource GlassTextTertiaryBrush}"/>
           </Grid>
         </DataTemplate>
         """;

@@ -127,7 +127,7 @@ public sealed partial class DuplicatesPage : Page
             FontSize = 12.5, Foreground = Ui.Brush("GlassTextSecondaryBrush"), TextTrimming = TextTrimming.CharacterEllipsis,
             Text = _tab == "exact" ? $"{g.Count} copies  ·  {g[0].SizeText} each  ·  {g[0].Name}" : $"{g.Count} look alike  ·  {g[0].Name}",
         });
-        if (reason.Length > 0) title.Children.Add(new TextBlock { FontSize = 11.5, Foreground = Ui.Brush("GlassTextTertiaryBrush"), Text = $"Keeping the best one: {reason}" });
+        if (reason.Length > 0) title.Children.Add(new TextBlock { FontSize = 12, Foreground = Ui.Brush("GlassTextTertiaryBrush"), Text = $"Keeping the best one: {reason}" });
         head.Children.Add(title);
         var keepBest = new Button { Style = Ui.Style("GlassButton"), Padding = new Thickness(12, 5, 12, 5), Content = new TextBlock { Text = "Keep best", FontSize = 12.5 }, VerticalAlignment = VerticalAlignment.Center };
         ToolTipService.SetToolTip(keepBest, "Select the others in this set, then confirm");
@@ -184,7 +184,7 @@ public sealed partial class DuplicatesPage : Page
             {
                 HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(8), Padding = new Thickness(7, 2, 7, 2), CornerRadius = new CornerRadius(4),
                 Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xB0, 0, 0, 0)),
-                Child = new TextBlock { Text = "Best", FontSize = 10.5, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White) },
+                Child = new TextBlock { Text = "Best", FontSize = 12, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White) },
             });
         _marks[f.Id] = (ring, check);
 
@@ -195,21 +195,21 @@ public sealed partial class DuplicatesPage : Page
         var dims = f.Width is > 0 && f.Height is > 0 ? $" · {f.Width}×{f.Height}" : "";
         info.Children.Add(new TextBlock
         {
-            Text = _tab == "exact" ? $"{folder} · {when}" : $"{f.SizeText}{dims}", FontSize = 11,
+            Text = _tab == "exact" ? $"{folder} · {when}" : $"{f.SizeText}{dims}", FontSize = 12,
             Foreground = Ui.Brush("GlassTextTertiaryBrush"), TextTrimming = TextTrimming.CharacterEllipsis,
         });
 
         var tile = new StackPanel { Spacing = 7, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
         tile.Children.Add(img); tile.Children.Add(info);
         ToolTipService.SetToolTip(tile, f.Path);
-        tile.Tapped += (_, _) => Toggle(f.Id);
         tile.DoubleTapped += (_, _) => Open(f.Path);
         var menu = new MenuFlyout().Inside();
         void Item(string text, Action a) { var m = new MenuFlyoutItem { Text = text }; m.Click += (_, _) => a(); menu.Items.Add(m); }
         Item("Open", () => Open(f.Path));
         Item("Show in folder", () => Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{f.Path}\"") { UseShellExecute = false }));
-        tile.ContextFlyout = menu;
-        return tile;
+        var press = Pressable.Around(tile, () => $"{f.Name}{(suggested ? ", the best one" : "")}, {f.SizeText}, {folder}", () => Toggle(f.Id), () => _sel.Contains(f.Id));
+        press.ContextFlyout = menu;
+        return press;
     }
 
     private static void Open(string path)

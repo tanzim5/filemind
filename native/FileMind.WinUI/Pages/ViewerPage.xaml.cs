@@ -1290,8 +1290,8 @@ public sealed partial class ViewerPage : Page
         player.MediaEnded += (_, _) => DispatcherQueue.TryEnqueue(() => { try { if (_player is not null) _player.PlaybackSession.Position = TimeSpan.Zero; } catch { } });
 
         var head = new Grid { Margin = new Thickness(0, 0, 0, 16) };
-        head.Children.Add(new TextBlock { Text = "NOW PLAYING", FontSize = 10, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, CharacterSpacing = 100, Foreground = new SolidColorBrush(Orange) });
-        head.Children.Add(new TextBlock { Text = $"{_item.Ext.TrimStart('.').ToUpperInvariant()} · {_item.SizeText}", FontSize = 11, HorizontalAlignment = HorizontalAlignment.Right, Foreground = new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)) });
+        head.Children.Add(new TextBlock { Text = "NOW PLAYING", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, CharacterSpacing = 100, Foreground = new SolidColorBrush(Orange) });
+        head.Children.Add(new TextBlock { Text = $"{_item.Ext.TrimStart('.').ToUpperInvariant()} · {_item.SizeText}", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Right, Foreground = new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)) });
 
         var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         stack.Children.Add(head); stack.Children.Add(bars);
@@ -1599,6 +1599,7 @@ public sealed partial class ViewerPage : Page
         row.Children.Add(new LineIcon { Kind = icon, Size = 14 });
         row.Children.Add(new TextBlock { Text = text, FontSize = 12 });
         var b = new Button { Style = Ui.Style(accent ? "GlassAccentButton" : "GlassButton"), Padding = new Thickness(13, 7, 13, 7), CornerRadius = new CornerRadius(6), Content = row };
+        Ui.Name(b);
         b.Click += click;
         return b;
     }
@@ -1740,12 +1741,13 @@ public sealed partial class ViewerPage : Page
                 {
                     strip.ColumnDefinitions.Add(new ColumnDefinition());
                     var hex = picked[i];
-                    var cell = new Grid { Tag = "ViewerSwatch", Background = new SolidColorBrush(Colors.Transparent) };
+                    void Near() { LibraryPage.Request = new LibraryRequest(new FileQuery { Near = hex }, ""); App.Window?.ShowLibrary(); }
+                    var cell = new Pressable { Spoken = () => "Find files near the colour " + hex, Press = Near, CornerRadius = new CornerRadius(8), Background = new SolidColorBrush(Colors.Transparent) };
                     var fill = new Rectangle { Fill = Ui.Hex(hex), RadiusX = 8, RadiusY = 8, Opacity = 0.92, OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(150) } };
                     cell.Children.Add(fill);
                     cell.PointerEntered += (_, _) => fill.Opacity = 1;
                     cell.PointerExited += (_, _) => fill.Opacity = 0.92;
-                    cell.Tapped += (_, _) => { LibraryPage.Request = new LibraryRequest(new FileQuery { Near = hex }, ""); App.Window?.ShowLibrary(); };
+                    cell.Tapped += (_, _) => Near();
                     Grid.SetColumn(cell, i); strip.Children.Add(cell);
                 }
                 _slot.Children.Add(strip);
@@ -1776,6 +1778,7 @@ public sealed partial class ViewerPage : Page
         _slot.Children.Add(Divider());
         _slot.Children.Add(Header("text", "New name", "applied only when you commit"));
         var name = new TextBox { Text = info.Proposed ?? _item.Name, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(name, "New name");
         var go = new Button { Style = Ui.Style("GlassAccentButton"), Width = 32, Height = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(6), Content = new LineIcon { Kind = "check", Size = 14 } };
         Ui.Tip(go, "Save this as the proposed name");
         async void Save()
@@ -1814,10 +1817,11 @@ public sealed partial class ViewerPage : Page
         foreach (var p in info.Projects)
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            row.Children.Add(new TextBlock { Text = p.Name, FontSize = 11.5 });
+            row.Children.Add(new TextBlock { Text = p.Name, FontSize = 12 });
             var x = new LineIcon { Kind = "close", Size = 10, VerticalAlignment = VerticalAlignment.Center };
             row.Children.Add(x);
             var chip = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Style = Ui.Style("GlassChip"), Content = row, Padding = new Thickness(10, 4, 10, 4), CornerRadius = new CornerRadius(5) };
+            Ui.Name(chip);
             chip.Click += async (_, _) =>
             {
                 try { await Api.RemoveFromProjectAsync(p.Id, [_item.Id]); info.Projects.Remove(p); DrawSpaces(info); }
@@ -1927,7 +1931,7 @@ public sealed partial class ViewerPage : Page
                     await Task.Delay(1500, _cts.Token);
                     continue;
                 }
-                body.Children.Add(new TextBlock { Text = t.Status == "error" ? (t.Error ?? "Transcription failed.") : "Turn speech in this audio into copyable text. The multilingual model downloads once, then runs locally.", FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Brush("GlassTextTertiaryBrush") });
+                body.Children.Add(new TextBlock { Text = t.Status == "error" ? (t.Error ?? "Transcription failed.") : "Turn speech in this audio into copyable text. The multilingual model downloads once, then runs locally.", FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Brush("GlassTextTertiaryBrush") });
                 body.Children.Add(Pill("text", "Transcribe audio", async (_, _) =>
                 {
                     try { await Api.StartTranscriptAsync(_item.Id, _cts.Token); await RefreshTranscriptAsync(body); }
@@ -1954,11 +1958,11 @@ public sealed partial class ViewerPage : Page
                 _momentsBox.Children.Clear();
                 if (s.Status == "ready")
                 {
-                    _momentsBox.Children.Add(new TextBlock { Text = $"{s.Segments.Count} searchable moments. Click one to jump there and mark it; Export then saves just that part.", FontSize = 11.5, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
+                    _momentsBox.Children.Add(new TextBlock { Text = $"{s.Segments.Count} searchable moments. Click one to jump there and mark it; Export then saves just that part.", FontSize = 12, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
                     var wrap = new WrapPanel { Spacing = 6 };
                     foreach (var seg in s.Segments)
                     {
-                        var b = new Button { Style = Ui.Style("GlassButton"), Padding = new Thickness(10, 4, 10, 4), CornerRadius = new CornerRadius(5), Content = new TextBlock { Text = $"{Clock(seg.Start)}–{Clock(seg.End)}", FontSize = 11.5 } };
+                        var b = new Button { Style = Ui.Style("GlassButton"), Padding = new Thickness(10, 4, 10, 4), CornerRadius = new CornerRadius(5), Content = new TextBlock { Text = $"{Clock(seg.Start)}–{Clock(seg.End)}", FontSize = 12 } };
                         double at = seg.Start, until = seg.End; b.Click += (_, _) => { Seek(at); MarkRange(at, until); };
                         wrap.Children.Add(b);
                     }
@@ -1967,11 +1971,11 @@ public sealed partial class ViewerPage : Page
                 }
                 if (s.Status == "running")
                 {
-                    _momentsBox.Children.Add(new TextBlock { Text = $"Analyzing {s.Done} of {(s.Total > 0 ? s.Total.ToString() : "…")} moments on this device…", FontSize = 11.5, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
+                    _momentsBox.Children.Add(new TextBlock { Text = $"Analyzing {s.Done} of {(s.Total > 0 ? s.Total.ToString() : "…")} moments on this device…", FontSize = 12, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
                     await Task.Delay(1500, _cts.Token);
                     continue;
                 }
-                _momentsBox.Children.Add(new TextBlock { Text = s.Status == "error" ? (s.Error ?? "Analysis failed.") : "This file hasn't been analyzed yet. Analysis runs only when you ask for it.", FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Brush("GlassTextTertiaryBrush") });
+                _momentsBox.Children.Add(new TextBlock { Text = s.Status == "error" ? (s.Error ?? "Analysis failed.") : "This file hasn't been analyzed yet. Analysis runs only when you ask for it.", FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Brush("GlassTextTertiaryBrush") });
                 _momentsBox.Children.Add(Pill("rows", "Analyze moments", async (_, _) =>
                 {
                     try { await Api.StartMomentsAsync(_item.Id, _cts.Token); _momentsBox.Visibility = Visibility.Collapsed; await ToggleMomentsAsync(); }
@@ -2067,7 +2071,7 @@ public sealed partial class ViewerPage : Page
 
     private UIElement MoreTile(FileItem f)
     {
-        var tile = new Grid { Height = _side ? 108 : 150, CornerRadius = new CornerRadius(6), Background = Ui.Brush("GlassFillBrush") };
+        var tile = new Pressable { Spoken = () => f.Name, Press = Follow, Picked = () => _moreSel.Contains(f.Id), Height = _side ? 108 : 150, CornerRadius = new CornerRadius(6), Background = Ui.Brush("GlassFillBrush") };
         DragHelper.Attach(tile, () => f.Path);
         if (f.Kind == "audio")
         {
@@ -2082,7 +2086,7 @@ public sealed partial class ViewerPage : Page
         else
         {
             tile.Children.Add(new LineIcon { Kind = "file", Size = 28, Margin = new Thickness(0, 0, 0, 14), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
-            tile.Children.Add(new TextBlock { Text = f.Name, FontSize = 11, Margin = new Thickness(8, 0, 8, 7), VerticalAlignment = VerticalAlignment.Bottom, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
+            tile.Children.Add(new TextBlock { Text = f.Name, FontSize = 12, Margin = new Thickness(8, 0, 8, 7), VerticalAlignment = VerticalAlignment.Bottom, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
         }
         if (f.Kind != "audio")
         {
@@ -2095,15 +2099,17 @@ public sealed partial class ViewerPage : Page
         tile.RightTapped += (_, e) => { e.Handled = true; _ = ShowMoreMenuAsync(f, tile, e.GetPosition(tile)); };
         // Following a similar file replaces what is open: Back always returns to the Library in one step.
         // Once something is picked (or with Ctrl or Shift held) a click picks and unpicks instead.
-        tile.Tapped += (_, _) =>
+        tile.Tapped += (_, _) => Follow();
+        return tile;
+
+        void Follow()
         {
             if (_moreSel.Count > 0 || Down(Windows.System.VirtualKey.Control) || Down(Windows.System.VirtualKey.Shift)) { ToggleMore(f.Id); return; }
             var list = _similar.ToList();
             var at = list.FindIndex(x => x.Id == f.Id);
             if (at < 0) return;
             _siblings = list; Show(at);
-        };
-        return tile;
+        }
     }
 
     // ---- picking several of the similar files, and the right-click menu on them ----

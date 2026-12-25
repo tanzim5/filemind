@@ -630,7 +630,7 @@ internal sealed class WelcomeTour : Grid
                     new StackPanel { Margin = new Thickness(16, 16, 12, 12), Spacing = 3, VerticalAlignment = VerticalAlignment.Stretch, Children = {
                         new LineIcon { Kind = f.Icon, Size = 26, Foreground = B(0xF2FFFFFF), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 13) },
                         new TextBlock { Text = f.Name, FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
-                        new TextBlock { Text = had ? "Already in your library" : f.Path, FontSize = 11.5, Foreground = B(0x99FFFFFF), TextTrimming = TextTrimming.CharacterEllipsis } } },
+                        new TextBlock { Text = had ? "Already in your library" : f.Path, FontSize = 12, Foreground = B(0x99FFFFFF), TextTrimming = TextTrimming.CharacterEllipsis } } },
                     tick } };
                 var b = Choice(inside, f.On || had, 11, had ? $"{f.Name}, already in your library" : f.Name);
                 b.IsEnabled = !had;
