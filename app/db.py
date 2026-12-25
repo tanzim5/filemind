@@ -101,6 +101,8 @@ def init():
         conn().execute("ALTER TABLE files ADD COLUMN snippet TEXT")
     if "dom" not in cols:
         conn().execute("ALTER TABLE files ADD COLUMN dom TEXT")      # dominant colour '#rrggbb'
+    if "look" not in cols:
+        conn().execute("ALTER TABLE files ADD COLUMN look TEXT")     # JSON: how pastel, dark, vivid... the picture is
     if "pal" not in cols:
         conn().execute("ALTER TABLE files ADD COLUMN pal TEXT")      # JSON {swatch: share of picture}
     for name, sql_type in (("width", "INTEGER"), ("height", "INTEGER"), ("duration", "REAL"),

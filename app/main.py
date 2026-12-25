@@ -9,6 +9,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from collections import Counter
 from functools import lru_cache, wraps
@@ -35,7 +36,7 @@ from . import transcribe as transcribe_mod
 from . import duplicates as duplicates_mod
 from . import moments as moments_mod
 from . import export as export_mod
-from . import search_mix
+from . import opened, recall, search_mix
 from . import space_suggest, space_match
 from . import sequences as sequences_mod
 
@@ -892,6 +893,7 @@ def _load_search_model():
         embedder.get_model()          # a search that arrives meanwhile waits on the same load instead of failing
         embedder.embed_query("a photo")    # the first question sets up the graphics card (half a second)
         indexer.matrix()
+        _recall_library()                  # dates and colours too, so "the red one from yesterday" answers at once
         memory.trim_soon()
     except Exception:
         import traceback; traceback.print_exc()
@@ -960,10 +962,10 @@ def _scan_name_groups(min_count: int):
     return {"groups": out}
 
 
-def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None, neg=None, boost=None):
+def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None, neg=None, clues=None):
     """qvec is one query vector, or several stacked (k x 768): then a file must fit every one of
     them, so the weakest match counts most (several search tags narrow the results).
-    boost(row) adds to a file's rank for soft hints ("around March", "probably on my desktop")."""
+    clues (recall.Clues) are the rest of what was remembered: when, which colours, where. Their points join the words' own."""
     ids, mat = indexer.matrix()
     if len(ids) == 0:
         return []
@@ -976,10 +978,14 @@ def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None,
     if neg is not None:                                       # "without people": push those down
         nz = mat @ neg; nz = (nz - np.median(nz)) / (nz.std() + 1e-6)
         rank_by = rank_by - 0.8 * np.clip(nz - 0.5, 0, None)
+    step = 1.0
+    if clues:
+        rank_by = recall.word_points(rank_by) + clues.points[clues.where(ids)]
+        step = 5.0                                            # points are finer than standard deviations
     order = np.argsort(-rank_by)
     c = db.conn()
     tokens = [t for t in re.split(r"\W+", (query_text or "").lower()) if len(t) > 1]
-    out = []
+    out, named, read = [], set(), set()
     # A rare kind or small root may have no hits in the first 600 global matches.
     if root or kinds:
         clauses, args = ["status='done'"], []
@@ -1009,9 +1015,8 @@ def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None,
                 continue
             score, key = float(sims[idx]), float(rank_by[idx])
             if tokens and all(t in r["name"].lower() for t in tokens):
-                key += 1.0   # exact filename hits float to the top
-            if boost:
-                key += boost(r)
+                key += step   # exact filename hits float to the top
+                named.add(fid)
             out.append((key, score, fid))
             if keep and len(out) >= limit * 3:
                 break
@@ -1019,20 +1024,32 @@ def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None,
             break
     # Pictures whose own text (read by OCR) contains every word of the search float to the top, even when the model ranked them low.
     seen_ids = {fid for _, _, fid in out}
+    written = 1.5 if not clues else (out[0][0] if out else 0.0)
     for fid in _ocr_matches(tokens):
+        read.add(fid)
         if fid in seen_ids or (exclude_id and fid == exclude_id):
             continue
         r = c.execute("SELECT id,name,path,root_id,kind,size,width,height,duration,fps,mtime,taken,codec,pal FROM files WHERE id=? AND status='done'", (fid,)).fetchone()
         if not r or (root and r["root_id"] != root) or (kinds and r["kind"] not in kinds) or (keep and not keep(r)):
             continue
-        out.append((1.5, 0.3, fid))
+        fits = float(clues.points[clues.where(np.array([fid]))[0]]) if clues else 0.0
+        out.append((written + min(fits, 0.0), 0.3, fid))
     out.sort(key=lambda x: -x[0])
     chosen = out[:limit]
     if not chosen:
         return []
     full = {r["id"]: r for r in c.execute(
         f"SELECT * FROM files WHERE id IN ({','.join('?' for _ in chosen)})", [fid for _, _, fid in chosen])}
-    return [_file_dict(full[fid], score) for _, score, fid in chosen if fid in full]
+    found = [_file_dict(full[fid], score) for _, score, fid in chosen if fid in full]
+    for f in found:
+        why = clues.why(f["id"]) if clues else []
+        if f["id"] in named:
+            why.append("In the name")
+        elif f["id"] in read:
+            why.append("Text in the picture")
+        if why:
+            f["why"] = why
+    return found
 
 
 def _ocr_matches(tokens) -> list[int]:
@@ -1180,8 +1197,6 @@ def search(body: dict = Body(...)):
                 if {"after", "before"} <= it["filters"].keys():
                     for key in ("after", "before"):
                         it["soft"][key] = it["filters"].pop(key)
-                if it["text"] and it["soft"].get("color"):
-                    it["text"] = it["soft"]["color"] + " " + it["text"]
     merged, flt = dict(body), dict(body.get("filters") or {})
     soft = dict(body.get("soft") or {})              # soft hints: rank higher, never exclude
     for it in its:                                   # what was said joins what was already chosen; chosen filters win
@@ -1196,6 +1211,8 @@ def search(body: dict = Body(...)):
             merged["color"] = it["color"]
         if it["source"] and not merged.get("source"):
             merged["source"] = it["source"]
+        if len(it["soft"].get("colors") or []) < 2 and it["soft"].get("color"):
+            soft.pop("colors", None)                 # "no, the blue one"
         if it["favourite"] and not merged.get("tag"):
             merged["tag"] = FAVOURITE
         if it["kinds"] and not kinds:
@@ -1204,8 +1221,12 @@ def search(body: dict = Body(...)):
         soft.pop("after", None); soft.pop("before", None)
     if merged.get("color"):
         soft.pop("color", None)
+    for key in body.get("ignore") or []:             # a clue the person took back
+        for name in {"date": ("after", "before", "touch"), "color": ("color", "colors"), "mood": ("moods",), "place": ("place",)}.get(key, ()):
+            soft.pop(name, None); flt.pop(name, None)
     place_roots = _place_roots(soft.get("place"))
     has_text = any(it["text"] for it in its)
+    now = _ask_context(body)["now"]
     if not has_text and not contextual:              # nothing to rank by meaning: the soft hints become the filters
         if "after" in soft:
             flt.setdefault("after", soft["after"]); flt.setdefault("before", soft["before"])
@@ -1215,21 +1236,9 @@ def search(body: dict = Body(...)):
             root = merged["place_root"] = next(iter(place_roots))
     merged["filters"] = flt
     keep = _search_filter(merged)
-    chips = [c for it in its for c in it["chips"]]
+    chips = [c for it in its for c in it["chips"] if c["key"] not in (body.get("ignore") or [])]
     if contextual and not has_text and not any(it["without"] for it in its):
-        # A memory made entirely of metadata has no semantic vector. Rank lightweight
-        # rows and fetch full records only for the requested page.
-        boost = _soft_boost(soft, place_roots)
-        conn = db.conn()
-        rows = conn.execute("SELECT id,name,path,root_id,kind,size,width,height,duration,fps,mtime,taken,codec,pal "
-                            "FROM files WHERE status='done'")
-        ranked = sorted(((boost(r) if boost else 0, _when(r) or 0, r["id"]) for r in rows
-                         if (not root or root == r["root_id"]) and (not kinds or r["kind"] in kinds)
-                         and (not keep or keep(r))), reverse=True)
-        ids = [fid for _, _, fid in ranked[offset:offset + limit]]
-        page = {r["id"]: _file_dict(r) for r in conn.execute(
-            f"SELECT * FROM files WHERE id IN ({','.join('?' for _ in ids) or 'NULL'})", ids)}
-        return {"files": [page[i] for i in ids if i in page], "understood": []}
+        return {"files": _remembered(soft, place_roots, now, root, kinds, keep, limit, offset), "understood": chips}
     if not has_text and (kinds or flt or merged.get("color") or merged.get("source") or merged.get("tag") or merged.get("place_root")):
         # "files from 1 month ago", "red photos": nothing to look for by meaning, so these are just the matching files
         params = {k: v for k, v in flt.items() if k in _DETAIL_PARAMS}
@@ -1242,14 +1251,15 @@ def search(body: dict = Body(...)):
             negs.append(embedder.embed_query(it["without"]))
         if contextual and has_text and not it["text"]:
             continue
-        text = it["text"] or {"video": "a video", "image": "a photo", "audio": "a sound"}.get(kinds[0] if kinds else "", q)
+        text = it["phrase"] or it["text"] or {"video": "a video", "image": "a photo", "audio": "a sound"}.get(kinds[0] if kinds else "", q)
         vecs.append(embedder.embed_query(text)); texts.append(text)
     qvec = vecs[0] if len(vecs) == 1 else np.vstack(vecs)
     neg = None
     if negs:
         neg = np.mean(negs, axis=0); neg /= np.linalg.norm(neg) or 1
+    clues = recall.Clues(_recall_library(), soft, place_roots, now) if soft else None
     found = _rank(qvec, root, kinds, limit + offset, query_text=texts[0] if len(vecs) == 1 and texts else None, keep=keep, neg=neg,
-                  boost=_soft_boost(soft, place_roots))[offset:]
+                  clues=clues)[offset:]
     return {"files": found, "understood": chips}
 
 
@@ -1265,32 +1275,63 @@ def _place_roots(place: str | None) -> set[int]:
     return out
 
 
-def _soft_boost(soft: dict, place_roots: set[int]):
-    """Extra rank for files that fit the soft hints: inside a vague date window (most near its middle),
-    showing the colour, or sitting in the named place. Nothing is excluded."""
-    after, before, color, place = soft.get("after"), soft.get("before"), soft.get("color"), soft.get("place")
-    if after is None and not color and not place:
-        return None
-    mid = half = None
-    if after is not None and before is not None and before > after:
-        mid, half = (after + before) / 2, (before - after) / 2
-    segment = re.compile(rf"/{re.escape(place)}[^/]*/") if place else None
+_recall_cache: tuple | None = None
+_recall_lock = threading.Lock()
 
-    def boost(r):
-        add = 0.0
-        if mid is not None:
-            gap = abs(_when(r) - mid)
-            if gap <= half:
-                add += 0.4 + 0.3 * (1 - gap / half)
-        if color:
-            share = colors_mod.shares(r["pal"]).get(color, 0)
-            if share >= 0.05:
-                add += 0.7 * min(share / 0.3, 1.0)
-        if place and (r["root_id"] in place_roots or
-                      segment.search("/" + (r["path"] or "").lower().replace("\\", "/"))):
-            add += 0.4
-        return add
-    return boost
+
+def _recall_library() -> recall.Library:
+    """Dates and colours of the whole library, ready for scoring. When files changed only those are read again."""
+    global _recall_cache
+    with _recall_lock:
+        c = db.conn()
+        generation, colours = _library_generation(), (db.DB_PATH, indexer.looks_epoch)
+        if _recall_cache is None or generation is None or _recall_cache[0] != generation or _recall_cache[1] != colours:
+            lib = _recall_cache[2] if _recall_cache and _recall_cache[1] == colours else recall.Library()
+            now = np.array([tuple(r) for r in c.execute("SELECT id, COALESCE(mtime, 0) FROM files INDEXED BY idx_files_status_mtime WHERE status='done'")],
+                           np.float64).reshape(-1, 2)
+            drop, read = lib.changed(now[:, 0].astype(np.int64), now[:, 1])
+            if len(drop) or len(read):
+                rows = []
+                if len(read) > 4000:
+                    rows = c.execute(f"SELECT {recall.Library.COLUMNS} FROM files WHERE status='done'").fetchall()
+                    drop = lib.ids
+                else:
+                    for i in range(0, len(read), 500):
+                        part = read[i:i + 500].tolist()
+                        rows += c.execute(f"SELECT {recall.Library.COLUMNS} FROM files WHERE id IN ({','.join('?' * len(part))})", part).fetchall()
+                lib = lib.merged(drop, rows)
+            _recall_cache = (generation, colours, lib)
+        lib = _recall_cache[2]
+        lib.set_opened(opened.times())
+        return lib
+
+
+def _remembered(soft, place_roots, now, root, kinds, keep, limit, offset) -> list[dict]:
+    """A memory with nothing to search by meaning ("the red one from 10 minutes ago"): best fit first, then newest.
+    Files that fit less than half of it are left out, unless hardly anything fits."""
+    clues = recall.Clues(_recall_library(), soft, place_roots, now)
+    lib, c = clues.lib, db.conn()
+    order = np.lexsort((-np.maximum(lib.mtime, lib.opened), -np.round(clues.points, 1)))
+    if clues:
+        fitting = np.flatnonzero(clues.share()[order] >= 0.5)
+        order = order[: max(int(fitting[-1]) + 1 if len(fitting) else 0, 200)]
+    want, ids = offset + limit, []
+    for i in range(0, len(order), 400):              # from the best on, only as far as this page needs
+        part = lib.ids[order[i:i + 400]].tolist()
+        rows = {r["id"]: r for r in c.execute(
+            f"SELECT id,name,path,root_id,kind,size,width,height,duration,fps,mtime,taken,codec,pal FROM files "
+            f"WHERE status='done' AND id IN ({','.join('?' * len(part))})", part)}
+        ids += [k for k in part if (r := rows.get(k)) is not None and (not root or r["root_id"] == root)
+                and (not kinds or r["kind"] in kinds) and (not keep or keep(r))]
+        if len(ids) >= want:
+            break
+    ids = ids[offset:want]
+    page = {r["id"]: _file_dict(r) for r in c.execute(f"SELECT * FROM files WHERE id IN ({','.join('?' for _ in ids) or 'NULL'})", ids)}
+    out = [page[i] for i in ids if i in page]
+    for f in out:
+        if why := clues.why(f["id"]):
+            f["why"] = why
+    return out
 
 
 _DETAIL_PARAMS = {"after", "before", "min_size", "max_size", "min_width", "min_height", "min_pixels", "min_duration", "max_duration", "min_fps", "aspect", "codec"}
@@ -1342,9 +1383,9 @@ def voice_warm():
 def _prepare_search(text: str, ctx: dict):
     """The likely final words of a spoken question: read them for meaning now, so the search itself is instant."""
     if embedder.loaded():
-        words = understand_mod.understand(text, **ctx)["text"]
-        if words:
-            embedder.embed_query(words)
+        words = understand_mod.understand(text, **ctx)
+        if words["text"]:
+            embedder.embed_query(words["phrase"])
 
 
 @app.websocket("/api/voice/stream")

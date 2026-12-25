@@ -78,11 +78,11 @@ class UnderstandTests(unittest.TestCase):
         r = U("files bigger than 2 gb")
         self.assertEqual(r["filters"]["min_size"], 2_000_000_000)
 
-    def test_only_the_first_colour_is_read(self):
+    def test_every_colour_is_read_and_stays_in_the_phrase(self):
         r = U("blue and orange sunset")                 # beside other words a colour ranks, it does not filter
         self.assertIsNone(r["color"])
-        self.assertEqual(r["soft"]["color"], "blue")
-        self.assertEqual(r["text"], "orange sunset")
+        self.assertEqual((r["soft"]["color"], r["soft"]["colors"]), ("blue", ["blue", "orange"]))
+        self.assertEqual((r["text"], r["phrase"]), ("sunset", "blue and orange sunset"))
 
     def test_scene_words_are_not_colours(self):
         r = U("a forest at dawn")

@@ -12,7 +12,7 @@ import numpy as np
 
 import json
 
-from . import colors, embedder, extract, hide, media_meta, memory, runtime, sequences
+from . import colors, embedder, extract, hide, looks, media_meta, memory, runtime, sequences
 from .db import DATA_DIR, conn
 
 # Caches and package folders, which hold a program's own files and never a person's pictures.
@@ -620,8 +620,8 @@ def _run(root_id: int, root: str):
                         dom = extract.dominant_color(thumb) if thumb and vis else None
                         pal = _pal(thumb) if vis else None
                         tw, th = extract.thumb_size(thumb) or (None, None)
-                        c.execute("UPDATE files SET vec=?, embed_mode=?, thumb=?, dom=?, pal=?, tw=?, th=?, status='done', error=NULL WHERE id=?",
-                                  (vec.astype(np.float32).tobytes(), mode, thumb, dom, pal, tw, th, r["id"]))
+                        c.execute("UPDATE files SET vec=?, embed_mode=?, thumb=?, dom=?, pal=?, look=?, tw=?, th=?, status='done', error=NULL WHERE id=?",
+                                  (vec.astype(np.float32).tobytes(), mode, thumb, dom, pal, _look(thumb) if vis else None, tw, th, r["id"]))
                         if facts := prep.get("facts"):
                             media_meta.store(c, r["id"], facts)
                     state["done"] += 1
@@ -670,6 +670,18 @@ def _run(root_id: int, root: str):
             start(*_queue.pop(0))
 
 
+looks_epoch = 0             # goes up when colours are filled in later, so what was made from them is made again
+
+
+def _look(thumb):
+    if not thumb:
+        return None
+    try:
+        return looks.measure(extract.THUMB_DIR / thumb)
+    except Exception:
+        return "{}"
+
+
 def _pal(thumb):
     if not thumb:
         return None
@@ -707,14 +719,19 @@ def backfill_colors():
         c.execute("UPDATE files SET pal=NULL")
         c.commit()
         ver.write_text(colors.PALETTE_VERSION)
-    rows = c.execute("SELECT id, thumb, dom FROM files WHERE status='done' AND kind IN ('image','video') AND thumb IS NOT NULL AND thumb!='' "
-                     "AND (dom IS NULL OR pal IS NULL)").fetchall()
+    rows = c.execute("SELECT id, thumb, dom, pal, look FROM files WHERE status='done' AND kind IN ('image','video') AND thumb IS NOT NULL AND thumb!='' "
+                     "AND (dom IS NULL OR pal IS NULL OR look IS NULL)").fetchall()
     for i, r in enumerate(rows):
         dom = r["dom"] if r["dom"] is not None else (extract.dominant_color(r["thumb"]) or "")
-        c.execute("UPDATE files SET dom=?, pal=? WHERE id=?", (dom, _pal(r["thumb"]), r["id"]))
-        if i % 200 == 0:
+        pal = r["pal"] if r["pal"] is not None else _pal(r["thumb"])
+        look = r["look"] if r["look"] is not None else _look(r["thumb"])
+        c.execute("UPDATE files SET dom=?, pal=?, look=? WHERE id=?", (dom, pal, look, r["id"]))
+        if i % 100 == 0:
             c.commit()
+            time.sleep(0.05)                  # an old library has thousands: leave room for whoever is searching
     c.commit()
+    global looks_epoch
+    looks_epoch += bool(rows)
 
 
 _queue: list[tuple[int, str]] = []
