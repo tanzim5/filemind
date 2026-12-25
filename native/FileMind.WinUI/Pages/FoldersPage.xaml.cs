@@ -1,28 +1,45 @@
 using FileMind.Core;
-using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 
 namespace FileMind.Pages;
 
-public sealed class FolderCard(FolderGroup group, ApiClient api)
+public sealed class FolderCard(FolderGroup group, ApiClient api, string caption, string place)
 {
     public string Location => group.Path;
-    public bool Pinned => AppRuntime.Current.Settings.PinnedFolders.Contains(Location);
-    private readonly bool _wasPinned = AppRuntime.Current.Settings.PinnedFolders.Contains(group.Path);
-    public bool Matches(FolderGroup other) => Location == other.Path && FileCount == other.Files &&
-        _wasPinned == Pinned && group.Covers.SequenceEqual(other.Covers);
-    public string Caption => (Pinned ? "Pinned · " : "") + Name;
-    public string Name => Path.GetFileName(Location) is { Length: > 0 } name ? name : Location;
+    public string Caption { get; set; } = caption;
     public int FileCount => group.Files;
     public string Count => group.Files.ToString("N0");
+    /// <summary>When it was last worked in, and where it is.</summary>
+    public string About { get; set; } = $"{DiscoverPage.WhenText(Math.Max(group.Latest, group.Opened))}  ·  {place}";
+    /// <summary>Everything that shows, to tell whether a card that is on screen can stay.</summary>
+    internal string Looks { get; } = LooksOf(group, caption);
+    internal static string LooksOf(FolderGroup g, string caption) => $"{caption}|{g.Files}|{(long)Math.Max(g.Latest, g.Opened) / 3600}|{string.Join(".", g.Covers)}";
+
     public GridLength ExtraWidth => new(group.Covers.Length > 1 ? 1 : 0, GridUnitType.Star);
     public GridLength BottomHeight => new(group.Covers.Length > 2 ? 1 : 0, GridUnitType.Star);
-    private BitmapImage? Cover(int i) => group.Covers.Length > i
-        ? new BitmapImage(api.ThumbUri(group.Covers[i])) { DecodePixelWidth = i == 0 ? 380 : 160 } : null;
+    private readonly BitmapImage?[] _pictures = new BitmapImage?[3];
+    // Kept with the card: coming back to the page shows the same pictures instead of loading them again.
+    private BitmapImage? Cover(int i) => group.Covers.Length <= i ? null
+        : _pictures[i] ??= new BitmapImage { DecodePixelWidth = i == 0 ? 380 : 160, UriSource = TileVm.PreviewUri(group.Covers[i], group.Thumbs.ElementAtOrDefault(i), api) };
+    private Brush? Under(int i) => group.Covers.Length <= i ? null : TinyPictures.Under(group.Covers[i], group.Thumbs.ElementAtOrDefault(i), Ui.Brush("GlassFillStrongBrush"));
+    public Brush? UnderMain => Under(0);
+    public Brush? UnderTop => Under(1);
+    public Brush? UnderBottom => Under(2);
     public BitmapImage? Main => Cover(0);
     public BitmapImage? Top => Cover(1);
     public BitmapImage? Bottom => Cover(2);
+}
+
+/// <summary>A heading of the page with its folders.</summary>
+public sealed class FolderPart(string title, string hint, List<FolderCard> cards)
+{
+    public string Title { get; set; } = title;
+    public string Hint { get; set; } = hint;
+    public Visibility Shown => Title.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public List<FolderCard> Cards { get; set; } = cards;
 }
 
 public sealed partial class FoldersPage : Page
@@ -30,33 +47,46 @@ public sealed partial class FoldersPage : Page
     private List<FolderGroup> _groups = [];
     private AppSettings Preferences => AppRuntime.Current.Settings;
 
+    private int Columns => Math.Max(1, (int)Math.Round((Cards.ActualWidth - Cards.Padding.Left - Cards.Padding.Right) / 260));
+
     private void FitCards()
     {
         if (Cards.ItemsPanelRoot is not ItemsWrapGrid panel || Cards.ActualWidth < 1) return;
-        double available = Cards.ActualWidth - Cards.Padding.Left - Cards.Padding.Right;
-        int columns = Math.Max(1, (int)Math.Round(available / 260));
-        panel.ItemWidth = Math.Max(1, Math.Floor(available / columns));
+        var width = Math.Max(1, Math.Floor((Cards.ActualWidth - Cards.Padding.Left - Cards.Padding.Right) / Columns));
+        if (panel.ItemWidth != width) panel.ItemWidth = width;
     }
 
-    private List<FolderCard> _ordered = [];
+    private List<FolderPart> _parts = [];
+    private readonly Dictionary<string, FolderCard> _cards = new(StringComparer.OrdinalIgnoreCase);
+    private string _shown = "";
 
     private void Refresh()
     {
         if (AppRuntime.Current.Api is not { } api) return;
-        var sorted = FolderOrder.Sort(_groups, Preferences);
-        if (_ordered.Count > 0 && sorted.Count == _ordered.Count && sorted.Zip(_ordered).All(x => x.Second.Matches(x.First))) return;
-        _ordered = sorted.Select(g => new FolderCard(g, api)).ToList();
+        var roots = LeaveOut.Roots;
+        var shared = FolderOrder.Shared(_groups);
+        FolderCard Card(FolderGroup g)
+        {
+            var caption = FolderOrder.Caption(g.Path, shared, roots);
+            if (_cards.TryGetValue(g.Path, out var there) && there.Looks == FolderCard.LooksOf(g, caption)) return there;
+            return _cards[g.Path] = new FolderCard(g, api, caption, FolderOrder.Place(g.Path, roots));
+        }
+        _parts = FolderOrder.Sections(_groups, Preferences, roots, Cards.ActualWidth > 1 ? Columns * 2 : 10).Select(s => new FolderPart(s.Title, s.Hint, s.Folders.Select(Card).ToList())).ToList();
         FilterCards();
     }
 
     private void FilterCards()
     {
         var term = Filter.Text.Trim();
-        var result = term.Length == 0 ? _ordered :
-            _ordered.FindAll(card => card.Location.Contains(term, StringComparison.OrdinalIgnoreCase));
-        Note.Text = result.Count > 0 ? $"{result.Count:N0} folders  ·  {result.Sum(card => card.FileCount):N0} files"
-            : _groups.Count == 0 ? "Add a folder to see its files here." : "No matching folders";
-        Cards.ItemsSource = result;
+        var parts = term.Length == 0 ? _parts
+            : _parts.Select(p => new FolderPart(p.Title, p.Hint, p.Cards.FindAll(c => c.Location.Contains(term, StringComparison.OrdinalIgnoreCase)))).Where(p => p.Cards.Count > 0).ToList();
+        int folders = parts.Sum(p => p.Cards.Count), files = parts.Sum(p => p.Cards.Sum(c => c.FileCount));
+        Note.Text = folders > 0 ? $"{folders:N0} folders  ·  {files:N0} files" : _groups.Count == 0 ? "Add a folder to see its files here." : "No matching folders";
+        // The list is only touched when something in it is different, so coming back finds it as it was left.
+        var now = string.Join("\n", parts.Select(p => p.Title + ":" + string.Join("|", p.Cards.Select(c => c.Location + c.Looks))));
+        if (now == _shown) return;
+        _shown = now;
+        Source.Source = parts;
         FitCards();
     }
 
@@ -77,6 +107,7 @@ public sealed partial class FoldersPage : Page
             Refresh();
         };
         Filter.TextChanged += (_, _) => FilterCards();
+        LeftNote.Click += (_, _) => App.Window?.OpenSettings("Folders");
         var add = new Button { Content = "Add folder", Style = Ui.Style("GlassAccentButton"), CornerRadius = new CornerRadius(7) };
         add.Click += async (_, _) =>
         {
@@ -89,6 +120,7 @@ public sealed partial class FoldersPage : Page
             catch (Exception ex) { Note.Text = ex.Message; }
             finally { add.IsEnabled = true; }
         };
+        LeaveOut.Changed += () => DispatcherQueue.TryEnqueue(async () => { if (IsLoaded) await LoadFoldersAsync(); });
         Loaded += async (_, _) =>
         {
             App.Window?.SetTitle("Folders");
@@ -103,13 +135,18 @@ public sealed partial class FoldersPage : Page
         try
         {
             var api = AppRuntime.Current.Api!;
-            var groups = await api.GetDirectoriesAsync();
+            if (LeaveOut.Roots.Count == 0) LeaveOut.Roots = (await api.GetRootsAsync()).Select(r => r.Path).ToList();
+            var groups = await Task.Run(() => api.GetDirectoriesAsync());
             if (!IsLoaded) return;
             App.Window?.SetCount("folders", groups.Count.ToString("N0"));
             _groups = groups;
             Refresh();
+            await Ui.Breath(this);
+            var left = (await api.GetLeftOutAsync()).Out.Count;
+            LeftNote.Content = left == 1 ? "1 folder left out" : $"{left:N0} folders left out";
+            LeftNote.Visibility = left > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
-        catch (Exception ex) { Note.Text = "Couldn't load folders. " + ex.Message; }
+        catch (Exception ex) { App.Log("folders", ex, ex.Message); Note.Text = "Couldn't load folders. " + ex.Message; }
     }
 
     private void FolderMenu(object sender, Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs e)
@@ -117,22 +154,27 @@ public sealed partial class FoldersPage : Page
         if (sender is not FrameworkElement { DataContext: FolderCard card } row) return;
         e.Handled = true;
         var menu = new MenuFlyout().Inside();
-        var toggle = new MenuFlyoutItem { Text = card.Pinned ? "Unpin folder" : "Pin folder" };
-        toggle.Click += (_, _) =>
+        void Item(string text, string glyph, Action act) { var m = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } }; m.Click += (_, _) => act(); menu.Items.Add(m); }
+        var pinned = Preferences.PinnedFolders.Contains(card.Location);
+        Item(pinned ? "Unpin folder" : "Pin folder", pinned ? "\uE77A" : "\uE718", () =>
         {
-            var settings = AppRuntime.Current.Settings;
-            if (card.Pinned) settings.PinnedFolders.Remove(card.Location);
-            else settings.PinnedFolders.Add(card.Location);
-            settings.Save(AppRuntime.Current.Paths);
+            if (pinned) Preferences.PinnedFolders.Remove(card.Location); else Preferences.PinnedFolders.Add(card.Location);
+            Preferences.Save(AppRuntime.Current.Paths);
             Refresh();
-        };
-        menu.Items.Add(toggle);
+        });
+        Item("Show in Explorer", "\uE838", () =>
+        {
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(card.Location) { UseShellExecute = true }); }
+            catch (Exception ex) { App.Log("open-folder", ex, ex.Message); }
+        });
+        if (LeaveOut.Item(card.Location) is { } leave) { menu.Items.Add(new MenuFlyoutSeparator()); menu.Items.Add(leave); }
         menu.ShowAt(row, e.GetPosition(row));
     }
+
     private void OpenFolder(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is not FolderCard folder) return;
         var query = new FileQuery { DirectoryPath = folder.Location, Sort = LibraryPage.Current?.CurrentSort ?? "mtime" };
-        App.Window?.GoLibrary(LibraryState.From(new LibraryRequest(query, folder.Name)));
+        App.Window?.GoLibrary(LibraryState.From(new LibraryRequest(query, Path.GetFileName(folder.Location) is { Length: > 0 } name ? name : folder.Location)));
     }
 }

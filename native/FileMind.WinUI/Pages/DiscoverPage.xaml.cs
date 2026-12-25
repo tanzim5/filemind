@@ -22,7 +22,7 @@ public sealed partial class DiscoverPage : Page
         InitializeComponent();
         KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
         AllSpaces.Click += (_, _) => App.Window?.ShowPage("spaces");
-        AllProjects.Click += (_, _) => { _allProjects = !_allProjects; DrawProjects(true); };
+        AllProjects.Click += (_, _) => { _allProjects = !_allProjects; _ = DrawProjects(); };
         HiddenProjects.Click += async (_, _) => await ShowAgainAsync();
         SpaceStrip.SizeChanged += (_, _) => DrawSpaces();
         People.SizeChanged += (_, e) => People.Columns = Math.Max(1, (int)(e.NewSize.Width / 208));
@@ -32,7 +32,10 @@ public sealed partial class DiscoverPage : Page
         {
             App.Window?.SetTitle("Discover");
             _cts = new();
-            await Task.WhenAll(LoadAsync(_cts.Token), LoadSpacesAsync(_cts.Token));
+            var life = _cts.Token;
+            await LoadAsync(life);
+            await Breath();
+            await LoadSpacesAsync(life);
         };
         Unloaded += (_, _) => _cts.Cancel();
     }
@@ -80,36 +83,43 @@ public sealed partial class DiscoverPage : Page
     {
         try
         {
-            // The ones with pictures first: a chip with faces is worth more than a bare phrase.
-            var ideas = (await Api.GetIdeasAsync(36, ct)).OrderByDescending(i => i.Top.Count > 0).ToList();
-            ct.ThrowIfCancellationRequested();
-            if (_ideas.Count == 0 || !_ideas.Select(i => i.Q).SequenceEqual(ideas.Select(i => i.Q)))
-            {
-                _ideas = ideas;
-                _at = 0;
-                DrawSuggestions();
-            }
-            // Themes are rebuilt behind the scenes while a folder is being read. Ask again with a growing
-            // wait — quickly at first, then every half minute — instead of poking the engine all day.
+            // The engine keeps what it found, so this answers at once. It asks again only while the very first look is still being
+            // made, with a growing wait. What is on the page is never shuffled while someone looks at it.
             var wait = 2500;
             for (var tries = 0; tries < 40 && !ct.IsCancellationRequested; tries++)
             {
                 var d = await Api.GetDiscoverAsync(ct);
                 ct.ThrowIfCancellationRequested();
-                TakeProjects(d.Groups);
-                DrawThemes(d.Groups);
+                _found = d.Groups.Where(g => g.IsProject).ToList();
+                await DrawProjects();
+                ct.ThrowIfCancellationRequested();
+                await DrawThemesAsync(d.Groups);
+                if (tries == 0) await LoadIdeasAsync(ct);
                 if (!d.Building) break;
-                Note.Text = "Updating projects and themes in the background…";
+                Note.Text = "Looking for projects and themes for the first time…";
                 await Task.Delay(wait, ct);
                 wait = Math.Min(30_000, (int)(wait * 1.6));
             }
-            Note.Text = "";
-            if (_ideas.Count == 0 && ThemesBox.Visibility == Visibility.Collapsed)
-                Note.Text = "Nothing to suggest yet. Add a folder in the Library; once its files are read, themes and searches appear here.";
+            Note.Text = _ideas.Count == 0 && _found.Count == 0 && ThemesBox.Visibility == Visibility.Collapsed
+                ? "Nothing to suggest yet. Add a folder in the Library; once its files are read, projects, themes and searches appear here." : "";
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { App.Log("discover", ex, ex.Message); Note.Text = "Couldn't read your library just now."; }
     }
+
+    private async Task LoadIdeasAsync(CancellationToken ct)
+    {
+        if (_ideas.Count > 0) return;                    // the same ones for as long as the app runs; "More" shows others
+        await Breath();
+        // The ones with pictures first: a chip with faces is worth more than a bare phrase.
+        var ideas = (await Api.GetIdeasAsync(36, ct)).OrderByDescending(i => i.Top.Count > 0).ToList();
+        ct.ThrowIfCancellationRequested();
+        await Breath();
+        _ideas = ideas;
+        DrawSuggestions();
+    }
+
+    private Task Breath() => Ui.Breath(this);
 
     private static void Open(LibraryRequest request)
     {
@@ -120,52 +130,70 @@ public sealed partial class DiscoverPage : Page
     // ------------------------------------------------------------ projects
     private List<DiscoverGroup> _found = [];
     private bool _allProjects;
-    private string _drawnProjects = "";
-
-    private void TakeProjects(List<DiscoverGroup> groups)
-    {
-        _found = groups.Where(g => g.IsProject).ToList();
-        DrawProjects();
-    }
+    private readonly Dictionary<string, (string Looks, UIElement Card)> _cards = [];
 
     private static int ProjectColumns(double width) => Math.Max(1, (int)((width + 20) / 300));
 
-    private void Projects_SizeChanged(object sender, SizeChangedEventArgs e) => DrawProjects();
-
-    /// <summary>Two rows of what was worked on last, or all of them. Drawn again only when something in it changed.</summary>
-    private void DrawProjects(bool force = false)
+    private void Projects_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        var shown = _found.Where(g => !g.Hidden && g.Count > 0).ToList();
-        ProjectsBox.Visibility = _found.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        var columns = ProjectColumns(Projects.ActualWidth > 0 ? Projects.ActualWidth : ActualWidth - 48);
-        var some = shown.Take(_allProjects ? int.MaxValue : columns * 2).ToList();
-        AllProjects.Visibility = shown.Count > columns * 2 ? Visibility.Visible : Visibility.Collapsed;
-        AllProjects.Content = _allProjects ? "Show fewer" : $"Show all {shown.Count:N0}";
-        var hidden = _found.Count - shown.Count;
-        HiddenProjects.Visibility = _allProjects && hidden > 0 ? Visibility.Visible : Visibility.Collapsed;
-        HiddenProjects.Content = hidden == 1 ? "Bring back 1 hidden project" : $"Bring back {hidden:N0} hidden projects";
-        var now = columns + "|" + string.Join("|", some.Select(g => $"{g.Key},{g.Title},{g.Count},{string.Join(".", g.Sample.Select(s => s.Id))},{string.Join(".", g.Tags.Select(t => t.Title))}"));
-        if (!force && now == _drawnProjects) return;
-        _drawnProjects = now;
-        Projects.Columns = columns;
-        Projects.Children.Clear();
-        foreach (var g in some) Projects.Children.Add(ProjectCard(g));
+        if (ProjectColumns(e.NewSize.Width) != ProjectColumns(e.PreviousSize.Width) || e.PreviousSize.Width == 0) _ = DrawProjects();
     }
 
-    private static string WhenText(double unix)
+    /// <summary>What is being worked on now, then what was worked on before (two rows, or all). A card that is already there stays
+    /// the same card, so nothing blinks when one number changes.</summary>
+    private async Task DrawProjects()
+    {
+        var shown = _found.Where(g => !g.Hidden && g.Count > 0).ToList();
+        var width = Projects.ActualWidth > 0 ? Projects.ActualWidth : NowProjects.ActualWidth > 0 ? NowProjects.ActualWidth : ActualWidth - 48;
+        var columns = ProjectColumns(width);
+        var now = shown.Where(g => g.Now).Take(columns * 3).ToList();
+        if (now.Count > columns) now = now.Take(now.Count - now.Count % columns).ToList();       // full rows; the rest leads the next part
+        var before = shown.Except(now).ToList();
+        var some = before.Take(_allProjects ? int.MaxValue : columns * 2).ToList();
+        NowBox.Visibility = now.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ProjectsBox.Visibility = before.Count > 0 || _found.Any(g => g.Hidden) ? Visibility.Visible : Visibility.Collapsed;
+        ProjectsTitle.Text = now.Count > 0 ? "Earlier projects" : "Projects";
+        AllProjects.Visibility = before.Count > columns * 2 ? Visibility.Visible : Visibility.Collapsed;
+        AllProjects.Content = _allProjects ? "Show fewer" : $"Show all {before.Count:N0}";
+        var hidden = _found.Count(g => g.Hidden);
+        HiddenProjects.Visibility = _allProjects && hidden > 0 ? Visibility.Visible : Visibility.Collapsed;
+        HiddenProjects.Content = hidden == 1 ? "Bring back 1 hidden project" : $"Bring back {hidden:N0} hidden projects";
+        if (NowProjects.Columns != columns)
+        {
+            NowProjects.Columns = Projects.Columns = columns;
+            NowProjects.InvalidateMeasure(); Projects.InvalidateMeasure();
+        }
+        if (await Ui.FillAsync(NowProjects, now, CardOf)) await Ui.FillAsync(Projects, some, CardOf);
+    }
+
+    private (UIElement, bool) CardOf(DiscoverGroup g)
+    {
+        var looks = $"{g.Title}|{g.Count}|{Facts(g)}|{string.Join(".", g.Sample.Select(s => s.Id))}|{string.Join(".", g.Tags.Select(t => t.Title))}";
+        if (_cards.TryGetValue(g.Key, out var there) && there.Looks == looks) return (there.Card, false);
+        var card = ProjectCard(g);
+        _cards[g.Key] = (looks, card);
+        return (card, true);
+    }
+
+    private static string Facts(DiscoverGroup g) => $"{g.Count:N0} files · {(g.Days > 1 ? $"{g.Days:N0} days of work · " : "")}{WhenText(g.Last)}";
+
+    internal static string WhenText(double unix)
     {
         var day = DateTimeOffset.FromUnixTimeSeconds((long)unix).LocalDateTime.Date;
         var ago = (DateTime.Today - day).Days;
         return ago <= 0 ? "Today" : ago == 1 ? "Yesterday" : ago < 7 ? $"{ago} days ago" : day.Year == DateTime.Today.Year ? Dates.DayOfYear(day) : Dates.Month(day);
     }
 
+    private static Brush? Under(CoverRef? c) => c is null ? Ui.Brush("GlassFillStrongBrush") : TinyPictures.Under(c.Id, c.ThumbFile, Ui.Brush("GlassFillStrongBrush"));
+    private BitmapImage Picture(CoverRef c, int width) => new() { DecodePixelWidth = width, UriSource = TileVm.PreviewUri(c.Id, c.ThumbFile, Api) };
+
     /// <summary>One large picture and up to three small ones, then the name, how much and when, and its tags.</summary>
     private UIElement ProjectCard(DiscoverGroup g)
     {
         Grid Cell(int index)
         {
-            var cell = new Grid { Background = Ui.Brush("GlassFillStrongBrush") };
-            if (index < g.Sample.Count) cell.Children.Add(new Image { Source = new BitmapImage(Api.ThumbUri(g.Sample[index].Id)) { DecodePixelWidth = index == 0 ? 420 : 160 }, Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+            var cell = new Grid { Background = Under(g.Sample.ElementAtOrDefault(index)) };
+            if (index < g.Sample.Count) cell.Children.Add(new Image { Source = Picture(g.Sample[index], index == 0 ? 420 : 160), Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
             else if (index == 0) cell.Children.Add(new LineIcon { Kind = "folder", Size = 30, Opacity = 0.5, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
             return cell;
         }
@@ -187,7 +215,7 @@ public sealed partial class DiscoverPage : Page
         pic.SizeChanged += (_, e) => { var h = Math.Round(e.NewSize.Width * 0.56); if (double.IsNaN(pic.Height) || Math.Abs(pic.Height - h) > 1) pic.Height = h; };
 
         var name = new TextBlock { Text = g.Title, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
-        var facts = new TextBlock { Text = $"{g.Count:N0} files · {WhenText(g.Last)}", FontSize = 12, Foreground = Ui.Brush("GlassTextSecondaryBrush") };
+        var facts = new TextBlock { Text = Facts(g), FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Ui.Brush("GlassTextSecondaryBrush") };
         var open = new StackPanel { Spacing = 8, Background = new SolidColorBrush(Colors.Transparent), Children = { pic, new StackPanel { Spacing = 1, Children = { name, facts } } } };
         if (g.Detail.Length > 0) ToolTipService.SetToolTip(open, g.Detail);
         var card = new StackPanel { Spacing = 8, Children = { Pressable.Around(open, () => $"{g.Title}, {g.Count:N0} files", () => Open(new LibraryRequest(new FileQuery { Discover = g.Key }, g.Title))) } };
@@ -212,7 +240,7 @@ public sealed partial class DiscoverPage : Page
         Item("Keep as a space", "\uE710", async () => await KeepAsync(g));
         if (g.Detail.Length > 0) Item("Open the folder", "\uE838", () => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(g.Detail) { UseShellExecute = true }); } catch (Exception ex) { App.Log("open-folder", ex, ex.Message); } });
         menu.Items.Add(new MenuFlyoutSeparator());
-        Item("Don't show this project", "\uED1A", async () => { g.Hidden = true; DrawProjects(true); await SayAsync(g, hidden: true); });
+        Item("Don't show this project", "\uED1A", async () => { g.Hidden = true; await DrawProjects(); await SayAsync(g, hidden: true); });
         card.ContextFlyout = menu;
         return card;
     }
@@ -230,7 +258,7 @@ public sealed partial class DiscoverPage : Page
             var name = box.Text.Trim();
             if (name == g.Title) return;
             if (name.Length > 0) g.Title = name;
-            DrawProjects(true);
+            await DrawProjects();
             await SayAsync(g, name: name);
         };
         flyout.ShowAt(at);
@@ -241,7 +269,9 @@ public sealed partial class DiscoverPage : Page
         try
         {
             await Api.SetFoundProjectAsync(g.Key, name, hidden);
-            if (name is { Length: 0 }) TakeProjects((await Api.GetDiscoverAsync()).Groups);      // an empty name gives it its own back
+            if (name is not { Length: 0 }) return;
+            _found = (await Api.GetDiscoverAsync()).Groups.Where(x => x.IsProject).ToList();      // an empty name gives it its own back
+            await DrawProjects();
         }
         catch (Exception ex) { App.Log("project", ex, ex.Message); Note.Text = "Couldn't save that just now."; }
     }
@@ -260,14 +290,14 @@ public sealed partial class DiscoverPage : Page
     {
         var back = _found.Where(g => g.Hidden).ToList();
         foreach (var g in back) g.Hidden = false;
-        DrawProjects(true);
+        await DrawProjects();
         foreach (var g in back) await SayAsync(g, hidden: false);
     }
 
     // ------------------------------------------------------------ themes
     private List<DiscoverGroup> _themes = [];
 
-    private void DrawThemes(List<DiscoverGroup> groups)
+    private async Task DrawThemesAsync(List<DiscoverGroup> groups)
     {
         var next = groups.Where(g => g.Key.StartsWith("theme:") && g.Count > 0).ToList();
         // While a folder is being read the counts move every few seconds. Rebuilding the grid for that
@@ -285,11 +315,11 @@ public sealed partial class DiscoverPage : Page
         }
         _themes = next;
         Themes.Children.Clear();
-        foreach (var g in _themes) Themes.Children.Add(ThemeCard(g));
         ThemesBox.Visibility = _themes.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         NewPerson.Visibility = _themes.Any(t => t.Key == LibraryPage.PeopleKey) ? Visibility.Visible : Visibility.Collapsed;      // the themes may still be on their way
         PeopleBox.Visibility = _allSpaces.Any(s => s.Person) || _themes.Any(t => t.Key == LibraryPage.PeopleKey) ? Visibility.Visible : Visibility.Collapsed;
-        Themes.Columns = ColumnsFor(Themes.ActualWidth);
+        Themes.Columns = ColumnsFor(Themes.ActualWidth > 0 ? Themes.ActualWidth : Projects.ActualWidth);
+        await Ui.FillAsync(Themes, _themes, g => (ThemeCard(g), true), 3);
     }
 
     /// <summary>Changes only what moved on a card that is already on screen.</summary>
@@ -301,8 +331,8 @@ public sealed partial class DiscoverPage : Page
         var wasCover = was.Sample.FirstOrDefault()?.Id;
         var nowCover = now.Sample.FirstOrDefault()?.Id;
         if (wasCover == nowCover || nowCover is null || card.Children.ElementAtOrDefault(0) is not Grid pic) return;
-        if (pic.Children.FirstOrDefault() is Image image) image.Source = new BitmapImage(Api.ThumbUri(nowCover.Value)) { DecodePixelWidth = 480 };
-        else pic.Children.Insert(0, new Image { Source = new BitmapImage(Api.ThumbUri(nowCover.Value)) { DecodePixelWidth = 480 }, Stretch = Stretch.UniformToFill });
+        if (pic.Children.FirstOrDefault() is Image image) image.Source = Picture(now.Sample[0], 480);
+        else pic.Children.Insert(0, new Image { Source = Picture(now.Sample[0], 480), Stretch = Stretch.UniformToFill });
     }
 
     /// <summary>Equal columns that follow the width, so the grid fills the page with no ragged edge.</summary>
@@ -313,9 +343,9 @@ public sealed partial class DiscoverPage : Page
     /// <summary>A 4:3 picture with rounded corners, the theme's name and its file count underneath.</summary>
     private UIElement ThemeCard(DiscoverGroup g)
     {
-        var pic = new Grid { MinHeight = 90, CornerRadius = new CornerRadius(8), Background = Ui.Brush("GlassFillStrongBrush") };
+        var pic = new Grid { MinHeight = 90, CornerRadius = new CornerRadius(8), Background = Under(g.Sample.FirstOrDefault()) };
         pic.SizeChanged += (_, e) => { var h = Math.Round(e.NewSize.Width * 0.75); if (double.IsNaN(pic.Height) || Math.Abs(pic.Height - h) > 1) pic.Height = h; };
-        if (g.Sample.Count > 0) pic.Children.Add(new Image { Source = new BitmapImage(Api.ThumbUri(g.Sample[0].Id)) { DecodePixelWidth = 480 }, Stretch = Stretch.UniformToFill });
+        if (g.Sample.Count > 0) pic.Children.Add(new Image { Source = Picture(g.Sample[0], 480), Stretch = Stretch.UniformToFill });
         pic.Children.Add(new Microsoft.UI.Xaml.Controls.Border { CornerRadius = new CornerRadius(8), BorderBrush = Ui.Brush("GlassStrokeBrush"), BorderThickness = new Thickness(1), IsHitTestVisible = false });
         var card = new StackPanel { Spacing = 8, Background = new SolidColorBrush(Colors.Transparent) };
         card.Children.Add(pic);
@@ -341,8 +371,8 @@ public sealed partial class DiscoverPage : Page
             var faces = new StackPanel { Orientation = Orientation.Horizontal, Spacing = -8 };
             foreach (var c in idea.Top.Take(2))
             {
-                var face = new Grid { Width = 24, Height = 24, CornerRadius = new CornerRadius(5), Background = Ui.Brush("GlassFillStrongBrush") };
-                face.Children.Add(new Image { Source = new BitmapImage(Api.ThumbUri(c.Id)) { DecodePixelWidth = 60 }, Stretch = Stretch.UniformToFill });
+                var face = new Grid { Width = 24, Height = 24, CornerRadius = new CornerRadius(5), Background = Under(c) };
+                face.Children.Add(new Image { Source = Picture(c, 60), Stretch = Stretch.UniformToFill });
                 faces.Children.Add(face);
             }
             if (faces.Children.Count > 0) row.Children.Add(faces);

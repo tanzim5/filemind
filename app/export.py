@@ -1,19 +1,19 @@
 """Exports made with FFmpeg: clips, conversions, smaller copies, soundtracks, GIFs and contact sheets.
 
-An export always writes a new file. The original is only ever read. Jobs run one at a time in the background so a
-long encode never competes with itself for the CPU; each reports progress and can be cancelled.
+An export always writes a new file. The original is only ever read. Videos and sounds run one at a time in the background so a
+long encode never competes with itself for the CPU, pictures a few at a time; each reports progress and can be cancelled.
 """
 import math
 import os
 import subprocess
-import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PIL import Image
 
-from . import db, media_meta
+from . import db, extract, media_meta
 
 VIDEO_FORMATS = ("mp4", "webm", "gif")
 KEPT_VIDEO = ("mp4", "webm", "mov", "mkv", "m4v")     # containers a video may stay in when the format is "same"
@@ -28,6 +28,8 @@ _queue: list[int] = []
 _wake = threading.Event()
 _next_id = 1
 _worker: threading.Thread | None = None
+PICTURES_AT_ONCE = max(1, min(4, (os.cpu_count() or 2) // 3))
+LARGE = 40_000_000                                    # pixels: a picture of this size needs the memory for itself
 
 
 # ---------------------------------------------------------------- what to make
@@ -344,21 +346,38 @@ def _ensure_worker():
             _worker.start()
 
 
-def _work():
-    while True:
-        with _lock:
-            job_id = _queue.pop(0) if _queue else None
-            job = _jobs.get(job_id) if job_id else None
+def _next_jobs() -> list[dict]:
+    """The next job, and when that is a picture the ones right behind it that can be made along with it."""
+    def small(job):
+        return job["kind"] == "image" and (job["facts"]["width"] or 0) * (job["facts"]["height"] or 0) < LARGE
+
+    taken = []
+    with _lock:
+        while _queue and len(taken) < PICTURES_AT_ONCE:
+            job = _jobs.get(_queue[0])
+            if taken and not (job and small(job) and small(taken[0])):
+                break
+            _queue.pop(0)
             if job is not None:
                 job["status"] = "running"
-        if job is None:
+                taken.append(job)
+    return taken
+
+
+def _work():
+    while True:
+        jobs = _next_jobs()
+        if not jobs:
             _wake.clear()
             with _lock:
                 waiting = bool(_queue)
             if not waiting:
                 _wake.wait()
-            continue
-        _run(job)
+        elif len(jobs) == 1:
+            _run(jobs[0])
+        else:
+            with ThreadPoolExecutor(len(jobs), "export") as together:
+                list(together.map(_run, jobs))
 
 
 def _run(job: dict):
@@ -410,9 +429,8 @@ def _run(job: dict):
 
 
 def _ffmpeg(job: dict, cmd: list[str], seconds: float | None):
-    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                            text=True, encoding="utf-8", errors="replace", creationflags=flags)
+                            text=True, encoding="utf-8", errors="replace", creationflags=extract.QUIET)
     with _lock:
         _procs[job["id"]] = proc
         if job["status"] == "cancelling":      # cancelled between being picked up and FFmpeg starting
@@ -472,6 +490,7 @@ def _image(job: dict, part: Path):
                 quality -= 10
                 im.save(part, "JPEG", quality=quality, optimize=True, **options)
         elif fmt == "webp":
-            im.save(part, "WEBP", quality=88, method=4, **options)
+            im.save(part, "WEBP", quality=88, method=2, **options)      # three times as fast as method 4, for files of the same size
         else:
-            im.save(part, "PNG", optimize=True, **options)
+            # "optimize" tries everything there is to save the last 6% and took 1.4 seconds a picture instead of 0.2.
+            im.save(part, "PNG", compress_level=6, **options)

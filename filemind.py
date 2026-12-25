@@ -61,6 +61,9 @@ def _tell_ready():
 
 
 def main():
+    # Python lets one thread run at a time and hands over after 5 ms. A click that needs ten hand-overs would wait 50 ms behind
+    # the search model or the folder reader; at 1 ms the window keeps its pace and the work behind it is about 1 % slower.
+    sys.setswitchinterval(0.001)
     import uvicorn
     from app.main import app
     with socket.socket() as s:              # bind, not connect: connecting to a closed port takes 2 s on Windows

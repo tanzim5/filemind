@@ -163,6 +163,18 @@ class ScanTests(unittest.TestCase):
             self.c.execute(f"DELETE FROM {table}")
         self.c.commit()
 
+    def test_numbered_pictures_that_are_no_animation_are_only_looked_at_once(self):
+        folder = Path(tempfile.mkdtemp())
+        for i in range(1, 15):
+            Image.new("RGB", (640, 480), (250 * (i % 2), 40, 200 * (i % 3 == 0))).save(folder / f"photo_{i:04d}.bmp")
+        info, = sequences.detect(sorted(p.name for p in folder.iterdir()))
+        info["dir"] = str(folder)
+        self.assertFalse(sequences.verify(dict(info)))
+        sequences._unlike = None                                          # File Mind was started again
+        with patch.object(sequences, "_look_alike", side_effect=AssertionError("opened again")):
+            self.assertFalse(sequences.verify(dict(info)))
+        self.assertNotIn("photo", (sequences.DATA_DIR / "not_sequences.txt").read_text())
+
     def test_backfill_never_uses_first_png_as_video_metadata(self):
         from app import media_meta
         indexer.scan(1, str(self.dir))

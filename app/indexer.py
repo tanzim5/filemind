@@ -12,7 +12,7 @@ import numpy as np
 
 import json
 
-from . import colors, embedder, extract, hide, looks, media_meta, memory, prompts, runtime, sequences
+from . import colors, embedder, extract, hide, leftout, looks, media_meta, memory, prompts, runtime, sequences, tiny
 from .db import DATA_DIR, conn
 
 # Caches and package folders, which hold a program's own files and never a person's pictures.
@@ -263,6 +263,8 @@ def configure_workspace(body):
 
 
 def _excluded(path, root):
+    if leftout.is_out(os.path.dirname(path)):
+        return True
     if not _prefs.get("exclude"):
         return False
     parts = Path(os.path.relpath(path, root)).parts[:-1]
@@ -315,9 +317,7 @@ def drop_files(c, where: str, args: tuple = (), previews: list | None = None) ->
     for table in _FILE_LINKS:
         c.execute(f"DELETE FROM {table} WHERE file_id IN (SELECT id FROM files WHERE {where})", args)
     c.execute(f"DELETE FROM files WHERE {where}", args)
-    c.execute("DELETE FROM dup_cache")
-    c.execute("DELETE FROM discover_cache")
-    c.commit()
+    c.commit()                                        # what Discover and Duplicates keep leaves these files out by itself
     invalidate()
     removal_epoch += 1
     ids = {r["id"] for r in rows}
@@ -393,10 +393,12 @@ def prune_missing(c, paths=None, gone=None):
     return removed
 
 
-def _walk(root: str, excluded: set, skipped: list):
+def _walk(root: str, excluded: set, skipped: list, only: dict | None = None):
     """Like os.walk, but it keeps the directory entries. On Windows those already carry the size and
-    times, so the scanner gets them for nothing instead of asking the disk again for every file."""
-    stack = [root]
+    times, so the scanner gets them for nothing instead of asking the disk again for every file.
+    With `only` ({folder: whether to look deeper}) it looks just there."""
+    stack = [root] if only is None else [f for f in only if _reachable(root, f, excluded)]
+    flat = set() if only is None else {f for f in stack if not only[f]}
     data_dir = os.path.normcase(str(DATA_DIR))
     while stack:
         here = stack.pop()
@@ -405,6 +407,8 @@ def _walk(root: str, excluded: set, skipped: list):
                 entries = list(it)
         except OSError:
             skipped.append(os.path.normcase(here))
+            continue
+        if {"index.db", "thumbs"} <= {e.name for e in entries}:        # what another copy of File Mind keeps: thousands of previews
             continue
         files = []
         for e in entries:
@@ -415,27 +419,55 @@ def _walk(root: str, excluded: set, skipped: list):
             if not is_dir:
                 files.append(e)
                 continue
+            if here in flat:
+                continue
             if e.name in SKIP_DIRS or os.path.normcase(e.path) == data_dir:
                 continue
             if e.name.casefold().endswith(SKIP_SUFFIXES):
                 continue
-            if excluded and e.name.casefold() in excluded:
+            if excluded and e.name.casefold() in excluded or leftout.is_out(e.path) and not leftout.stays_below(e.path):
                 skipped.append(os.path.normcase(e.path))
                 continue
             stack.append(e.path)
         yield here, files
 
 
-def scan(root_id: int, root: str) -> int:
-    """Walk the folder, register new/changed files, drop vanished ones. Returns file count."""
+def _reachable(root: str, folder: str, excluded: set) -> bool:
+    """Whether a walk from the top would have come to this folder."""
+    inside = os.path.relpath(folder, root)
+    if inside.startswith("..") or os.path.isabs(inside):
+        return False
+    if inside == ".":
+        return True
+    here, data_dir = root, os.path.normcase(str(DATA_DIR))
+    for name in Path(inside).parts:
+        here = os.path.join(here, name)
+        low = name.casefold()
+        if name in SKIP_DIRS or low.endswith(SKIP_SUFFIXES) or low in excluded or os.path.normcase(here) == data_dir:
+            return False
+        if os.path.isdir(os.path.join(here, "thumbs")) and os.path.isfile(os.path.join(here, "index.db")):
+            return False
+        if leftout.is_out(here) and not leftout.stays_below(here):
+            return False
+    return True
+
+
+def scan(root_id: int, root: str, only: dict | None = None) -> int:
+    """Walk the folder, register new/changed files, drop vanished ones. Returns file count.
+    With `only`, just those folders inside it are looked at; everything else stays as it is."""
     c = conn()
     seen = set()
     excluded = set(_prefs.get("exclude", []))
     skipped = []
     # One read of what this folder already holds, instead of a query per file on disk.
-    known = {r["path"]: r for r in c.execute(
-        "SELECT id, path, mtime, size, status, thumb, seq_json FROM files WHERE root_id=?", (root_id,))}
-    for dirpath, entries in _walk(root, excluded, skipped):
+    held = "SELECT id, path, mtime, size, status, thumb, seq_json FROM files WHERE root_id=?"
+    known = {r["path"]: r for r in c.execute(held, (root_id,))} if only is None else {}
+    for dirpath, entries in _walk(root, excluded, skipped, only):
+        if only is not None:
+            known.update((r["path"], r) for r in c.execute(held + " AND parent=?", (root_id, os.path.normcase(dirpath))))
+        if leftout.is_out(dirpath):                   # only here on the way to a folder inside it that stays
+            seen.update(e.path for e in entries)
+            continue
         members = set()
         names = [e.name for e in entries]
         for info in sequences.detect(names):          # thousands of numbered frames become one item
@@ -497,11 +529,11 @@ def scan(root_id: int, root: str) -> int:
     return len(seen)
 
 
-def _run(root_id: int, root: str):
+def _run(root_id: int, root: str, only: dict | None = None):
     c = conn()
     try:
         state.update(phase="scanning", message="Scanning folder…", done=0, errors=0, total=0)
-        scan(root_id, root)
+        scan(root_id, root, only)
         hide.classify(conn())
         c.execute("UPDATE files SET status='pending', error=NULL WHERE root_id=? AND status='error' AND "
                   "(error LIKE '%CUDA%' OR error LIKE '%out of memory%' OR "              # blamed on the GPU, not the file
@@ -513,11 +545,11 @@ def _run(root_id: int, root: str):
             "ORDER BY CASE kind WHEN 'image' THEN 0 WHEN 'doc' THEN 1 WHEN 'text' THEN 1 WHEN 'audio' THEN 2 ELSE 3 END, "
             "mtime DESC, id",                 # recent files first: they're the ones people look for
             (root_id,)).fetchall()
-        if _prefs.get("exclude"):
-            pending = [r for r in pending if not _excluded(r["path"], root)]
-        # regenerate thumbnails made by older versions (different size)
+        pending = [r for r in pending if not _excluded(r["path"], root)]
+        # regenerate thumbnails made by older versions (different size); not for the sake of one new file
+        whole = only is None
         for r in c.execute("SELECT id, path, kind, thumb FROM files WHERE root_id=? AND status='done' "
-                           "AND kind IN ('image','video')", (root_id,)).fetchall():
+                           "AND kind IN ('image','video')", (root_id,)).fetchall() if whole else ():
             p = Path(r["path"])
             if r["thumb"] != extract._thumb_path(p).name and not _excluded(p, root) and p.exists():
                 t = extract.make_thumb(p, r["kind"])
@@ -525,7 +557,7 @@ def _run(root_id: int, root: str):
                     tw, th = extract.thumb_size(t) or (None, None)
                     c.execute("UPDATE files SET thumb=?, tw=?, th=? WHERE id=?", (t, tw, th, r["id"]))
         for r in c.execute("SELECT id, path, kind FROM files WHERE root_id=? AND status='done' "
-                           "AND kind IN ('doc','text','code') AND (thumb IS NULL OR thumb='')", (root_id,)).fetchall():
+                           "AND kind IN ('doc','text','code') AND (thumb IS NULL OR thumb='')", (root_id,)).fetchall() if whole else ():
             p = Path(r["path"])
             t = extract.make_thumb(p, r["kind"]) if not _excluded(p, root) and p.exists() else None
             if t:
@@ -691,7 +723,34 @@ def _stack(wait=None) -> None:
 
 def _afterwards() -> None:
     media_meta.backfill()
+    tiny.backfill()
     _stack(lambda: time.sleep(0.05))
+    freshen_pages()
+    memory.after_work(5)
+
+
+_soon: threading.Timer | None = None
+
+
+def freshen_soon(seconds: float = 4.0) -> None:
+    """After a click that changed what is shown: the page on screen gets its answer first. Clicks close together count as one."""
+    global _soon
+    if _soon is not None:
+        _soon.cancel()
+    _soon = threading.Timer(seconds, freshen_pages)
+    _soon.daemon = True
+    _soon.start()
+
+
+def freshen_pages() -> None:
+    """Discover and Duplicates keep their last result; bring it up to date now, so that opening them never has to."""
+    from . import discover, duplicates
+    if state["running"]:
+        return
+    if discover.has_projects():
+        discover.freshen()
+    if not state["running"]:
+        duplicates.freshen()
 
 
 looks_epoch = 0             # goes up when colours are filled in later, so what was made from them is made again
@@ -758,18 +817,19 @@ def backfill_colors():
     looks_epoch += bool(rows)
 
 
-_queue: list[tuple[int, str]] = []
+_queue: list[tuple[int, str, dict | None]] = []
 
 
-def start(root_id: int, root: str) -> bool:
-    """Starts reading a folder, or queues it behind the one being read."""
+def start(root_id: int, root: str, only: dict | None = None) -> bool:
+    """Starts reading a folder, or queues it behind the one being read. `only`: see scan()."""
     global _thread
     if state["running"]:
-        if (root_id, root) not in _queue and state["root_id"] != root_id:
-            _queue.append((root_id, root))
+        job = (root_id, root, only)
+        if job not in _queue and (only is not None or state["root_id"] != root_id):
+            _queue.append(job)
         return False
     state.update(running=True, stop=False, root_id=root_id, root=root, started=time.time())
-    _thread = threading.Thread(target=_run, args=(root_id, root), daemon=True)
+    _thread = threading.Thread(target=_run, args=(root_id, root, only), daemon=True)
     _thread.start()
     return True
 

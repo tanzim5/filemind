@@ -16,23 +16,21 @@
           <TextBlock Text="{x:Bind DocumentText, Mode=OneWay}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
                      FontFamily="Segoe UI, Nirmala UI" FontSize="12" Foreground="#212121"/>
         </Border>
-        <Image x:Name="ScrubPreview" Stretch="UniformToFill" IsHitTestVisible="False" Visibility="Collapsed"/>
-        <local:LineIcon Kind="{x:Bind IconKind}" Size="38" Opacity="0.5" Visibility="{x:Bind GlyphVisible}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <Image x:Name="ScrubPreview" x:Load="{x:Bind Scrubs, Mode=OneWay}" Stretch="UniformToFill" IsHitTestVisible="False" Visibility="Collapsed"/>
+        <local:LineIcon x:Name="Glyph" x:Load="{x:Bind HasGlyph}" Kind="{x:Bind IconKind}" Size="38" Opacity="0.5" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         <local:AudioCard x:Name="SoundPreview" x:Load="{x:Bind IsAudio}" Vm="{x:Bind}"/>
-        <Rectangle Fill="{StaticResource TileScrimBrush}" Height="70" VerticalAlignment="Bottom"
-                   Visibility="{x:Bind ScrimVisible, Mode=OneWay}"/>
+        <Rectangle x:Name="Scrim" x:Load="{x:Bind HasScrim, Mode=OneWay}" Fill="{StaticResource TileScrimBrush}" Height="70" VerticalAlignment="Bottom"/>
         <TextBlock x:Name="WhyLine" x:Load="{x:Bind HasWhy}" Text="{x:Bind WhyText}" FontSize="12" Margin="12,0,26,9" VerticalAlignment="Bottom"
                    TextTrimming="CharacterEllipsis" MaxLines="1" Foreground="#E6FFFFFF" IsHitTestVisible="False"/>
-        <TextBlock Text="{x:Bind Name}" FontSize="12" Margin="{x:Bind NameMargin}" VerticalAlignment="Bottom"
-                   TextTrimming="CharacterEllipsis" MaxLines="1" Foreground="White"
-                   Visibility="{x:Bind NameVisible, Mode=OneWay}"/>
-        <Border Width="11" Height="11" CornerRadius="6" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,10,13" BorderBrush="#CCFFFFFF" BorderThickness="1.5"
-                Background="{x:Bind LabelBrush, Mode=OneWay}" Visibility="{x:Bind LabelVisible, Mode=OneWay}" IsHitTestVisible="False"/>
+        <TextBlock x:Name="NameLine" x:Load="{x:Bind HasName, Mode=OneWay}" Text="{x:Bind Name}" FontSize="12" Margin="{x:Bind NameMargin}" VerticalAlignment="Bottom"
+                   TextTrimming="CharacterEllipsis" MaxLines="1" Foreground="White"/>
+        <Border x:Name="LabelDot" x:Load="{x:Bind HasLabel, Mode=OneWay}" Width="11" Height="11" CornerRadius="6" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,10,13" BorderBrush="#CCFFFFFF" BorderThickness="1.5"
+                Background="{x:Bind LabelBrush, Mode=OneWay}" IsHitTestVisible="False"/>
         <Border x:Name="MarkBadge" x:Load="{x:Bind HasMark, Mode=OneWay}" Width="18" Height="18" CornerRadius="5" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,28,9"
                 Background="{x:Bind MarkBrush, Mode=OneWay}" AutomationProperties.Name="{x:Bind MarkName, Mode=OneWay}" IsHitTestVisible="False">
           <local:LineIcon Kind="{x:Bind MarkKind, Mode=OneWay}" Size="11" Foreground="White"/>
         </Border>
-        <Border Visibility="{x:Bind BadgeVisible}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,10,0"
+        <Border x:Name="LengthBadge" x:Load="{x:Bind HasBadge}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,10,0"
                 Background="#99000000" CornerRadius="4" Padding="8,2">
           <TextBlock Text="{x:Bind Badge}" FontSize="12" Foreground="White"/>
         </Border>
@@ -45,15 +43,14 @@
             <TextBlock Text="{x:Bind StackText, Mode=OneWay}" FontSize="12" Foreground="White"/>
           </StackPanel>
         </Border>
-        <Border Width="26" Height="26" CornerRadius="5" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10,10,0,0"
+        <Border x:Name="TickBox" x:Load="{x:Bind HasTick, Mode=OneWay}" Width="26" Height="26" CornerRadius="5" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10,10,0,0"
                 Background="#88000000" BorderBrush="#CCFFFFFF" BorderThickness="1.5"
-                Tapped="Check_Tapped" Visibility="{x:Bind CheckVisible, Mode=OneWay}">
+                Tapped="Check_Tapped">
           <Grid Background="{x:Bind CheckBrush, Mode=OneWay}" CornerRadius="4">
             <local:LineIcon Kind="check" Size="13" Foreground="White" Visibility="{x:Bind RingVisibleCheck, Mode=OneWay}"/>
           </Grid>
         </Border>
-        <Border BorderBrush="{StaticResource AccentBrush}" BorderThickness="2.5" CornerRadius="8" IsHitTestVisible="False"
-                Visibility="{x:Bind RingVisible, Mode=OneWay}"/>
+        <Border x:Name="Ring" x:Load="{x:Bind HasRing, Mode=OneWay}" BorderBrush="{StaticResource AccentBrush}" BorderThickness="2.5" CornerRadius="8" IsHitTestVisible="False"/>
       </local:Pressable>
     </DataTemplate>
   </Page.Resources>
@@ -154,7 +151,7 @@
       <!-- Tiles -->
       <Grid Grid.Column="1">
         <ScrollViewer x:Name="TileScroll" ViewChanged="TileScroll_ViewChanged" VerticalScrollBarVisibility="Hidden" Padding="0">
-          <ItemsRepeater x:Name="TileRepeater" VerticalCacheLength="0.5" Margin="0,88,0,24" ItemTemplate="{StaticResource TileTemplate}" Layout="{StaticResource TileLayoutInstance}"/>
+          <ItemsRepeater x:Name="TileRepeater" HorizontalCacheLength="0" VerticalCacheLength="0" Margin="0,88,0,24" ItemTemplate="{StaticResource TileTemplate}" Layout="{StaticResource TileLayoutInstance}"/>
         </ScrollViewer>
         <Canvas x:Name="GuideHost" IsHitTestVisible="False"/>
         <!-- The months, in the empty strip between the tiles and the edge of the window. -->
@@ -277,7 +274,7 @@
         <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
 
-      <!-- The search pill. Each Enter adds a search tag; tags combine. -->
+      <!-- The search pill. Each Enter is a new search. -->
       <Border x:Name="SearchPill" Height="30" CornerRadius="6" Padding="10,0,2,0" HorizontalAlignment="Stretch" VerticalAlignment="Center"
               Background="{StaticResource FieldFillBrush}" BorderBrush="{StaticResource FieldBorderBrush}" BorderThickness="1">
         <Grid ColumnSpacing="8">
@@ -304,6 +301,9 @@
             </TextBox>
           </Grid>
           <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2">
+          <Button x:Name="SearchClear" Style="{StaticResource BarButton}" Width="26" Height="26" Click="SearchClear_Click" Visibility="Collapsed"
+                  AutomationProperties.Name="Clear the search" ToolTipService.ToolTip="Clear the search (Esc)">
+            <local:LineIcon Kind="close" Size="11"/></Button>
           <Button Style="{StaticResource BarButton}" Width="26" Height="26" Click="History_Click"
                   AutomationProperties.Name="Search history" ToolTipService.ToolTip="Recent and pinned searches">
             <FontIcon Glyph="&#xE81C;" FontSize="15"/></Button>

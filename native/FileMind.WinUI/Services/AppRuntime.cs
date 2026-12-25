@@ -51,7 +51,7 @@ public sealed class AppRuntime
     public (string Data, string Models, string Runtime, string Logs) StorageFolders()
     {
         if (SourceLabel is not null && EngineLocator.FindSourceCheckout(AppContext.BaseDirectory) is { } src)
-            return (Path.Combine(src.WorkingDir, "data"), Path.Combine(src.WorkingDir, "models"), Path.Combine(src.WorkingDir, ".venv"), Paths.Logs);
+            return (Environment.GetEnvironmentVariable("FILEMIND_DATA") is { Length: > 0 } moved ? moved : Path.Combine(src.WorkingDir, "data"), Path.Combine(src.WorkingDir, "models"), Path.Combine(src.WorkingDir, ".venv"), Paths.Logs);
         return (Paths.Data, Paths.Models, Paths.Runtime, Paths.Logs);
     }
 

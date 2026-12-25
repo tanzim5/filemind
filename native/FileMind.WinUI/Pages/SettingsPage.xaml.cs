@@ -189,6 +189,14 @@ public sealed partial class SettingsPage : Page
         Highlight(SecAppearance);
     }
 
+    protected override void OnNavigatedTo(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
+    {
+        base.OnNavigatedTo(e);
+        if (e.Parameter is not string wanted || _sections.FirstOrDefault(s => s.Name == wanted).Card is not { } card) return;
+        // The cards above it fill themselves first, and grow while they do.
+        Loaded += async (_, _) => { await Task.Delay(250); if (IsLoaded) JumpTo(card); };
+    }
+
     /// <summary>Scrolls a section's card to the top of the panel and marks its chip.</summary>
     private void JumpTo(FrameworkElement card)
     {

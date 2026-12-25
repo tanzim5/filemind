@@ -49,12 +49,53 @@ class ScanTests(unittest.TestCase):
         found = {Path(p).name for p in self.paths()}
         self.assertEqual(found, {"holiday.jpg", "clip.mp4", "frame.png"})
 
+    def test_the_previews_of_another_copy_of_file_mind_are_not_pictures(self):
+        write(self.root / "tool" / "data" / "index.db")
+        write(self.root / "tool" / "data" / "thumbs" / "abc.jpg")
+        write(self.root / "tool" / "shot.jpg")
+        write(self.root / "thumbs" / "mine.jpg")                 # a folder of that name alone is a person's own
+        indexer.scan(self.rid, str(self.root))
+        indexer.scan(self.rid, str(self.root), {str(self.root / "tool" / "data" / "thumbs"): True})
+        self.assertEqual({Path(p).name for p in self.paths()}, {"shot.jpg", "mine.jpg"})
+
     def test_parent_folder_is_stored_for_the_folder_filter(self):
         write(self.root / "trip" / "clip.mp4")
         indexer.scan(self.rid, str(self.root))
         row = self.c.execute("SELECT path, parent FROM files WHERE root_id=?", (self.rid,)).fetchone()
         self.assertEqual(row["parent"], os.path.normcase(str(self.root / "trip")))
         self.assertEqual(row["parent"], os.path.normcase(os.path.dirname(row["path"])))
+
+    def test_only_the_folders_that_changed_are_looked_at(self):
+        for name in ("one/a.jpg", "one/deep/b.jpg", "two/c.jpg"):
+            write(self.root / name)
+        indexer.scan(self.rid, str(self.root))
+        write(self.root / "one" / "new.jpg")
+        write(self.root / "one" / "deep" / "new.jpg")
+        write(self.root / "two" / "new.jpg")
+        write(self.root / "moved" / "in" / "d.jpg")
+        write(self.root / "node_modules" / "pkg" / "logo.jpg")
+        (self.root / "one" / "a.jpg").unlink()
+        (self.root / "two" / "c.jpg").unlink()
+        short = lambda: {Path(p).relative_to(self.root).as_posix() for p in self.paths()}  # noqa: E731
+        indexer.scan(self.rid, str(self.root), {str(self.root / "one"): False, str(self.root / "moved"): True,
+                                               str(self.root / "node_modules" / "pkg"): True, str(self.root.parent): True,
+                                               str(self.root / "not there"): False})
+        self.assertEqual(short(), {"one/new.jpg", "one/deep/b.jpg", "two/c.jpg", "moved/in/d.jpg"})
+        indexer.scan(self.rid, str(self.root))
+        self.assertEqual(short(), {"one/new.jpg", "one/deep/b.jpg", "one/deep/new.jpg", "two/new.jpg", "moved/in/d.jpg"})
+
+    def test_places_seen_while_reading_wait_their_turn(self):
+        was, indexer._queue[:] = dict(indexer.state), []
+        try:
+            indexer.state.update(running=True, root_id=self.rid)
+            self.assertFalse(indexer.start(self.rid, "x"))                      # being read already
+            self.assertEqual(indexer._queue, [])
+            for _ in range(2):
+                self.assertFalse(indexer.start(self.rid, "x", {"x/new": False}))
+            self.assertEqual(indexer._queue, [(self.rid, "x", {"x/new": False})])
+        finally:
+            indexer._queue[:] = []
+            indexer.state.update(was)
 
     def test_a_changed_file_is_read_again_and_a_removed_one_is_dropped(self):
         a, b = write(self.root / "a.jpg"), write(self.root / "b.jpg")

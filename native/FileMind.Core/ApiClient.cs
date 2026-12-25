@@ -58,6 +58,9 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
         if (!response.IsSuccessStatusCode) throw new EngineException(await ReadErrorAsync(response), (int)response.StatusCode);
     }
     public Task ReindexAsync(int id, CancellationToken ct = default) => PostAsync<JsonElement>($"/api/roots/{id}/index", null, ct);
+    /// <summary>Looks only where something changed: in these folders, and in these ones with everything below them.</summary>
+    public Task ReindexAsync(int id, IEnumerable<string> folders, IEnumerable<string> trees, CancellationToken ct = default) =>
+        PostAsync<JsonElement>($"/api/roots/{id}/index", new { folders, trees }, ct);
     public Task StopIndexingAsync(CancellationToken ct = default) => PostAsync<JsonElement>("/api/index/stop", null, ct);
     public Task RevealAsync(int id, CancellationToken ct = default) => PostAsync<JsonElement>($"/api/reveal/{id}", null, ct);
 
@@ -142,6 +145,9 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
     /// <summary>Tags written into JPEG and PNG files, for other programs to find.</summary>
     public Task<TagsInFiles> GetTagsInFilesAsync(CancellationToken ct = default) => GetAsync<TagsInFiles>("/api/tags/in-files", ct);
     public Task<TagsInFiles> SetTagsInFilesAsync(bool on, CancellationToken ct = default) => PostAsync<TagsInFiles>("/api/tags/in-files", new { on }, ct);
+    public Task<LeftOut> GetLeftOutAsync(CancellationToken ct = default) => GetAsync<LeftOut>("/api/leftout", ct);
+    /// <summary>Leave a folder out (true), keep one inside a left-out folder in (false), or forget what was said about it (null). Nothing on disk changes.</summary>
+    public Task<LeftOut> LeaveOutAsync(string path, bool? leave, CancellationToken ct = default) => PostAsync<LeftOut>("/api/leftout", new Dictionary<string, object?> { ["path"] = path, ["out"] = leave }, ct);
     public Task<HideRules> GetHideRulesAsync(CancellationToken ct = default) => GetAsync<HideRules>("/api/prefs", ct);
     /// <summary>Changes what the gallery hides. Only what is given changes; nothing is ever deleted.</summary>
     public Task SetHideRulesAsync(bool? textures = null, IEnumerable<string>? types = null, bool? showHidden = null, CancellationToken ct = default)
@@ -207,7 +213,8 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
     public Task<WaveData> GetWaveAsync(int id, CancellationToken ct = default) => GetAsync<WaveData>($"/api/wave/{id}", ct);
     public async Task<List<(int Id, string Path)>> GetOcrPendingAsync(string mode, int limit, CancellationToken ct = default) =>
         (await GetAsync<OcrPending>($"/api/ocr/pending?limit={limit}&mode={Uri.EscapeDataString(mode)}", ct)).Files.Select(f => (f.Id, f.Path)).ToList();
-    public Task StoreOcrAsync(int id, string text, CancellationToken ct = default) => PostAsync<JsonElement>("/api/ocr", new { id, text }, ct);
+    public Task StoreOcrAsync(IEnumerable<(int Id, string Text)> read, CancellationToken ct = default) =>
+        PostAsync<JsonElement>("/api/ocr", new { read = read.Select(r => new { id = r.Id, text = r.Text }) }, ct);
     /// <summary>Moments inside videos and sounds that match these words (only those already analysed).</summary>
     public async Task<List<MomentHit>> SearchMomentsAsync(string text, int limit = 12, CancellationToken ct = default) =>
         (await PostAsync<MomentHits>("/api/moments/search", new { q = text, limit }, ct)).Moments;
@@ -224,8 +231,12 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
     }
     public Task<DiscoverResponse> GetDiscoverAsync(CancellationToken ct = default) => GetAsync<DiscoverResponse>("/api/discover", ct);
     /// <summary>The last duplicate scan (instant). <paramref name="rescan"/> compares the library again.</summary>
-    public Task<DuplicatesResponse> GetDuplicatesAsync(bool rescan = false, bool cachedOnly = false, CancellationToken ct = default) =>
-        GetAsync<DuplicatesResponse>(rescan ? "/api/duplicates?rescan=true" : cachedOnly ? "/api/duplicates?cached_only=true" : "/api/duplicates", ct);
+    /// <param name="every">All the sets instead of the first ones; read away from the window's thread, it is a lot of text.</param>
+    public Task<DuplicatesResponse> GetDuplicatesAsync(bool rescan = false, bool cachedOnly = false, bool every = false, CancellationToken ct = default)
+    {
+        var url = "/api/duplicates?" + (rescan ? "rescan=true" : cachedOnly ? "cached_only=true" : "") + (every ? "&every=true" : "");
+        return every ? Task.Run(() => GetAsync<DuplicatesResponse>(url, ct), ct) : GetAsync<DuplicatesResponse>(url, ct);
+    }
 
     /// <summary>Returns its number. person: the pictures of someone.</summary>
     public async Task<int> CreateProjectAsync(string name, IEnumerable<int> fileIds, bool person = false, CancellationToken ct = default) =>
