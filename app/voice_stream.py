@@ -28,6 +28,8 @@ END_SILENCE_OPEN = 1.4         # the same when the words so far cannot be the en
 NO_SPEECH_GIVE_UP = 6.0        # seconds without any speech before giving up
 LOUD = 0.012                   # RMS that is certainly a voice, whatever the detector says
 MAX_SECONDS = 15.0             # one question is never longer
+THINKING = 6.0                 # seconds of quiet in which the next thought may still come, when the app keeps listening
+MAX_THOUGHTS = 40              # nobody means to say more than this in one go: a radio in the room, perhaps
 BUFFER_CAP = 25 * SR
 WINDOW = 15                    # seconds the model looks at. Half its usual 30 is half the work, with not one word different over
                                # 40 test questions; at the length of the sound plus 2 s, one word in fourteen was wrong
@@ -124,8 +126,19 @@ class Utterance:
         words = self._early[1].split() if self._read_ahead() else self._prev
         return END_SILENCE_OPEN if words and words[-1].lower().strip(".,!?\u2026") in OPEN_ENDS else END_SILENCE
 
+    patience_to_start = NO_SPEECH_GIVE_UP
+
     def gave_up(self) -> bool:
-        return not self.heard and self.seconds >= NO_SPEECH_GIVE_UP
+        return not self.heard and self.seconds >= self.patience_to_start
+
+    def next(self) -> "Utterance":
+        """The thought after this one. Sound that came in after the last word is taken along, so nothing said is lost."""
+        after = Utterance(self.partial_fn, self.vad_fn, self.final_fn)
+        rest = self.buf[min(self.last_speech + SR // 10, self._n):]
+        after._data[: len(rest)] = rest
+        after._n = len(rest)
+        after.patience_to_start = THINKING
+        return after
 
     def due(self) -> bool:
         """There is something new to read: enough of a voice to begin with, and new speech since the last reading."""
@@ -300,10 +313,20 @@ def speech_segments(audio: np.ndarray):
     return get_speech_timestamps(audio, VadOptions(threshold=0.5, min_silence_duration_ms=100, speech_pad_ms=60), sampling_rate=SR)
 
 
+def unfinished(text: str, understood: dict | None) -> bool:
+    """Someone stopped in the middle ("I was working on a ..."): wait for the rest instead of searching for half a sentence."""
+    words = text.lower().split()
+    if not words or understood is None or understood.get("command"):
+        return False
+    return not understood.get("chips") or len(words) < 12 and words[-1].strip(".,!?\u2026") in OPEN_ENDS - {"it", "that", "me", "find", "about", "before", "after"}
+
+
 # ---- the WebSocket conversation -----------------------------------------------------------------------------------
 async def run(ws, understand_fn, make_recogniser=Recogniser, vad_fn=speech_segments, prepare_fn=None):
     """Protocol. App -> engine: binary = little-endian int16 mono 16 kHz audio; text {"type": "start"|"stop"|"cancel", ...}.
     Engine -> app: partial {stable, tentative}, speech {on}, final {text, understood}, error {code, message}.
+    With "keep": true in the start message every pause sends a final with more = true and listening goes on, because people
+    remember things piece by piece; it ends with a final without more: after a long quiet, on "stop", or when they say "that's it".
     prepare_fn(text, ctx) is given the likely final text early, so what comes next (the search) can be made ready."""
     global _active
     if _active:
@@ -320,7 +343,7 @@ async def run(ws, understand_fn, make_recogniser=Recogniser, vad_fn=speech_segme
         ctx = {"now": time.time(), "utc_offset_min": 0, "day_first": True}
         done, stop = asyncio.Event(), {"cancel": False}
 
-        async def receiver():
+        async def receiver():                         # runs through all the thoughts; the two below belong to one
             while True:
                 msg = await ws.receive()
                 if msg.get("type") == "websocket.disconnect":
@@ -335,7 +358,7 @@ async def run(ws, understand_fn, make_recogniser=Recogniser, vad_fn=speech_segme
                         continue
                     kind = data.get("type")
                     if kind == "start":
-                        ctx.update({k: data[k] for k in ("now", "utc_offset_min", "day_first") if k in data})
+                        ctx.update({k: data[k] for k in ("now", "utc_offset_min", "day_first", "keep", "lang") if k in data})
                         if data.get("lang"):
                             rec.language = data["lang"]
                     elif kind == "stop":
@@ -376,24 +399,42 @@ async def run(ws, understand_fn, make_recogniser=Recogniser, vad_fn=speech_segme
                 else:
                     await asyncio.sleep(0.02)
 
-        tasks = [asyncio.create_task(t()) for t in (receiver, listener, reader)]
-        ended = asyncio.create_task(done.wait())
-        tasks.append(ended)
-        # Whichever part fails, or the end of the question, wakes this up.
-        waiting = set(tasks)
-        while not ended.done():
-            finished, waiting = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
-            for t in finished:
-                t.result()
-        if stop["cancel"]:
-            return
-        t0 = time.monotonic()
-        await tasks[2]                                # a reading that is under way may be the final one
-        await asyncio.to_thread(utt.probe)            # and "stop" can arrive before the last sound was looked at
-        text = await asyncio.to_thread(utt.final_text)
-        log.info("voice final in %.0f ms", (time.monotonic() - t0) * 1000)
-        understood = understand_fn(text, ctx) if text else None
-        await ws.send_json({"type": "final", "text": text, "understood": understood})
+        ears = asyncio.create_task(receiver())
+        tasks.append(ears)
+        held = ""                                     # said, but nothing to search for yet ("I was working on a ...")
+        for thought in range(MAX_THOUGHTS):
+            work = [asyncio.create_task(t()) for t in (listener, reader)]
+            ended = asyncio.create_task(done.wait())
+            tasks += [*work, ended]
+            # Whichever part fails, or the end of the question, wakes this up.
+            waiting = {ears, *work, ended} if not ears.done() else {*work, ended}
+            while not ended.done():
+                finished, waiting = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+                for t in finished:
+                    t.result()
+            if stop["cancel"]:
+                return
+            t0 = time.monotonic()
+            await work[1]                             # a reading that is under way may be the final one
+            await asyncio.to_thread(utt.probe)        # and "stop" can arrive before the last sound was looked at
+            text = await asyncio.to_thread(utt.final_text)
+            log.info("voice final in %.0f ms", (time.monotonic() - t0) * 1000)
+            more = bool(ctx.get("keep")) and bool(text) and not ears.done() and thought < MAX_THOUGHTS - 1
+            whole = f"{held} {text}".strip()
+            understood = understand_fn(whole, ctx) if whole else None
+            if more and understood and understood.get("command") == "done":
+                more = False
+            if more and unfinished(whole, understood):
+                held = whole
+            else:
+                held = ""
+                await ws.send_json({"type": "final", "text": whole, "understood": understood, **({"more": True} if more else {})})
+            if not more:
+                return
+            utt = utt.next()
+            rec.language = ctx.get("lang")
+            if not ears.done():
+                done.clear()
     except Exception as exc:                          # a failed reading must not kill the engine
         log.exception("voice stream failed")
         try:

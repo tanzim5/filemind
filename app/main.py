@@ -1146,6 +1146,27 @@ def _search_filter(body):
     return keep
 
 
+_CLUE_FIELDS = {"date": ("after", "before", "touch"), "color": ("color", "colors"), "mood": ("moods",), "place": ("place",), "length": ("min_duration", "max_duration"),
+                "size": ("min_size", "max_size"), "res": ("min_pixels",), "shape": ("aspect",), "fps": ("min_fps",), "codec": ("codec",)}
+
+
+def _take_back(it: dict, key: str) -> None:
+    """Forgets one thing that was read out of a question, and leaves the rest of it as it was."""
+    for name in _CLUE_FIELDS.get(key, ()):
+        it["soft"].pop(name, None); it["filters"].pop(name, None)
+    if key == "color":
+        it["color"], it["phrase"] = None, it["text"]
+    elif key == "kind":
+        it["kinds"] = []
+    elif key == "source":
+        it["source"] = None
+    elif key == "favourite":
+        it["favourite"] = False
+    elif key == "without":
+        it["without"] = None
+    it["chips"] = [c for c in it["chips"] if c["key"] != key]
+
+
 @app.post("/api/search")
 def search(body: dict = Body(...)):
     kinds = body.get("kinds") or None
@@ -1181,6 +1202,13 @@ def search(body: dict = Body(...)):
         return {"files": []}
     its = [understand_mod.understand(q, **_ask_context(body)) for q in qs]
     contextual = body.get("contextual") is True
+    for i, (q, it) in enumerate(zip(qs, its)):
+        for taken_back in body.get("ignore") or []:              # "date|the words it was said in": a clue the person removed
+            key, _, words = str(taken_back).partition("|")
+            if words == q:
+                _take_back(it, key)
+        for chip in it["chips"]:
+            chip["q"] = i
     if contextual:
         for q, it in zip(qs, its):
             strict = re.match(r"^(only|strictly|exactly)\b", q, re.I)
@@ -1221,9 +1249,6 @@ def search(body: dict = Body(...)):
         soft.pop("after", None); soft.pop("before", None)
     if merged.get("color"):
         soft.pop("color", None)
-    for key in body.get("ignore") or []:             # a clue the person took back
-        for name in {"date": ("after", "before", "touch"), "color": ("color", "colors"), "mood": ("moods",), "place": ("place",)}.get(key, ()):
-            soft.pop(name, None); flt.pop(name, None)
     place_roots = _place_roots(soft.get("place"))
     has_text = any(it["text"] for it in its)
     now = _ask_context(body)["now"]
@@ -1236,7 +1261,7 @@ def search(body: dict = Body(...)):
             root = merged["place_root"] = next(iter(place_roots))
     merged["filters"] = flt
     keep = _search_filter(merged)
-    chips = [c for it in its for c in it["chips"] if c["key"] not in (body.get("ignore") or [])]
+    chips = [c for it in its for c in it["chips"]]
     if contextual and not has_text and not any(it["without"] for it in its):
         return {"files": _remembered(soft, place_roots, now, root, kinds, keep, limit, offset), "understood": chips}
     if not has_text and (kinds or flt or merged.get("color") or merged.get("source") or merged.get("tag") or merged.get("place_root")):
@@ -1383,7 +1408,7 @@ def voice_warm():
 def _prepare_search(text: str, ctx: dict):
     """The likely final words of a spoken question: read them for meaning now, so the search itself is instant."""
     if embedder.loaded():
-        words = understand_mod.understand(text, **ctx)
+        words = understand_mod.understand(text, **_ask_context(ctx))
         if words["text"]:
             embedder.embed_query(words["phrase"])
 
@@ -1401,7 +1426,7 @@ async def voice_stream_ws(ws: WebSocket):
     await ws.accept()
     voice_warm()                                  # loads while the first words are being spoken, not after them
     try:
-        await voice_stream.run(ws, lambda text, ctx: understand_mod.understand(text, **ctx), prepare_fn=_prepare_search)
+        await voice_stream.run(ws, lambda text, ctx: understand_mod.understand(text, **_ask_context(ctx)), prepare_fn=_prepare_search)
     finally:
         try:
             await ws.close()                      # a proper close, so the app still receives the last message

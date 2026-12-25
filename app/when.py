@@ -29,7 +29,7 @@ def read(T, now: float, today0: float):
         span = _UNIT[unit]
         slack = 0.35 * span * max(a, 1)
         return now - b * span - slack - span * 0.5, min(now, now - a * span + slack), f"{a} to {b} {_name(unit)}s ago"
-    if (m := T.take(_LEAD + rf"(?:(\d+)\s+(week|month|year)s?\s+and\s+a\s+half|half\s+an?\s+(year)|(\d+\.5)\s+(day|week|month|year)s?)\s+{_AGO}")):
+    if (m := T.take(_LEAD + rf"(?:(\d+)\s+(week|month|year)s?\s+and\s+a\s+half|half\s+(?:an?|1)\s+(year)|(\d+\.5)\s+(day|week|month|year)s?)\s+{_AGO}")):
         n, unit = (0.5, "year") if m.group(3) else (float(m.group(4)), m.group(5)) if m.group(4) else (int(m.group(1)) + 0.5, m.group(2))
         span = n * _UNIT[unit]
         return now - 1.3 * span, now - 0.7 * span, "Half a year ago" if m.group(3) else f"About {_plural(n, unit)} ago"

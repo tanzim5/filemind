@@ -97,6 +97,16 @@ class SpokenSentences(unittest.TestCase):
         self.assertIsNone(U("a title screen")["source"])
 
 
+class Commands(unittest.TestCase):
+    def test_said_to_the_app(self):
+        for said, order in (("Start over.", "clear"), ("okay, scratch that", "back"), ("that's it", "done"), ("stop listening", "done"), ("বাদ দাও", "back")):
+            self.assertEqual(U(said).get("command"), order, said)
+
+    def test_said_about_a_file(self):
+        for said in ("a stop sign", "a clear sky", "the back of a car", "a done deal poster"):
+            self.assertIsNone(U(said).get("command"), said)
+
+
 class Bangla(unittest.TestCase):
     def test_the_red_file(self):
         for said in ("আমি 10 মিনিট আগে রেড কালারে একটা ফাইলে কাজ করতেছিলাম", "১০ মিনিট আগে লাল রঙের ফাইলে কাজ করছিলাম",
@@ -213,7 +223,7 @@ class Search(unittest.TestCase):
 
     def test_a_clue_can_be_taken_back(self):
         self.assertEqual(self.ask("2 months ago, red")["files"][0]["why"][0], "2 months ago")
-        r = self.ask("the red one from 14 months ago", ignore=["color"])
+        r = self.ask("the red one from 14 months ago", ignore=["color|the red one from 14 months ago", "date|some other question"])
         self.assertEqual([c["key"] for c in r["understood"]], ["date"])
         self.assertEqual(r["files"][0]["id"], 5)
 

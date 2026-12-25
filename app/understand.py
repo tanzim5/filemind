@@ -76,6 +76,23 @@ _HESITATION = (r"\b(?:u+m+|u+h+m*|e+rm+|h+m+|a+h+)\b[,.]*|(?<=[a-z]),?\s+(?:like
 _WORKED = (r"\b(?:work(?:ed|ing)|edit(?:ed|ing)?|mak(?:e|ing)|made|open(?:ed)?|using|used|render(?:ed|ing)|export(?:ed|ing)|sav(?:ed|ing)|creat(?:ed|ing)|"
            r"design(?:ed|ing)|download(?:ed|ing)?|chang(?:ed|ing)|animat(?:ed|ing)|had it)\b")
 _TOOK = r"\b(?:i|we)(?:'ve|'d)?\s+(?:have\s+|had\s+)?(?:took|taken|shot|filmed|photographed|captured|recorded)\b|\b(?:taken|shot|filmed) (?:on|in|at|by|last|this|yesterday)\b"
+# Said to File Mind, not about a file.
+_COMMANDS = [("clear", r"(?:start (?:over|again|from scratch)|clear(?: (?:it|that|all|everything|the search))?|new search|forget (?:it|that|everything)|reset)"),
+             ("back", r"(?:go back|undo(?: that)?|scratch that|take that back|remove (?:that|the last one)|not that)"),
+             ("done", r"(?:that'?s (?:it|all|the one)|stop(?: listening)?|i'?m done|done|thanks?(?: you)?|found it|that is it|got it)")]
+_COMMANDS_BN = {"clear": "আবার শুরু করো|নতুন করে|সব মুছো|বাদ দাও সব", "back": "এটা বাদ|এটা বাদ দাও|বাদ দাও|আগেরটা", "done": "হইছে|হয়েছে|ব্যাস|থামো|পাইছি|পেয়েছি|ধন্যবাদ"}
+
+
+def command(text: str) -> str | None:
+    """"start over", "scratch that", "that's it": what to do with the search, when the sentence is nothing else."""
+    said = re.sub(r"[.,!?।]+", " ", (text or "").lower().replace("’", "'")).strip()
+    said = re.sub(r"^(?:(?:ok|okay|no|yeah|well|now|please|and|so)\s+)+|\s+please$", "", said)
+    for name, pattern in _COMMANDS:
+        if re.fullmatch(pattern, said) or said in _COMMANDS_BN[name].split("|"):
+            return name
+    return None
+
+
 _EMPTY = {"thing", "things", "one", "ones", "it", "was", "ago", "this", "that", "there", "something", "stuff", "item", "work", "project", "colour", "with", "i", "had", "just",
           "and", "then", "so", "like", "no", "last", "only", "ones", "the"}
 
@@ -270,6 +287,9 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
     low = re.sub(r"\b(?:now |and )?(?:show me )?(?:only |just )?(?:the )?(nighttime|night|daytime|outdoor|indoor|sunset) ones\b", r"\1", low)
     out = {"text": "", "phrase": "", "without": None, "filters": {}, "kinds": [], "color": None, "source": None, "favourite": False,
            "soft": {}, "chips": []}
+    if (order := command(original)):
+        out["command"] = order
+        return out
     if not low.strip():
         return out
     T = _Text(" " + low + " ")
