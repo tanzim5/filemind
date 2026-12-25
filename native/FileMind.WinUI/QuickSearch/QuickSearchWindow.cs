@@ -105,7 +105,7 @@ public sealed class QuickSearchWindow : Window
             Content = _micIcon, Padding = new Thickness(8), CornerRadius = new CornerRadius(6), VerticalAlignment = VerticalAlignment.Center,
             Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0),
         };
-        ToolTipService.SetToolTip(_mic, "Talk to search (Alt+V)");
+        Ui.Tip(_mic, "Talk to search (Alt+V)");
         _mic.Click += async (_, _) => await ToggleListenAsync();
         _mic.PointerEntered += (_, _) => SpeechInput.GetReady();
         _micGlow = new Border { Background = Res("AccentFillBrush"), CornerRadius = new CornerRadius(6), IsHitTestVisible = false };
@@ -229,6 +229,20 @@ public sealed class QuickSearchWindow : Window
     }
 
     public void DevQuery(string text) { _box.Text = text; }
+
+    /// <summary>Development aid: drawn outside the screen, never in front of anyone's work, with thoughts as if they had been spoken.</summary>
+    public async Task DevSayAsync(string[] thoughts)
+    {
+        ApplyTheme();
+        var scale = GetDpiForWindow(Hwnd) / 96.0;
+        if (AppWindow.Presenter is OverlappedPresenter p) p.IsAlwaysOnTop = false;
+        AppWindow.MoveAndResize(new RectInt32(-6000, -6000, (int)(Width_ * scale), (int)(ExpandedHeight * scale)));
+        AppWindow.Show(activateWindow: false);
+        if (AppRuntime.Current.Api is not { } api) return;
+        _listening = true;                                   // what comes next is spoken, not typed
+        foreach (var said in thoughts) { await TakeThoughtAsync(new SpeechResult(said, await api.UnderstandAsync(said))); await Task.Delay(1500); }
+        _listening = false;
+    }
 
     private bool IsOurs(IntPtr h) => h == Hwnd || (h != IntPtr.Zero && GetAncestor(h, 2) == Hwnd);
 

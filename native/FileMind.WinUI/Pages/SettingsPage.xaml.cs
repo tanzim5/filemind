@@ -364,7 +364,7 @@ public sealed partial class SettingsPage : Page
             var selected = string.Equals(hex, St.Accent, StringComparison.OrdinalIgnoreCase);
             var b = new Button { Width = 28, Height = 28, Padding = new Thickness(0), CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(c),
                 BorderBrush = new SolidColorBrush(selected ? (ThemeEngine.Find(St.Theme).Dark ? Colors.White : Windows.UI.Color.FromArgb(255, 24, 24, 28)) : Colors.Transparent), BorderThickness = new Thickness(2.5) };
-            ToolTipService.SetToolTip(b, hex == "system" ? "Windows accent colour" : hex);
+            Ui.Tip(b, hex == "system" ? "Windows accent colour" : "Accent colour " + hex);
             b.Click += (_, _) => { St.Accent = hex; Save(); App.Window?.ApplyGlass(); BuildThemes(); BuildAccents(); };
             AccentRow.Children.Add(b);
         }

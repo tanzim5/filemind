@@ -935,7 +935,7 @@ public sealed partial class MainWindow : Window
                 _devPageDone = true;
                 _ = Pages.LibraryPage.Current?.DevWorkspaceAsync(dev);
             }
-            else if (!_devPageDone && dev is "timeline" or "timeline-jump" or "autoscroll")
+            else if (!_devPageDone && dev is "timeline" or "timeline-jump" or "timeline-drag" or "autoscroll")
             {
                 _devPageDone = true;
                 _ = Pages.LibraryPage.Current?.DevTimelineAsync(dev);

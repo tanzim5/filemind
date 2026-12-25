@@ -17,6 +17,13 @@ internal static class Ui
         return null;
     }
 
+    /// <summary>For a button that is only an icon: the words shown on hover are also what a screen reader says.</summary>
+    public static void Tip(FrameworkElement element, string words)
+    {
+        Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(element, words);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(element, words);
+    }
+
     public static Style? Style(string key) => Get<Style>(key);
     public static Brush? Brush(string key) => Get<Brush>(key);
 

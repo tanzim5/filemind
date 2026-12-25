@@ -26,6 +26,9 @@ public sealed class TileLayout : VirtualizingLayout
     public double Target { get => _target; set { if (Math.Abs(_target - value) > 0.5) { _target = value; _dirty = true; InvalidateMeasure(); } } }
     public double Gap { get => _gap; set { if (Math.Abs(_gap - value) > 0.5) { _gap = value; _dirty = true; InvalidateMeasure(); } } }
 
+    /// <summary>The tiles that exist right now: on screen or close to it.</summary>
+    public IEnumerable<int> Built => _realized;
+
     protected override void OnItemsChangedCore(VirtualizingLayoutContext context, object source, System.Collections.Specialized.NotifyCollectionChangedEventArgs args)
     {
         _dirty = true;

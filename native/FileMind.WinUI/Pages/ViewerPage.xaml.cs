@@ -568,7 +568,7 @@ public sealed partial class ViewerPage : Page
         var isVideo = _item.Kind == "video";
         CopyFrameBtn.Visibility = visual ? Visibility.Visible : Visibility.Collapsed;
         SaveFrameBtn.Visibility = isVideo ? Visibility.Visible : Visibility.Collapsed;
-        ToolTipService.SetToolTip(CopyFrameBtn, isVideo ? "Copy frame" : "Copy image");
+        Ui.Tip(CopyFrameBtn, isVideo ? "Copy frame" : "Copy image");
         FitPillRow();
         _copyFrameItem.Text = _item.Kind == "video" ? "Copy frame" : "Copy image";
         ExportBar.Visibility = ExportSpec.CanExport(_item.Kind) ? Visibility.Visible : Visibility.Collapsed;
@@ -1582,7 +1582,7 @@ public sealed partial class ViewerPage : Page
     private Button IconButton(string icon, string tip, RoutedEventHandler click)
     {
         var b = new Button { Style = Ui.Style("GlassButton"), Width = 34, Height = 34, Padding = new Thickness(0), CornerRadius = new CornerRadius(6), Content = new LineIcon { Kind = icon, Size = 14 } };
-        ToolTipService.SetToolTip(b, tip);
+        Ui.Tip(b, tip);
         b.Click += click;
         return b;
     }
@@ -1753,12 +1753,12 @@ public sealed partial class ViewerPage : Page
         _slot.Children.Add(Header("text", "New name", "applied only when you commit"));
         var name = new TextBox { Text = info.Proposed ?? _item.Name, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
         var go = new Button { Style = Ui.Style("GlassAccentButton"), Width = 32, Height = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(6), Content = new LineIcon { Kind = "check", Size = 14 } };
-        ToolTipService.SetToolTip(go, "Save this as the proposed name");
+        Ui.Tip(go, "Save this as the proposed name");
         async void Save()
         {
             var text = name.Text.Trim();
             if (text.Length == 0 || text == _item.Name) return;
-            try { await Api.SetProposedNameAsync(_item.Id, text); ToolTipService.SetToolTip(go, "Saved"); }
+            try { await Api.SetProposedNameAsync(_item.Id, text); Ui.Tip(go, "Saved"); }
             catch (Exception ex) { App.Log("viewer-name", ex, ex.Message); }
         }
         go.Click += (_, _) => Save();

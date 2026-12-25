@@ -319,6 +319,7 @@ public sealed partial class LibraryPage : Page
     public LibraryPage()
     {
         InitializeComponent();
+        _rest.Tick += (_, _) => PicturesNow();
         TileRepeater.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(120) };
         SortMenu.Inside(); LayoutMenu.Inside();
         foreach (var (sec, key) in new (StackPanel, string)[] { (SecLabels, "labels"), (SecSources, "sources"), (QuickColours, "palette"), (SecDetails, "refine"),
@@ -409,6 +410,7 @@ public sealed partial class LibraryPage : Page
             Busy.IsActive = false;
             StopScrub();
             CancelVoice();
+            PicturesNow();
         };
     }
 
@@ -522,6 +524,20 @@ public sealed partial class LibraryPage : Page
                 App.Log("timeline-jump", null, $"to {at}: {clock.ElapsedMilliseconds} ms, {_tiles.Count} tiles, first on screen {top} of {_total}, {_tiles[top].Item.Modified:yyyy-MM-dd}, memory {Environment.WorkingSet >> 20} MB");
                 await Task.Delay(1500);
             }
+            return;
+        }
+        if (what == "timeline-drag")
+        {
+            // A drag down the whole ruler and half of the way back, one step per frame, then a rest.
+            FrameWatch.Mark("drag");
+            for (var i = 0; i <= 180; i++) { Rail.DevPoint(i <= 120 ? i / 120.0 : 1 - (i - 120) / 120.0, true); await Task.Delay(16); }
+            while (_jumping) await Task.Delay(10);
+            var built = Layout.Built.Where(i => i < _tiles.Count).ToList();
+            App.Log("timeline-drag", null, $"stopped with {built.Count} tiles, colours only {TileVm.ColoursOnly}, pictures in {built.Count(i => _tiles[i].ThumbOpacity > 0)}");
+            await Task.Delay(700);
+            FrameWatch.Mark("drag done");
+            built = Layout.Built.Where(i => i < _tiles.Count).ToList();
+            App.Log("timeline-drag", null, $"0.7 s later {built.Count} tiles, colours only {TileVm.ColoursOnly}, with a picture {built.Count(i => _tiles[i].Item.HasThumb && !_tiles[i].IsWord)}, faded in {built.Count(i => _tiles[i].ThumbOpacity > 0)}");
             return;
         }
         var auto = App.Window!.AutoScroll;
@@ -720,9 +736,28 @@ public sealed partial class LibraryPage : Page
     }
 
     /// <summary>Goes to a place in the list. Everything up to it is fetched first, in big pages; while that happens the newest wish wins.</summary>
+    private readonly DispatcherTimer _rest = new() { Interval = TimeSpan.FromMilliseconds(80) };
+
+    /// <summary>The ruler is moving far: colours only. Once it rests, the pictures of where it stopped fade in.</summary>
+    private void ColoursFirst()
+    {
+        TileVm.ColoursOnly = true;
+        _rest.Stop();
+        _rest.Start();
+    }
+
+    private void PicturesNow()
+    {
+        _rest.Stop();
+        if (!TileVm.ColoursOnly) return;
+        TileVm.ColoursOnly = false;
+        foreach (var i in Layout.Built.Where(i => i < _tiles.Count).ToList()) _tiles[i].ShowPicture();
+    }
+
     private async void Rail_Jump(int index)
     {
         _jumpTo = index;
+        ColoursFirst();
         if (_jumping) return;
         _jumping = true;
         try
@@ -1430,7 +1465,7 @@ public sealed partial class LibraryPage : Page
         _voiceDraft = SearchBox.Text;
         SearchBox.Text = "";
         Anim.Voice(VoiceGlow, 0);
-        ToolTipService.SetToolTip(VoiceBtn, "Listening… tap to finish");
+        Ui.Tip(VoiceBtn, "Listening… tap to finish");
         UpdateHint();
         void Heard(string stable, string tentative) => DispatcherQueue.TryEnqueue(() => { if (_listening) SearchBox.Text = (stable + " " + tentative).Trim(); });
         void Loud(double level) => DispatcherQueue.TryEnqueue(() => { if (_listening) Anim.Voice(VoiceGlow, level); });
@@ -1445,7 +1480,7 @@ public sealed partial class LibraryPage : Page
             _speech.Partial -= Heard; _speech.Level -= Loud; _speech.Thought -= Thought;
             _listening = false;
             VoiceIcon.ResetColor(); Anim.Voice(VoiceGlow, null);
-            ToolTipService.SetToolTip(VoiceBtn, "Search by voice (Alt+V)");
+            Ui.Tip(VoiceBtn, "Search by voice (Alt+V)");
             UpdateHint();
         }
         SearchBox.Text = _voiceDraft;
@@ -1908,10 +1943,10 @@ public sealed partial class LibraryPage : Page
                     if (string.IsNullOrEmpty(name)) name = r.Path;
                     var chip = Chip(name, _q.Root == r.Id, () => GoAsync(() => { _q.DirectoryPath = null; _q.Root = _q.Root == root.Id ? null : root.Id; _title = ""; }), null, r.Files, r.Path, true);
                     var reindex = new Button { Style = Ui.Style("GlassButton"), Padding = new Thickness(7, 3, 7, 3), CornerRadius = new CornerRadius(4), Content = new LineIcon { Kind = "refresh", Size = 12 } };
-                    ToolTipService.SetToolTip(reindex, "Read this folder again");
+                    Ui.Tip(reindex, $"Read {name} again");
                     reindex.Click += async (_, _) => { try { await Api.ReindexAsync(root.Id); _wasIndexing = true; ShowToast("Reading again…"); } catch (Exception ex) { ShowToast(ex.Message); } };
                     var forget = new Button { Style = Ui.Style("GlassButton"), Padding = new Thickness(7, 3, 7, 3), CornerRadius = new CornerRadius(4), Content = new LineIcon { Kind = "close", Size = 12 } };
-                    ToolTipService.SetToolTip(forget, "Forget this folder (your files are not touched)");
+                    Ui.Tip(forget, $"Forget {name} (your files are not touched)");
                     forget.Click += async (_, _) => await ForgetFolderAsync(root);
                     var line = new Grid { ColumnSpacing = 4 };
                     line.ColumnDefinitions.Add(new ColumnDefinition());
