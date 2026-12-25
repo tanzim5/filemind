@@ -57,6 +57,8 @@ public sealed partial class MainWindow : Window
         }), true);
         Root.SizeChanged += (_, _) => QueueTitleRegions();
         Pages.Anim.HookPress(Root);
+        SmoothClock.Follow(Root);
+        SmoothClock.Stir();                               // the start is one long animation
         // Follow Windows when it changes between light and dark or gets a new accent colour.
         _ui.ColorValuesChanged += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
@@ -94,7 +96,7 @@ public sealed partial class MainWindow : Window
 
     /// <summary>Minimised or in the notification area: nothing is drawn, so nothing is asked for and memory goes back to Windows.</summary>
     public bool Resting { get; private set; }
-    private readonly DispatcherTimer _rest = new() { Interval = TimeSpan.FromSeconds(3) };
+    private readonly DispatcherTimer _rest = new() { Interval = TimeSpan.FromMinutes(5) };
 
     private void SyncRest()
     {
@@ -102,12 +104,15 @@ public sealed partial class MainWindow : Window
         if (away == Resting) return;
         Resting = away;
         _rest.Stop();
-        if (away) { Pages.TileVm.DropCache(); _rest.Start(); }
+        if (away) _rest.Start();
         else Pages.LibraryPage.Current?.Wake();
     }
 
+    /// <summary>Away for several minutes. Not sooner: someone who switches between windows wants to find this one as they left it,
+    /// and everything that is let go of here has to be read again.</summary>
     private static void GiveBackMemory()
     {
+        Pages.TileVm.DropCache();
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
         try { K32EmptyWorkingSet(System.Diagnostics.Process.GetCurrentProcess().Handle); } catch (Exception) { }
     }
@@ -461,6 +466,8 @@ public sealed partial class MainWindow : Window
         if (ContentFrame.Content is not T)
             ContentFrame.Navigate(typeof(T), null, new Microsoft.UI.Xaml.Media.Animation.SuppressNavigationTransitionInfo());
     }
+
+    internal Pages.ViewerPage? DevViewer => ContentFrame.Content as Pages.ViewerPage;
 
     private void Show(Place place)
     {
@@ -1042,6 +1049,11 @@ public sealed partial class MainWindow : Window
             {
                 _devPageDone = true;
                 _ = CheckNavigationAsync();
+            }
+            else if (!_devPageDone && dev == "clicks" && Pages.LibraryPage.Current is { } bench)
+            {
+                _devPageDone = true;
+                _ = Task.Delay(2500).ContinueWith(_ => DispatcherQueue.TryEnqueue(() => _ = ClickBench.RunAsync(bench.DevSteps(this, Select), () => bench.DevPicturesIn)));
             }
             else if (!_devPageDone && dev == "person")
             {

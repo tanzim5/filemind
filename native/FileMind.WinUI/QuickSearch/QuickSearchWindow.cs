@@ -198,6 +198,7 @@ public sealed class QuickSearchWindow : Window
         _frame = new Border { Child = root, BorderThickness = new Thickness(1), BorderBrush = Res("GlassStrokeBrush") };
         ApplyTheme();
         Content = _frame;
+        SmoothClock.Follow(_frame);
 
         _debounce.Tick += async (_, _) => { _debounce.Stop(); await SearchAsync(_box.Text); };
         _speech.Partial += (stable, tentative) => DispatcherQueue.TryEnqueue(() =>
@@ -283,6 +284,7 @@ public sealed class QuickSearchWindow : Window
         AppWindow.MoveAndResize(new RectInt32(area.X + (area.Width - w) / 2, area.Y + area.Height / 5, w, h));
         _shown = true; _activated = false; _shownAt = Environment.TickCount64;
         AppWindow.Show();
+        SmoothClock.Stir();
         Activate();
         SetForegroundWindow(Hwnd);
         _box.Focus(FocusState.Programmatic);

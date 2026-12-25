@@ -34,7 +34,7 @@
         <Grid Padding="0,0,6,40">
           <TextBlock x:Name="NoneText" Style="{StaticResource SecondaryText}" Margin="4,10,0,0" Visibility="Collapsed"/>
           <!-- Only the sets on screen are drawn, however many there are. -->
-          <ItemsRepeater x:Name="Groups" VerticalCacheLength="1">
+          <ItemsRepeater x:Name="Groups" HorizontalCacheLength="0" VerticalCacheLength="1">
             <ItemsRepeater.Layout><StackLayout Spacing="12"/></ItemsRepeater.Layout>
           </ItemsRepeater>
         </Grid>

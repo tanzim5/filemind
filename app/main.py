@@ -184,6 +184,23 @@ def _thumb_wh(r):
     return _thumb_dims(r["thumb"])
 
 
+_CARD = ("id", "name", "path", "ext", "kind", "size", "mtime", "thumb", "status", "embed_mode", "snippet", "dom", "width", "height",
+         "duration", "fps", "codec", "tw", "th", "wave", "seq_json")
+# SQLite writes a number with 15 digits into JSON; dates need 17 to stay the very same number.
+_CARD_SQL = "json_group_array(json_array(" + ", ".join(
+    f"CASE WHEN {c} IS NULL THEN NULL ELSE json(printf('%!.17g', {c})) END" if c in ("mtime", "duration", "fps") else c for c in _CARD) + "))"
+
+
+def _cards(ids, done: bool = False) -> dict:
+    """{id: what _file_dict needs of that file}. Without the 3 KB of search numbers each row carries, and all in one row (see _lists)."""
+    ids = [int(i) for i in ids]
+    if not ids:
+        return {}
+    rows = db.conn().execute(f"SELECT {_CARD_SQL} FROM files WHERE id IN (SELECT value FROM json_each(?)){' AND status=\'done\'' if done else ''}",
+                             (json.dumps(ids),)).fetchone()[0]
+    return {row[0]: dict(zip(_CARD, row)) for row in json.loads(rows)}
+
+
 def _file_dict(r, score=None):
     dm = _thumb_wh(r)
     d = {"tw": dm[0] if dm else None, "th": dm[1] if dm else None, "id": r["id"], "name": r["name"], "path": r["path"], "ext": r["ext"], "kind": r["kind"],
@@ -229,8 +246,7 @@ def workspace_files(body: dict = Body(...)):
             f"SELECT * FROM files WHERE status='done' AND path IN ({','.join('?' for _ in paths) or 'NULL'})", paths)}
         return {"files": [rows[path] for path in paths if path in rows]}
     ids = list(dict.fromkeys(int(i) for i in body.get("ids", [])[:200]))
-    rows = {r["id"]: _file_dict(r) for r in db.conn().execute(
-        f"SELECT * FROM files WHERE status='done' AND id IN ({','.join('?' for _ in ids) or 'NULL'})", ids)}
+    rows = {i: _file_dict(r) for i, r in _cards(ids, done=True).items()}
     return {"files": [rows[i] for i in ids if i in rows]}
 
 
@@ -397,11 +413,14 @@ def del_root(rid: int):
 
 
 @app.post("/api/roots/{rid}/index")
-def reindex(rid: int):
+def reindex(rid: int, body: dict | None = Body(None)):
+    """Looks through a folder for new and changed files. {"folders": [...], "trees": [...]} names the places inside it
+    where something was seen to change (a tree with everything below it), so the rest needn't be gone through."""
     r = db.conn().execute("SELECT * FROM roots WHERE id=?", (rid,)).fetchone()
     if not r:
         raise HTTPException(404)
-    return {"started": indexer.start(rid, r["path"])}
+    places = {os.path.normpath(str(p)): deep for name, deep in (("folders", False), ("trees", True)) for p in (body or {}).get(name) or []}
+    return {"started": indexer.start(rid, r["path"], places or None)}
 
 
 @app.post("/api/index/stop")
@@ -423,6 +442,36 @@ def status():
 
 # ---------------------------------------------------------------- browse / search
 _TAKEN = "(CASE WHEN f.taken > 0 THEN f.taken ELSE f.mtime END)"     # when a file was taken, not copied
+
+
+def _lists(columns: str, rest: str, args=()) -> list[list]:
+    """Columns of a long list, each as a list of its own. Asked for as one row: 16,000 rows would each hand the interpreter to
+    whoever else is busy and wait to get it back, which made one click on a colour take five seconds while the search model loads."""
+    names = [f"c{i}" for i in range(columns.count(",") + 1)]
+    inner = ", ".join(f"{c} AS {n}" for c, n in zip(columns.split(","), names))
+    row = db.conn().execute(f"SELECT {', '.join(f'json_group_array({n})' for n in names)} FROM (SELECT {inner} {rest})", args).fetchone()
+    return [json.loads(x) for x in row]
+
+
+def _origins() -> dict:
+    """{file id: the tool or app it came from}, for every file; kept until the library changes."""
+    gen = _library_generation()
+    return _kept_origins(gen) if gen else _find_origins()
+
+
+@lru_cache(maxsize=1)
+def _kept_origins(generation):
+    return _find_origins()
+
+
+def _find_origins():
+    return {i: names_mod.source_of(name, path, w, h) for i, name, path, w, h in
+            zip(*_lists("f.id,f.name,f.path,f.width,f.height", "FROM files f WHERE f.status='done'"))}
+
+
+def _share_sql(color: str) -> str:
+    """How much of a picture is this colour, for the files as f."""
+    return f"CASE WHEN json_valid(f.pal) THEN COALESCE(json_extract(f.pal, '$.{color}'), 0) ELSE 0 END"
 
 
 def _months(stamps: list) -> list[list[int]]:
@@ -515,64 +564,67 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
         where.append("(" + aspect_sql[aspect] + ")")
     if codec:
         where.append("f.codec=?"); args.append(codec.lower())
+    if color:                                      # "green" means a good part of the picture, not a green speck
+        share = _share_sql(color) if color in _COLOUR_KEYS else "(0+0)"      # not a bare 0: ORDER BY reads that as a column
+        where.append(f"instr(f.pal, '\"{color}\"')>0 AND {share}>={colors_mod.MIN_SHARE}" if color in _COLOUR_KEYS else "0")
     order = {"mtime": "f.mtime DESC", "name": "f.name COLLATE NOCASE", "size": "f.size DESC",
              "label": "COALESCE((SELECT CASE label WHEN 'red' THEN 1 WHEN 'orange' THEN 2 WHEN 'yellow' THEN 3 WHEN 'green' THEN 4 "
                       "WHEN 'blue' THEN 5 WHEN 'purple' THEN 6 ELSE 7 END FROM file_labels WHERE file_id=f.id), 9), f.mtime DESC"}.get(sort, "f.mtime DESC")
+    dated = order == "f.mtime DESC" and not (color or near or sort == "color")     # a list ranked by colour is not in date order
+    if color and sort in ("mtime", "color"):
+        order = f"{share} DESC, {order}"           # the most green pictures first
     c = db.conn()
     # Most pages need no post-processing. Limit before materialising names, palettes or vectors.
-    if limit >= 0 and offset >= 0 and smart_members is None and not (discover or source or pattern or color or near or sort == "color"):
+    if limit >= 0 and offset >= 0 and smart_members is None and not (discover or source or pattern or near or sort == "color"):
         scope = " FROM files f WHERE " + " AND ".join(where)
         ordered = scope + " ORDER BY " + order + ", f.id"
         if ids_only:
-            return {"ids": [r[0] for r in c.execute("SELECT f.id" + ordered, args)]}
+            return {"ids": _lists("f.id", ordered, args)[0]}
         if stacks:
             plain = not (tag or label or project or unassigned or name or sort == "label")
             shown, takes, made = _folded(ordered, tuple(args), plain)
             if months:
-                return {"months": _months([made[i] for i in shown]) if order == "f.mtime DESC" else []}
+                return {"months": _months([made[i] for i in shown]) if dated else []}
             return {"total": len(shown), "every": len(made), "files": _rows_of(shown[max(0, offset):max(0, offset) + limit], takes)}
         if months:
-            return {"months": _months([r[0] for r in c.execute("SELECT f.mtime" + scope, args)]) if order == "f.mtime DESC" else []}
+            return {"months": _months(_lists("f.mtime", scope, args)[0]) if dated else []}
         total = c.execute("SELECT COUNT(*)" + scope, args).fetchone()[0]
-        page = c.execute("SELECT f.*, (SELECT new_name FROM proposed_names WHERE file_id=f.id) AS proposed"
-                         + ordered + " LIMIT ? OFFSET ?", [*args, max(0, limit), max(0, offset)])
-        return {"total": total, "files": [dict(_file_dict(r), proposed=r["proposed"]) for r in page]}
-    base = c.execute(f"SELECT f.id, f.name, f.path, f.width, f.height, f.dom, f.pal, f.mtime FROM files f WHERE {' AND '.join(where)} ORDER BY {order}", args).fetchall()
-    meta = {r["id"]: r for r in base}
-    ids = [r["id"] for r in base]
+        page = _lists("f.id", ordered + " LIMIT ? OFFSET ?", [*args, max(0, limit), max(0, offset)])[0]
+        return {"total": total, "files": _rows_of(page, {})}
+    ids, dates, names, doms = _lists(f"f.id,f.mtime,{'f.name' if pattern else 'NULL'},{'f.dom' if near or sort == 'color' else 'NULL'}",
+                                     f"FROM files f WHERE {' AND '.join(where)} ORDER BY {order}, f.id", args)
+    mtime, name_of, dom = dict(zip(ids, dates)), dict(zip(ids, names)), dict(zip(ids, doms))
     if smart_members is not None:
         ids = [i for i in ids if i in smart_members]
     if discover:
         discovered = discover_mod.file_ids(discover)
         ids = [i for i in ids if i in discovered]
-    # filters that are computed (file-name source / pattern, colour) are applied here
+    # what is worked out from the file name or the main colour is applied here
     if source:
-        ids = [i for i in ids if _source_matches(meta[i], source)]
+        came = _origins()
+        ids = [i for i in ids if _source_is(came.get(i), source)]
     if pattern:
-        ids = [i for i in ids if names_mod.source_of_row(meta[i]) is None and names_mod.signature(meta[i]["name"]) == pattern]
-    if color:
-        share = {i: colors_mod.shares(meta[i]["pal"]).get(color, 0) for i in ids}
-        ids = [i for i in ids if share[i] >= colors_mod.MIN_SHARE]
-        if sort in ("mtime", "color"):
-            ids.sort(key=lambda i: -share[i])          # the most green pictures first
+        came = _origins()
+        ids = [i for i in ids if came.get(i) is None and names_mod.signature(name_of[i]) == pattern]
     if near:
-        ids = [i for i in ids if meta[i]["dom"]]
-        ids.sort(key=lambda i: colors_mod.distance(meta[i]["dom"], near))
-    elif sort == "color":
-        ids.sort(key=lambda i: colors_mod.rainbow_key(meta[i]["dom"]))
+        ids = [i for i in ids if dom[i]]
+        if ids:
+            ids = [ids[i] for i in np.argsort(colors_mod.distances([dom[i] for i in ids], near), kind="stable")]
+    elif sort == "color" and not color:
+        ids.sort(key=lambda i: colors_mod.rainbow_key(dom[i]))
     if ids_only:
         return {"ids": ids}
     every, takes = len(ids), {}
     if stacks:
         ids, takes = stacks_mod.fold(ids, _take_rank)
-    if months:                                      # a list ranked by colour is not in date order
-        dated = order == "f.mtime DESC" and not (color or near or sort == "color")
-        return {"months": _months([meta[i]["mtime"] for i in ids]) if dated else []}
+    if months:
+        return {"months": _months([mtime[i] for i in ids]) if dated else []}
     # A negative limit means "all of them"; ids[a:a-1] would quietly drop the last file.
     page = ids[offset:] if limit < 0 else ids[offset:offset + limit]
     return {"total": len(ids), "every": every, "files": _rows_of(page, takes)}
 
 
+_COLOUR_KEYS = {k for k, *_ in colors_mod.SWATCHES}
 _folds: dict[tuple, tuple] = {}
 
 
@@ -582,9 +634,7 @@ def _folded(ordered: str, args: tuple, keep: bool) -> tuple[list[int], dict[int,
     key, stack, tags = (ordered, args, _library_generation()), stacks_mod.of(), _file_tags()
     if keep and (hit := _folds.get(key)) and hit[1] is stack and hit[2] is tags and time.monotonic() - hit[0] < 5:
         return hit[3]
-    # As one row: 16,000 of them would each hand the interpreter to whoever else is busy, which at start-up is the search model.
-    ids, dates = map(json.loads, db.conn().execute(
-        f"SELECT json_group_array(id), json_group_array(mtime) FROM (SELECT f.id, f.mtime{ordered})", args).fetchone())
+    ids, dates = _lists("f.id,f.mtime", ordered, args)
     made = dict(zip(ids, dates))
     out = (*stacks_mod.fold(ids, _take_rank), made)
     if keep:
@@ -598,10 +648,9 @@ def _rows_of(page: list[int], takes: dict[int, list[int]]) -> list[dict]:
     """The files of one page in this order. takes: {file on top: all of its stack}."""
     if not page:
         return []
-    c = db.conn()
-    marks = ",".join(str(int(i)) for i in page)
-    rows = {r["id"]: r for r in c.execute(f"SELECT * FROM files WHERE id IN ({marks})")}
-    pn = {r["file_id"]: r["new_name"] for r in c.execute(f"SELECT file_id, new_name FROM proposed_names WHERE file_id IN ({marks})")}
+    rows = _cards(page)
+    pn = {r["file_id"]: r["new_name"] for r in db.conn().execute(
+        "SELECT file_id, new_name FROM proposed_names WHERE file_id IN (SELECT value FROM json_each(?))", (json.dumps(page),))}
     out = []
     for i in page:
         if i not in rows:  # deleted between page selection and metadata lookup
@@ -900,12 +949,7 @@ def facets(body: dict = Body(...)):
         ("Date", "year", "This year", "Last 365 days", f"{when} >= {now - 365 * day}"),
     ]
     sums = ", ".join(f"SUM(CASE WHEN {sql} THEN 1 ELSE 0 END)" for *_, sql in tests)
-    counts = [0] * len(tests)
-    for start in range(0, total, 900):
-        chunk = ids[start:start + 900]
-        row = c.execute(f"SELECT {sums} FROM files f WHERE f.id IN ({','.join('?' * len(chunk))})", chunk).fetchone()
-        for i, value in enumerate(row):
-            counts[i] += value or 0
+    counts = [n or 0 for n in c.execute(f"SELECT {sums} FROM files f WHERE f.id IN (SELECT value FROM json_each(?))", (json.dumps(ids),)).fetchone()]
     out = [{"group": g, "key": k, "label": lab, "hint": hint, "count": counts[i]}
            for i, (g, k, lab, hint, _) in enumerate(tests)]
     return {"total": total, "facets": out}
@@ -976,16 +1020,10 @@ def _cached_sources(generation, media):
 
 
 def _scan_sources(ids, media):
-    c = db.conn()
-    cnt = Counter()
+    came = _origins()
     if ids is None:
-        rows = c.execute("SELECT name, path, width, height FROM files WHERE status='done'" + (" AND kind IN ('image','video')" if media else ""))
-        cnt.update(names_mod.source_of_row(r) for r in rows)
-    else:
-        for start in range(0, len(ids), 900):
-            chunk = [int(i) for i in ids[start:start + 900]]
-            rows = c.execute(f"SELECT name, path, width, height FROM files WHERE id IN ({','.join('?' * len(chunk))})", chunk)
-            cnt.update(names_mod.source_of_row(r) for r in rows)
+        ids = came if not media else _lists("f.id", "FROM files f WHERE f.status='done' AND f.kind IN ('image','video')")[0]
+    cnt = Counter(came.get(i) for i in ids)
     out = [{"key": k, "label": names_mod.LABEL[k][0], "color": names_mod.LABEL[k][1], "count": v} for k, v in cnt.most_common() if k]
     return {"sources": out, "unknown": cnt.get(None, 0)}
 
@@ -1002,11 +1040,8 @@ def _cached_colors(generation):
 
 
 def _scan_colors():
-    cnt = Counter()
-    for r in db.conn().execute("SELECT pal FROM files WHERE status='done' AND pal IS NOT NULL"):
-        for k, v in colors_mod.shares(r["pal"]).items():
-            if v >= colors_mod.MIN_SHARE:
-                cnt[k] += 1
+    cnt = dict(db.conn().execute("SELECT s.key, COUNT(*) FROM files f, json_each(CASE WHEN json_valid(f.pal) THEN f.pal ELSE '{}' END) s "
+                                 "WHERE f.status='done' AND s.value>=? GROUP BY s.key", (colors_mod.MIN_SHARE,)).fetchall())
     return [{"key": k, "label": l, "swatch": s, "count": cnt.get(k, 0), "neutral": k in colors_mod.NEUTRAL}
             for k, l, s in colors_mod.SWATCHES]
 
@@ -1091,8 +1126,7 @@ def _scan_name_groups(min_count: int):
     for sig, rs in sorted(g.items(), key=lambda kv: -len(kv[1])):
         if len(rs) < min_count or sig in ("#", "(unnamed)"):
             continue
-        sample = [_file_dict(x) for x in c.execute(
-            f"SELECT * FROM files WHERE id IN ({','.join(str(r['id']) for r in rs[:8])})")]
+        sample = [_file_dict(x) for x in _cards(r["id"] for r in rs[:8]).values()]
         out.append({"pattern": sig, "count": len(rs), "names": [r["name"] for r in rs[:3]],
                     "file_ids": [r["id"] for r in rs], "sample": sample})
         if len(out) >= 60:
@@ -1122,6 +1156,16 @@ def _usual(ids, mat) -> np.ndarray | None:
         off = np.where(shown, 0.0, close - (close[shown].mean() if shown.any() else close.mean())).astype(np.float32)
         _usual_cache = key, off
     return _usual_cache[1]
+
+
+_FACTS = ("id", "name", "path", "root_id", "kind", "size", "width", "height", "duration", "fps", "mtime", "taken", "codec", "pal")
+
+
+def _facts(ids, done: bool = True) -> dict:
+    """{id: what the filters of a search look at}, in one row (see _lists)."""
+    rows = db.conn().execute(f"SELECT json_group_array(json_array({','.join(_FACTS)})) FROM files WHERE id IN (SELECT value FROM json_each(?))"
+                             + (" AND status='done'" if done else ""), (json.dumps([int(i) for i in ids]),)).fetchone()[0]
+    return {row[0]: dict(zip(_FACTS, row)) for row in json.loads(rows)}
 
 
 def _rank(qvec, root, kinds, limit, exclude_id=None, said=(), keep=None, neg=None, clues=None, fold=False):
@@ -1166,13 +1210,13 @@ def _rank(qvec, root, kinds, limit, exclude_id=None, said=(), keep=None, neg=Non
         scoped = c.execute("SELECT id FROM files WHERE " + " AND ".join(clauses), args)
         eligible = np.fromiter((r[0] for r in scoped), dtype=ids.dtype)
         order = order[np.isin(ids[order], eligible)]
+    if keep and (left := keep.only()) is not None:
+        order = order[np.isin(ids[order], np.fromiter(left, np.int64, len(left)))]
     candidates = order if keep else order[: max(limit * 6, 600)]
     for start in range(0, len(candidates), 512):
         batch = candidates[start:start + 512]
         batch_ids = [int(ids[idx]) for idx in batch]
-        rows = {r["id"]: r for r in c.execute(
-            f"SELECT id,name,path,root_id,kind,size,width,height,duration,fps,mtime,taken,codec,pal FROM files "
-            f"WHERE id IN ({','.join('?' for _ in batch_ids)})", batch_ids)}
+        rows = _facts(batch_ids, done=False)
         for idx, fid in zip(batch, batch_ids):
             if exclude_id and fid == exclude_id:
                 continue
@@ -1210,8 +1254,7 @@ def _rank(qvec, root, kinds, limit, exclude_id=None, said=(), keep=None, neg=Non
     chosen = out[:limit]
     if not chosen:
         return []
-    full = {r["id"]: r for r in c.execute(
-        f"SELECT * FROM files WHERE id IN ({','.join('?' for _ in chosen)})", [fid for _, _, fid in chosen])}
+    full = _cards(fid for _, _, fid in chosen)
     found = [_file_dict(full[fid], score) for _, score, fid in chosen if fid in full]
     for f in found:
         if f["id"] in takes:
@@ -1252,7 +1295,11 @@ _GENERATORS = {k for k, *_ in names_mod.RULES} - {"whatsapp", "camera", "screens
 
 
 def _source_matches(r, source):
-    detected = names_mod.source_of_row(r) or "none"
+    return _source_is(names_mod.source_of_row(r), source)
+
+
+def _source_is(detected, source):
+    detected = detected or "none"
     return detected not in _GENERATORS if source == "non_generated" else detected == source
 
 
@@ -1320,6 +1367,26 @@ def _search_filter(body):
         if source and not _source_matches(r, source):
             return False
         return members is None or r["id"] in members
+
+    # What narrows a lot and is known for every file at once goes first, so that only the files that are left are looked at one by one.
+    @lru_cache(maxsize=1)
+    def only():
+        where, args, left = ["f.status='done'"], [], None
+        if color:
+            where.append(f"instr(f.pal, '\"{color}\"')>0 AND {_share_sql(color)}>={colors_mod.MIN_SHARE}" if color in _COLOUR_KEYS else "0")
+        if directory and _parents_ready(_library_generation()):
+            where.append("f.parent=?"); args.append(directory)
+        if len(where) > 1:
+            left = set(_lists("f.id", "FROM files f WHERE " + " AND ".join(where), args)[0])
+        if source or pattern:
+            came = _origins()
+            fits = {i for i, src in came.items() if src is None} if pattern else {i for i, src in came.items() if _source_is(src, source)}
+            left = fits if left is None else left & fits
+        for some in (members, tagged, labelled, group):
+            if some is not None:
+                left = set(some) if left is None else left & set(some)
+        return left
+    keep.only = only
     return keep
 
 
@@ -1555,12 +1622,13 @@ def _first_answer(said, soft, place_roots, now, root, kinds, keep, limit) -> lis
     out = []
     for i in range(0, min(len(order), 4000), 400):
         part = lib.ids[order[i:i + 400]].tolist()
-        rows = {r["id"]: r for r in c.execute(f"SELECT * FROM files WHERE status='done' AND id IN ({','.join('?' * len(part))})", part)}
+        rows = _facts(part)
+        cards = _cards((k for k in part if k in rows), done=True)
         for k in part:
             r = rows.get(k)
             if r is None or (root and r["root_id"] != root) or (kinds and r["kind"] not in kinds) or (keep and not keep(r)):
                 continue
-            f = _file_dict(r)
+            f = _file_dict(cards[k])
             if why := clues.why(k) + (match.why(k) or single.why(k)):
                 f["why"] = why
             out.append(f)
@@ -1581,15 +1649,13 @@ def _remembered(soft, place_roots, now, root, kinds, keep, limit, offset) -> lis
     want, ids = offset + limit, []
     for i in range(0, len(order), 400):              # from the best on, only as far as this page needs
         part = lib.ids[order[i:i + 400]].tolist()
-        rows = {r["id"]: r for r in c.execute(
-            f"SELECT id,name,path,root_id,kind,size,width,height,duration,fps,mtime,taken,codec,pal FROM files "
-            f"WHERE status='done' AND id IN ({','.join('?' * len(part))})", part)}
+        rows = _facts(part)
         ids += [k for k in part if (r := rows.get(k)) is not None and (not root or r["root_id"] == root)
                 and (not kinds or r["kind"] in kinds) and (not keep or keep(r))]
         if len(ids) >= want:
             break
     ids = ids[offset:want]
-    page = {r["id"]: _file_dict(r) for r in c.execute(f"SELECT * FROM files WHERE id IN ({','.join('?' for _ in ids) or 'NULL'})", ids)}
+    page = {i: _file_dict(r) for i, r in _cards(ids).items()}
     out = [page[i] for i in ids if i in page]
     for f in out:
         if why := clues.why(f["id"]):
@@ -1730,7 +1796,7 @@ def duplicate_candidates(focus: int | None = None, rescan: bool = False, cached_
 def _dup_payload(result, measure=True):
     ids = {fid for category in ("exact", "visual") for group in result[category] for fid in group}
     c = db.conn()
-    rows = {r["id"]: _file_dict(r) for r in c.execute("SELECT * FROM files WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(list(ids)),))}
+    rows = {i: _file_dict(r) for i, r in _cards(ids).items()}
     return {"exact": [[rows[fid] for fid in group if fid in rows] for group in result["exact"]],
             "visual": [[rows[fid] for fid in group if fid in rows] for group in result["visual"]],
             "exact_info": duplicates_mod.describe(result["exact"], True),
@@ -1788,12 +1854,17 @@ def analyze_moments(fid: int):
         raise HTTPException(404, str(exc)) from exc
 
 
+# This version of the picture has been read. The date is compared as a number: SQLite writes fewer digits than Python, and as text
+# the two never matched, so the same ten pictures were read again for ever.
+_READ = "(ocr_key IS NOT NULL AND CAST(ocr_key AS INTEGER) = size AND abs(CAST(substr(ocr_key, instr(ocr_key, ':') + 1) AS REAL) - mtime) < 0.001)"
+
+
 @app.get("/api/ocr/pending")
 def ocr_pending(limit: int = 20, mode: str = "screens"):
     """Pictures still to be read for text. 'screens' means screenshots and PNGs; 'all' every picture; 'off' none."""
     if mode == "off":
         return {"files": []}
-    where = "kind='image' AND status='done' AND seq_json IS NULL AND (ocr_key IS NULL OR ocr_key != (size || ':' || mtime))"
+    where = f"kind='image' AND status='done' AND seq_json IS NULL AND NOT {_READ}"
     limit = max(1, min(limit, 100))
     if mode == "all":
         rows = db.conn().execute(f"SELECT id, path FROM files WHERE {where} ORDER BY mtime DESC LIMIT ?", (limit,)).fetchall()
@@ -1819,14 +1890,21 @@ def _ocr_existing(rows) -> list[dict]:
 
 @app.post("/api/ocr")
 def ocr_store(body: dict = Body(...)):
-    """{id, text}: the text a picture contains (empty is fine: it will not be asked for again until the file changes)."""
+    """{read: [{id, text}]} or one {id, text}: the text these pictures contain (empty is fine: it will not be asked for again
+    until the file changes)."""
+    many = body.get("read")
     c = db.conn()
-    r = c.execute("SELECT size, mtime FROM files WHERE id=?", (int(body.get("id") or 0),)).fetchone()
-    if not r:
-        raise HTTPException(404)
-    text = " ".join(str(body.get("text") or "").split())[:20000]
-    c.execute("UPDATE files SET ocr=?, ocr_key=? WHERE id=?", (text, f"{r['size']}:{r['mtime']}", int(body["id"])))
+    kept = 0
+    for one in many if many is not None else [body]:
+        r = c.execute("SELECT size, mtime FROM files WHERE id=?", (int(one.get("id") or 0),)).fetchone()
+        if not r:
+            continue                                    # deleted while it was being read
+        text = " ".join(str(one.get("text") or "").split())[:20000]
+        c.execute("UPDATE files SET ocr=?, ocr_key=? WHERE id=?", (text, f"{r['size']}:{r['mtime']}", int(one["id"])))
+        kept += 1
     c.commit()
+    if many is None and not kept:
+        raise HTTPException(404)
     return {"ok": True}
 
 
@@ -2303,8 +2381,7 @@ def project_suggestions(pid: int, limit: int = 40, stacks: bool = False):
     if stacks:
         asked = space_suggest.questions(ids, mat, found, limit)
         found, takes = [(fid, score) for fid, score, _ in asked], {fid: group for fid, _, group in asked if len(group) > 1}
-    rows = {r["id"]: r for r in c.execute(
-        f"SELECT * FROM files WHERE status='done' AND id IN ({','.join('?' for _ in found)})", [fid for fid, _ in found])}
+    rows = _cards((fid for fid, _ in found), done=True)
     return {"files": [{**_file_dict(rows[fid], score), **({"takes": takes[fid]} if fid in takes else {})} for fid, score in found if fid in rows]}
 
 
@@ -2333,8 +2410,7 @@ def spaces_match(body: dict = Body(...)):
     found, per = space_match.match(ids, mat, [embedder.embed_query(t) for t in texts])
     c = db.conn()
     wanted = [fid for fid, _ in found[:12]]
-    rows = {r["id"]: r for r in c.execute(
-        f"SELECT * FROM files WHERE id IN ({','.join('?' for _ in wanted) or 'NULL'})", wanted)}
+    rows = _cards(wanted)
     score = dict(found)
     return {"file_ids": [fid for fid, _ in found], "count": len(found),
             "per_description": per, "preview": [_file_dict(rows[f], score[f]) for f in wanted if f in rows]}
@@ -2589,6 +2665,9 @@ def _refusal(request) -> int:
     return 0
 
 
+_TIMES = bool(os.environ.get("FILEMIND_DEV_TIMES"))       # development aid: how long every answer took, in engine.log
+
+
 class _Guard:
     """The engine is for the app on this PC only. A web page you visit must not be able to drive it:
     requests need a local Host name (blocks DNS tricks) and, for anything that changes data, the token the app started us with.
@@ -2602,6 +2681,11 @@ class _Guard:
             return await JSONResponse({"detail": "Not allowed."}, status_code=code)(scope, receive, send)
         if scope["type"] == "http" and scope["path"] not in ("/api/status", "/api/health"):     # the app's own idle questions are not use
             memory.used()
+        if _TIMES and scope["type"] == "http":
+            began = time.perf_counter()
+            await self.app(scope, receive, send)
+            print(f"[time] {time.strftime('%H:%M:%S')} {(time.perf_counter() - began) * 1000:6.0f} ms {scope['path']}?{scope['query_string'].decode().split('fm_token')[0][:90]}", flush=True)
+            return None
         return await self.app(scope, receive, send)
 
 

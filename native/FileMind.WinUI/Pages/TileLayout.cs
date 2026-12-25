@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Foundation;
@@ -17,7 +18,13 @@ public sealed class TileLayout : VirtualizingLayout
     private int _count = -1;
     private bool _dirty = true;
     private HashSet<int> _realized = [], _wanted = [];
+    private readonly List<(UIElement Tile, Rect At)> _parts = [];      // what the last measuring built; nothing changes until the next one
+    private readonly Microsoft.UI.Dispatching.DispatcherQueue _queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+    private bool _following;
     private double _maxHeight, _previousY;
+
+    /// <summary>Milliseconds of one frame that may go into tiles nobody sees yet.</summary>
+    private const double Spare = 4;
     private long _measuredAt;
     private bool _quick;
 
@@ -34,11 +41,18 @@ public sealed class TileLayout : VirtualizingLayout
     public double Target { get => _target; set { if (Math.Abs(_target - value) > 0.5) { _target = value; _dirty = true; InvalidateMeasure(); } } }
     public double Gap { get => _gap; set { if (Math.Abs(_gap - value) > 0.5) { _gap = value; _dirty = true; InvalidateMeasure(); } } }
 
+    /// <summary>Look at the size of every tile again.</summary>
+    public void Refit() => InvalidateMeasure();
+
     /// <summary>The tiles that exist right now: on screen or close to it.</summary>
     public IEnumerable<int> Built => _realized;
 
     protected override void OnItemsChangedCore(VirtualizingLayoutContext context, object source, System.Collections.Specialized.NotifyCollectionChangedEventArgs args)
     {
+        // One tile in the place of another: Windows keeps the old control there and leaves it to the layout to let go of it.
+        if (args.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Replace)
+            for (var i = args.NewStartingIndex; i < args.NewStartingIndex + (args.NewItems?.Count ?? 0); i++)
+                if (_realized.Remove(i)) context.RecycleElement(context.GetOrCreateElementAt(i));
         _dirty = true;
         InvalidateMeasure();
     }
@@ -67,8 +81,9 @@ public sealed class TileLayout : VirtualizingLayout
         // Bias the existing realization budget towards the direction of travel.
         var bias = Math.Clamp(view.Y - _previousY, -pad * .5, pad * .5);
         _previousY = view.Y;
-        var top = view.Y - pad + bias;
-        var bottom = view.Y + view.Height + pad + bias;
+        // What is on screen is built at once. What lies just outside follows a few tiles at a time, in the moments between two frames.
+        var (top, bottom) = (view.Y - pad + bias, view.Y + view.Height + pad + bias);
+        var (onTop, onBottom) = (view.Y, view.Y + view.Height);
 
         // Every layout emits nondecreasing top edges, including shortest-column
         // masonry. Start early enough to include tall tiles crossing the viewport.
@@ -87,20 +102,30 @@ public sealed class TileLayout : VirtualizingLayout
         foreach (var i in _realized)
             if (!_wanted.Contains(i) && i < count)
                 context.RecycleElement(context.GetOrCreateElementAt(i));
+        _parts.Clear();
+        var started = Stopwatch.GetTimestamp();
+        var later = false;
         foreach (var i in _wanted)
-            context.GetOrCreateElementAt(i).Measure(new Size(_rects[i].Width, _rects[i].Height));
+        {
+            if (!_realized.Contains(i) && (_rects[i].Bottom < onTop || _rects[i].Y > onBottom) && Stopwatch.GetElapsedTime(started).TotalMilliseconds > Spare)
+            {
+                later = true;
+                _wanted.Remove(i);                        // (removing while going through a HashSet is allowed)
+                continue;
+            }
+            if (Items is { } items && i < items.Count) items[i].Fit(_rects[i].Width, _rects[i].Height);
+            var tile = context.GetOrCreateElementAt(i);
+            tile.Measure(new Size(_rects[i].Width, _rects[i].Height));
+            _parts.Add((tile, _rects[i]));
+        }
         (_realized, _wanted) = (_wanted, _realized);
+        if (later && !_following) { _following = true; _queue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { _following = false; InvalidateMeasure(); }); }
         return new Size(width, _height);
     }
 
     protected override Size ArrangeOverride(VirtualizingLayoutContext context, Size final)
     {
-        var count = Math.Min(_count, context.ItemCount);
-        foreach (var i in _realized)
-        {
-            if (i >= count) continue;
-            context.GetOrCreateElementAt(i).Arrange(_rects[i]);
-        }
+        foreach (var (tile, at) in _parts) tile.Arrange(at);
         return final;
     }
 

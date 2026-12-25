@@ -58,6 +58,9 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
         if (!response.IsSuccessStatusCode) throw new EngineException(await ReadErrorAsync(response), (int)response.StatusCode);
     }
     public Task ReindexAsync(int id, CancellationToken ct = default) => PostAsync<JsonElement>($"/api/roots/{id}/index", null, ct);
+    /// <summary>Looks only where something changed: in these folders, and in these ones with everything below them.</summary>
+    public Task ReindexAsync(int id, IEnumerable<string> folders, IEnumerable<string> trees, CancellationToken ct = default) =>
+        PostAsync<JsonElement>($"/api/roots/{id}/index", new { folders, trees }, ct);
     public Task StopIndexingAsync(CancellationToken ct = default) => PostAsync<JsonElement>("/api/index/stop", null, ct);
     public Task RevealAsync(int id, CancellationToken ct = default) => PostAsync<JsonElement>($"/api/reveal/{id}", null, ct);
 
@@ -210,7 +213,8 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
     public Task<WaveData> GetWaveAsync(int id, CancellationToken ct = default) => GetAsync<WaveData>($"/api/wave/{id}", ct);
     public async Task<List<(int Id, string Path)>> GetOcrPendingAsync(string mode, int limit, CancellationToken ct = default) =>
         (await GetAsync<OcrPending>($"/api/ocr/pending?limit={limit}&mode={Uri.EscapeDataString(mode)}", ct)).Files.Select(f => (f.Id, f.Path)).ToList();
-    public Task StoreOcrAsync(int id, string text, CancellationToken ct = default) => PostAsync<JsonElement>("/api/ocr", new { id, text }, ct);
+    public Task StoreOcrAsync(IEnumerable<(int Id, string Text)> read, CancellationToken ct = default) =>
+        PostAsync<JsonElement>("/api/ocr", new { read = read.Select(r => new { id = r.Id, text = r.Text }) }, ct);
     /// <summary>Moments inside videos and sounds that match these words (only those already analysed).</summary>
     public async Task<List<MomentHit>> SearchMomentsAsync(string text, int limit = 12, CancellationToken ct = default) =>
         (await PostAsync<MomentHits>("/api/moments/search", new { q = text, limit }, ct)).Moments;

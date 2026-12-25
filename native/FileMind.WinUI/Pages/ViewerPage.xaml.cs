@@ -191,6 +191,7 @@ public sealed partial class ViewerPage : Page
         if (_full) SetFull(false);
         Teardown();
         DropAhead();
+        if (Interlocked.Exchange(ref _spare, null) is { } spare) _ = Task.Run(spare.Dispose);
         if (RejectedNow.Count is > 0 and var n) App.Window?.Offer($"{n:N0} rejected file{(n == 1 ? "" : "s")}", "Review", () => App.Window?.ReviewRejected());
         _cts.Cancel();
     }
@@ -683,11 +684,13 @@ public sealed partial class ViewerPage : Page
             StageHost.Margin = new Thickness(24, 24, 24, 88);
             if (old is not null)
             {
-                try { old.Pause(); } catch (Exception ex) { App.Log("viewer-pause", ex, ex.Message); }
-                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                // Letting go of a player takes a fifth of a second (it waits for the graphics card), so that happens away from the window.
+                var pause = Task.Run(() => { try { old.Pause(); } catch (Exception ex) { App.Log("viewer-pause", ex, ex.Message); } });
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _ = Task.Run(async () =>
                 {
+                    await pause;
                     try { old.Source = null; old.Dispose(); } catch (Exception ex) { App.Log("viewer-teardown", ex, ex.Message); }
-                });
+                }));
             }
         }
         catch (Exception ex) { App.Log("viewer-teardown", ex, ex.Message); }
@@ -1129,11 +1132,28 @@ public sealed partial class ViewerPage : Page
         }
     }
 
+    // Making a player takes half a frame. While someone steps through videos the next one is made ahead, away from the window.
+    private MediaPlayer? _spare;
+
+    private MediaPlayer TakePlayer()
+    {
+        var player = Interlocked.Exchange(ref _spare, null) ?? new MediaPlayer();
+        var life = _cts.Token;
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(400);
+            if (!life.IsCancellationRequested) Interlocked.Exchange(ref _spare, new MediaPlayer())?.Dispose();
+        });
+        return player;
+    }
+
     /// <summary>Plays from the disk. The engine's address is only for a file Windows won't open by its path.</summary>
     private void BuildVideo(Uri? local, Uri viaEngine)
     {
         _volume = 0.5;      // a video always opens at half volume
-        var player = new MediaPlayer { Volume = _volume, AutoPlay = true, IsLoopingEnabled = true, IsMuted = Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") == "viewer-mov" };
+        var player = TakePlayer();
+        (player.Volume, player.AutoPlay, player.IsLoopingEnabled) = (_volume, true, true);
+        player.IsMuted = Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") is "viewer-mov" or "clicks";
         _player = player;
         if (_openAt is { } at)
         {

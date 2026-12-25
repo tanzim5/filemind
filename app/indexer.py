@@ -393,10 +393,12 @@ def prune_missing(c, paths=None, gone=None):
     return removed
 
 
-def _walk(root: str, excluded: set, skipped: list):
+def _walk(root: str, excluded: set, skipped: list, only: dict | None = None):
     """Like os.walk, but it keeps the directory entries. On Windows those already carry the size and
-    times, so the scanner gets them for nothing instead of asking the disk again for every file."""
-    stack = [root]
+    times, so the scanner gets them for nothing instead of asking the disk again for every file.
+    With `only` ({folder: whether to look deeper}) it looks just there."""
+    stack = [root] if only is None else [f for f in only if _reachable(root, f, excluded)]
+    flat = set() if only is None else {f for f in stack if not only[f]}
     data_dir = os.path.normcase(str(DATA_DIR))
     while stack:
         here = stack.pop()
@@ -415,6 +417,8 @@ def _walk(root: str, excluded: set, skipped: list):
             if not is_dir:
                 files.append(e)
                 continue
+            if here in flat:
+                continue
             if e.name in SKIP_DIRS or os.path.normcase(e.path) == data_dir:
                 continue
             if e.name.casefold().endswith(SKIP_SUFFIXES):
@@ -426,16 +430,37 @@ def _walk(root: str, excluded: set, skipped: list):
         yield here, files
 
 
-def scan(root_id: int, root: str) -> int:
-    """Walk the folder, register new/changed files, drop vanished ones. Returns file count."""
+def _reachable(root: str, folder: str, excluded: set) -> bool:
+    """Whether a walk from the top would have come to this folder."""
+    inside = os.path.relpath(folder, root)
+    if inside.startswith("..") or os.path.isabs(inside):
+        return False
+    if inside == ".":
+        return True
+    here, data_dir = root, os.path.normcase(str(DATA_DIR))
+    for name in Path(inside).parts:
+        here = os.path.join(here, name)
+        low = name.casefold()
+        if name in SKIP_DIRS or low.endswith(SKIP_SUFFIXES) or low in excluded or os.path.normcase(here) == data_dir:
+            return False
+        if leftout.is_out(here) and not leftout.stays_below(here):
+            return False
+    return True
+
+
+def scan(root_id: int, root: str, only: dict | None = None) -> int:
+    """Walk the folder, register new/changed files, drop vanished ones. Returns file count.
+    With `only`, just those folders inside it are looked at; everything else stays as it is."""
     c = conn()
     seen = set()
     excluded = set(_prefs.get("exclude", []))
     skipped = []
     # One read of what this folder already holds, instead of a query per file on disk.
-    known = {r["path"]: r for r in c.execute(
-        "SELECT id, path, mtime, size, status, thumb, seq_json FROM files WHERE root_id=?", (root_id,))}
-    for dirpath, entries in _walk(root, excluded, skipped):
+    held = "SELECT id, path, mtime, size, status, thumb, seq_json FROM files WHERE root_id=?"
+    known = {r["path"]: r for r in c.execute(held, (root_id,))} if only is None else {}
+    for dirpath, entries in _walk(root, excluded, skipped, only):
+        if only is not None:
+            known.update((r["path"], r) for r in c.execute(held + " AND parent=?", (root_id, os.path.normcase(dirpath))))
         if leftout.is_out(dirpath):                   # only here on the way to a folder inside it that stays
             seen.update(e.path for e in entries)
             continue
@@ -500,11 +525,11 @@ def scan(root_id: int, root: str) -> int:
     return len(seen)
 
 
-def _run(root_id: int, root: str):
+def _run(root_id: int, root: str, only: dict | None = None):
     c = conn()
     try:
         state.update(phase="scanning", message="Scanning folder…", done=0, errors=0, total=0)
-        scan(root_id, root)
+        scan(root_id, root, only)
         hide.classify(conn())
         c.execute("UPDATE files SET status='pending', error=NULL WHERE root_id=? AND status='error' AND "
                   "(error LIKE '%CUDA%' OR error LIKE '%out of memory%' OR "              # blamed on the GPU, not the file
@@ -517,9 +542,10 @@ def _run(root_id: int, root: str):
             "mtime DESC, id",                 # recent files first: they're the ones people look for
             (root_id,)).fetchall()
         pending = [r for r in pending if not _excluded(r["path"], root)]
-        # regenerate thumbnails made by older versions (different size)
+        # regenerate thumbnails made by older versions (different size); not for the sake of one new file
+        whole = only is None
         for r in c.execute("SELECT id, path, kind, thumb FROM files WHERE root_id=? AND status='done' "
-                           "AND kind IN ('image','video')", (root_id,)).fetchall():
+                           "AND kind IN ('image','video')", (root_id,)).fetchall() if whole else ():
             p = Path(r["path"])
             if r["thumb"] != extract._thumb_path(p).name and not _excluded(p, root) and p.exists():
                 t = extract.make_thumb(p, r["kind"])
@@ -527,7 +553,7 @@ def _run(root_id: int, root: str):
                     tw, th = extract.thumb_size(t) or (None, None)
                     c.execute("UPDATE files SET thumb=?, tw=?, th=? WHERE id=?", (t, tw, th, r["id"]))
         for r in c.execute("SELECT id, path, kind FROM files WHERE root_id=? AND status='done' "
-                           "AND kind IN ('doc','text','code') AND (thumb IS NULL OR thumb='')", (root_id,)).fetchall():
+                           "AND kind IN ('doc','text','code') AND (thumb IS NULL OR thumb='')", (root_id,)).fetchall() if whole else ():
             p = Path(r["path"])
             t = extract.make_thumb(p, r["kind"]) if not _excluded(p, root) and p.exists() else None
             if t:
@@ -786,18 +812,19 @@ def backfill_colors():
     looks_epoch += bool(rows)
 
 
-_queue: list[tuple[int, str]] = []
+_queue: list[tuple[int, str, dict | None]] = []
 
 
-def start(root_id: int, root: str) -> bool:
-    """Starts reading a folder, or queues it behind the one being read."""
+def start(root_id: int, root: str, only: dict | None = None) -> bool:
+    """Starts reading a folder, or queues it behind the one being read. `only`: see scan()."""
     global _thread
     if state["running"]:
-        if (root_id, root) not in _queue and state["root_id"] != root_id:
-            _queue.append((root_id, root))
+        job = (root_id, root, only)
+        if job not in _queue and (only is not None or state["root_id"] != root_id):
+            _queue.append(job)
         return False
     state.update(running=True, stop=False, root_id=root_id, root=root, started=time.time())
-    _thread = threading.Thread(target=_run, args=(root_id, root), daemon=True)
+    _thread = threading.Thread(target=_run, args=(root_id, root, only), daemon=True)
     _thread.start()
     return True
 

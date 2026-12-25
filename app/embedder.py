@@ -102,7 +102,18 @@ def _load_model():
     ON_CPU = not cuda
     if ON_CPU:
         _set_image_tokens(m, CPU_IMAGE_TOKENS)
+    _settle(m)
     return m
+
+
+def _settle(m):
+    """encode() first looks through all 1,400 parts of the model: are they switched to answering, are they on the right device?
+    Nothing here ever changes either, so it is settled once. That was a third of the time a typed search spent on the model."""
+    m.eval()
+    m.eval = lambda: m
+    if hasattr(m, "_resolve_inference_device"):
+        where = m._resolve_inference_device(None)
+        m._resolve_inference_device = lambda device=None: where
 
 
 def get_model():

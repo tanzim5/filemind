@@ -88,6 +88,7 @@ public sealed class AppSettings
 
     public static AppSettings Load(AppPaths paths)
     {
+        Flush();
         foreach (var file in new[] { paths.SettingsFile, paths.SettingsFile + ".bak" })
         {
             try { if (File.Exists(file) && JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(file)) is { } s) return s; }
@@ -96,13 +97,45 @@ public sealed class AppSettings
         return new();
     }
 
-    /// <summary>Writes to a temporary file and swaps it in, keeping the previous copy as .bak, so a crash never leaves half a file.</summary>
+    private static readonly JsonSerializerOptions Readable = new() { WriteIndented = true };
+    private static readonly object Gate = new();
+    private static readonly Dictionary<string, string> Waiting = [];
+    private static Task _writing = Task.CompletedTask;
+
+    static AppSettings() => AppDomain.CurrentDomain.ProcessExit += (_, _) => Flush();
+
+    /// <summary>Remembers the settings. The disk is written to behind the scenes, so a click never waits for it; when several
+    /// things change at once only the last state is written. Loading and closing the app wait for it.</summary>
     public void Save(AppPaths paths)
     {
-        var json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
-        var tmp = paths.SettingsFile + ".tmp";
-        File.WriteAllText(tmp, json);
-        if (File.Exists(paths.SettingsFile)) File.Replace(tmp, paths.SettingsFile, paths.SettingsFile + ".bak");
-        else File.Move(tmp, paths.SettingsFile);
+        var json = JsonSerializer.Serialize(this, Readable);
+        lock (Gate)
+        {
+            Waiting[paths.SettingsFile] = json;
+            _writing = _writing.ContinueWith(_ => Write(paths.SettingsFile), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        }
+    }
+
+    /// <summary>Waits until everything that was saved is on the disk.</summary>
+    public static void Flush()
+    {
+        Task writing;
+        lock (Gate) writing = _writing;
+        writing.Wait(3000);
+    }
+
+    /// <summary>Writes to a temporary file and swaps it in, keeping the previous copy as .bak, so a crash never leaves half a file.</summary>
+    private static void Write(string file)
+    {
+        string? json;
+        lock (Gate) if (!Waiting.Remove(file, out json)) return;        // a later save took this one along
+        try
+        {
+            var tmp = file + ".tmp";
+            File.WriteAllText(tmp, json);
+            if (File.Exists(file)) File.Replace(tmp, file, file + ".bak");
+            else File.Move(tmp, file);
+        }
+        catch (Exception ex) { Diag.Log("settings", ex); }
     }
 }

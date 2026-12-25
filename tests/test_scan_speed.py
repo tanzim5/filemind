@@ -56,6 +56,38 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(row["parent"], os.path.normcase(str(self.root / "trip")))
         self.assertEqual(row["parent"], os.path.normcase(os.path.dirname(row["path"])))
 
+    def test_only_the_folders_that_changed_are_looked_at(self):
+        for name in ("one/a.jpg", "one/deep/b.jpg", "two/c.jpg"):
+            write(self.root / name)
+        indexer.scan(self.rid, str(self.root))
+        write(self.root / "one" / "new.jpg")
+        write(self.root / "one" / "deep" / "new.jpg")
+        write(self.root / "two" / "new.jpg")
+        write(self.root / "moved" / "in" / "d.jpg")
+        write(self.root / "node_modules" / "pkg" / "logo.jpg")
+        (self.root / "one" / "a.jpg").unlink()
+        (self.root / "two" / "c.jpg").unlink()
+        short = lambda: {Path(p).relative_to(self.root).as_posix() for p in self.paths()}  # noqa: E731
+        indexer.scan(self.rid, str(self.root), {str(self.root / "one"): False, str(self.root / "moved"): True,
+                                               str(self.root / "node_modules" / "pkg"): True, str(self.root.parent): True,
+                                               str(self.root / "not there"): False})
+        self.assertEqual(short(), {"one/new.jpg", "one/deep/b.jpg", "two/c.jpg", "moved/in/d.jpg"})
+        indexer.scan(self.rid, str(self.root))
+        self.assertEqual(short(), {"one/new.jpg", "one/deep/b.jpg", "one/deep/new.jpg", "two/new.jpg", "moved/in/d.jpg"})
+
+    def test_places_seen_while_reading_wait_their_turn(self):
+        was, indexer._queue[:] = dict(indexer.state), []
+        try:
+            indexer.state.update(running=True, root_id=self.rid)
+            self.assertFalse(indexer.start(self.rid, "x"))                      # being read already
+            self.assertEqual(indexer._queue, [])
+            for _ in range(2):
+                self.assertFalse(indexer.start(self.rid, "x", {"x/new": False}))
+            self.assertEqual(indexer._queue, [(self.rid, "x", {"x/new": False})])
+        finally:
+            indexer._queue[:] = []
+            indexer.state.update(was)
+
     def test_a_changed_file_is_read_again_and_a_removed_one_is_dropped(self):
         a, b = write(self.root / "a.jpg"), write(self.root / "b.jpg")
         indexer.scan(self.rid, str(self.root))
