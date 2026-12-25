@@ -185,6 +185,7 @@ public static class ThemeEngine
                 Set("GlassFillHoverBrush", p.Dark ? C("#29292D") : C("#E2E2E6"));
             }
         }
+        Set("MenuBrush", !p.Dark ? C("#FFFFFF") : Lift(surf, p.Key == "amoled" ? 26 : 12));
         var ac = AccentColor(st);
         Set("AccentFillBrush", Windows.UI.Color.FromArgb(Liquid ? (byte)0xCC : (byte)0xFF, ac.R, ac.G, ac.B));
         Set("AccentTintBrush", Windows.UI.Color.FromArgb(Liquid ? (byte)0x4D : (byte)0x33, ac.R, ac.G, ac.B));

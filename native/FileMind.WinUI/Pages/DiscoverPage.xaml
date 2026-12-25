@@ -5,6 +5,17 @@
   <Grid>
     <ScrollViewer VerticalScrollBarVisibility="Hidden">
       <StackPanel Padding="24,68,24,40" Spacing="26">
+        <StackPanel x:Name="ProjectsBox" Spacing="8" Visibility="Collapsed">
+          <Grid>
+            <TextBlock Text="Projects" FontWeight="SemiBold" FontSize="19" VerticalAlignment="Center"/>
+            <Button x:Name="AllProjects" HorizontalAlignment="Right" Style="{StaticResource GlassButton}" Visibility="Collapsed"/>
+          </Grid>
+          <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" MaxWidth="640" HorizontalAlignment="Left"
+                     Text="Found in your folders, and in files that look alike and were made together."/>
+          <local:WrapPanel x:Name="Projects" Spacing="20" SizeChanged="Projects_SizeChanged"/>
+          <Button x:Name="HiddenProjects" Style="{StaticResource GlassButton}" Visibility="Collapsed" Margin="0,8,0,0"/>
+        </StackPanel>
+
         <StackPanel Spacing="8">
           <Grid>
             <TextBlock Text="Spaces" FontWeight="SemiBold" FontSize="19" VerticalAlignment="Center"/>

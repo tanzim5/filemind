@@ -183,6 +183,7 @@ public sealed partial class LibraryPage : Page
             await GoAsync(() => { });
         };
         _filtersStack.Children.Add(media);
+        _filtersStack.Children.Add(_hidePanel);
         foreach (var key in new[] { "refine", "colours", "moods", "folders" })
         {
             byKey[key].Visibility = Visibility.Visible;
@@ -195,12 +196,13 @@ public sealed partial class LibraryPage : Page
 
 
     // The detailed filters (Refine, Colours, Looks & moods, Folders) open from the Filters button in the toolbar.
+    private readonly HidePanel _hidePanel = new();
     private readonly StackPanel _filtersStack = new() { Spacing = 18, Padding = new Thickness(4, 4, 8, 8), Width = 340 };
 
     private void BuildFiltersFlyout()
     {
         var scroll = new ScrollViewer { Content = _filtersStack, MaxHeight = 640, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        FiltersBtn.Flyout = new Flyout { Content = scroll, Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+        FiltersBtn.Flyout = new Flyout { Content = scroll, Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight }.Inside();
     }
 
     /// <summary>How many of the Filters-panel filters are on: Refine choices, a colour, a folder.</summary>
@@ -317,6 +319,7 @@ public sealed partial class LibraryPage : Page
     public LibraryPage()
     {
         InitializeComponent();
+        SortMenu.Inside(); LayoutMenu.Inside();
         foreach (var (sec, key) in new (StackPanel, string)[] { (SecLabels, "labels"), (SecSources, "sources"), (QuickColours, "palette"), (SecDetails, "refine"),
                                                                (SecColours, "colours"), (SecMoods, "moods"), (SecFolders, "folders") })
             MakeCollapsible(sec, key);
@@ -488,6 +491,20 @@ public sealed partial class LibraryPage : Page
     }
 
     /// <summary>Development aid: puts the pointer on the timeline, or scrolls by middle click, without a pointer.</summary>
+    /// <summary>Screenshot helper: opens one of the toolbar's menus, or the first found project.</summary>
+    internal async Task DevOpenAsync(string what)
+    {
+        await Task.Delay(3000);
+        if (what == "menu-project")
+        {
+            var found = (await Api.GetDiscoverAsync()).Groups.FirstOrDefault(g => g.IsProject);
+            if (found is not null) await GoAsync(() => { _q = new FileQuery { Discover = found.Key }; _title = found.Title; });
+            return;
+        }
+        var button = what == "menu-filters" ? FiltersBtn : what == "menu-sort" ? SortBtn : LayoutBtn;
+        button.Flyout.ShowAt(button);
+    }
+
     internal async Task DevTimelineAsync(string what)
     {
         await Task.Delay(2500);
@@ -546,7 +563,27 @@ public sealed partial class LibraryPage : Page
     }
 
     /// <summary>A display preference changed (for example the smallest size shown): the next visit reloads, and so does this one if it is open.</summary>
-    public void RefreshAfterPrefs() => _ = ReloadAsync();
+    public void RefreshAfterPrefs() { _ = ReloadAsync(); _ = RefreshHiddenAsync(); }
+
+    private async Task RefreshHiddenAsync()
+    {
+        try { _stats = await Api.GetStatsAsync(); RebuildPanels(); UpdateTitle(); }
+        catch (Exception ex) { App.Log("hidden", ex, ex.Message); }
+    }
+
+    /// <summary>Says how many files are being kept out of sight, so a missing picture is never a mystery. One click shows them for now.</summary>
+    private void ShowHiddenNote()
+    {
+        HiddenNote.Visibility = _stats.Hidden > 0 ? Visibility.Visible : Visibility.Collapsed;
+        HiddenNote.Content = _stats.ShowHidden ? $"Showing {_stats.Hidden:N0} hidden files · Hide again" : $"{_stats.Hidden:N0} hidden";
+        ToolTipService.SetToolTip(HiddenNote, _stats.ShowHidden ? "Leave them out again" : "You chose to hide these in Filters. Click to show them for now.");
+    }
+
+    private async void HiddenNote_Click(object sender, RoutedEventArgs e)
+    {
+        try { await Api.SetHideRulesAsync(showHidden: !_stats.ShowHidden); RefreshAfterPrefs(); }
+        catch (Exception ex) { App.Log("hidden", ex, ex.Message); ShowToast("That didn't work just now."); }
+    }
 
     private async Task ReloadAsync()
     {
@@ -575,7 +612,9 @@ public sealed partial class LibraryPage : Page
     {
         if (!IsLoaded) return;
         if (at.Y < _bandH) { HideGuides(); return; }      // on the toolbar: the tiles are behind it
-        (_guides ??= new Guides(GuideHost, FindTiles)).Move(at);
+        _guides ??= new Guides(GuideHost, FindTiles);
+        _guides.Plain = !Settings.PointerGuides;
+        _guides.Move(at);
     }
 
     internal void HideGuides() => _guides?.Hide();
@@ -876,6 +915,7 @@ public sealed partial class LibraryPage : Page
 
     private void UpdateTitle()
     {
+        ShowHiddenNote();
         if (_imagePath is not null) { SetPageTitle("Looks (or sounds) like your file"); Summary.Text = $"{_tiles.Count:N0} closest matches" + RefineSuffix(); return; }
         if (_similarTo > 0) { SetPageTitle("Similar files"); Summary.Text = $"More like “{_similarName}”" + RefineSuffix(); return; }
         if (_tags.Count > 0) { SetPageTitle("Results"); Summary.Text = "Best matches for " + string.Join(" + ", _tags.Select(t => $"“{t.Label}”")); return; }
@@ -1448,6 +1488,19 @@ public sealed partial class LibraryPage : Page
     // ------------------------------------------------------------------ toolbar
     private static readonly Dictionary<string, string> SortNames = new() { ["mtime"] = "Newest", ["name"] = "Name", ["size"] = "Largest", ["color"] = "Rainbow" };
 
+    /// <summary>The Sort and Layout menus tick what is on now.</summary>
+    private void ToolbarMenu_Opening(object? sender, object e)
+    {
+        if (sender is not MenuFlyout menu) return;
+        foreach (var item in menu.Items.OfType<RadioMenuFlyoutItem>())
+            item.IsChecked = item.GroupName switch
+            {
+                "sort" => (string)item.Tag == _q.Sort,
+                "layout" => ParseMode((string)item.Tag) == Layout.Mode,
+                _ => (string)item.Tag == (Settings.TileGap <= 6 ? "compact" : "comfortable"),
+            };
+    }
+
     private async void Sort_Click(object sender, RoutedEventArgs e)
     {
         var sort = (string)((MenuFlyoutItem)sender).Tag;
@@ -1848,7 +1901,7 @@ public sealed partial class LibraryPage : Page
             var picker = new ColorPicker { IsAlphaEnabled = false, IsMoreButtonVisible = false, IsColorSliderVisible = true, IsHexInputVisible = true, ColorSpectrumShape = ColorSpectrumShape.Ring };
             var apply = new Button { Content = "Find this colour", Style = Ui.Style("GlassAccentButton"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 8, 0, 0) };
             var panel = new StackPanel { Children = { picker, apply } };
-            var flyout = new Flyout { Content = panel, Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Right };
+            var flyout = new Flyout { Content = panel, Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Right }.Inside();
             apply.Click += async (_, _) =>
             {
                 flyout.Hide();
@@ -2166,7 +2219,7 @@ public sealed partial class LibraryPage : Page
     {
         var items = SelectedItems();
         if (items.Count == 0) return;
-        var menu = new MenuFlyout();
+        var menu = new MenuFlyout().Inside();
         AddLabelItems(menu.Items, items);
         menu.ShowAt((FrameworkElement)sender);
     }
@@ -2283,7 +2336,7 @@ public sealed partial class LibraryPage : Page
         if (Vm(sender) is not { } t) return;
         if (_hovered != t) StopScrub();
         t.Hover = true; _hovered = t;
-        if (!Settings.PointerGuides) Anim.Lift(sender as UIElement, up: true);      // the guide lines mark it instead
+        if (Settings is { PointerGuides: false, GlassHover: false }) Anim.Lift(sender as UIElement, up: true);      // the light marks it instead
     }
 
     private void Tile_PointerExited(object sender, PointerRoutedEventArgs e)
@@ -2321,7 +2374,7 @@ public sealed partial class LibraryPage : Page
         var many = tile.Checked && _sel.Count > 1;
         var items = many ? SelectedItems() : [tile.Item];
         var ids = items.Select(i => i.Id).ToList();
-        var menu = new MenuFlyout();
+        var menu = new MenuFlyout().Inside();
         MenuFlyoutItem Item(string text, string glyph, Action run, string? keys = null)
         {
             var m = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };

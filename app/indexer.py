@@ -12,7 +12,7 @@ import numpy as np
 
 import json
 
-from . import colors, embedder, extract, media_meta, memory, runtime, sequences
+from . import colors, embedder, extract, hide, media_meta, memory, runtime, sequences
 from .db import DATA_DIR, conn
 
 # Caches and package folders, which hold a program's own files and never a person's pictures.
@@ -221,6 +221,18 @@ def _register_sequence(c, root_id: int, info: dict, seen: set) -> bool:
     return True
 
 
+def _keep_marks(c, info: dict, frame_ids: list[int]):
+    """Frames that were listed one by one become one item. What was said about any of them now goes for all of them."""
+    row = c.execute("SELECT id FROM files WHERE path=?", (sequences.frame_paths(info)[0],)).fetchone()
+    others = [i for i in frame_ids if row and i != row["id"]]
+    for start in range(0, len(others), 500):
+        part = others[start:start + 500]
+        marks = ",".join("?" * len(part))
+        for table, column in (("project_files", "project_id"), ("file_tags", "tag"), ("file_labels", "label")):
+            c.execute(f"INSERT OR IGNORE INTO {table}({column}, file_id) SELECT DISTINCT {column}, ? FROM {table} WHERE file_id IN ({marks})",
+                      (row["id"], *part))
+
+
 _prefs_path = DATA_DIR / "indexing.json"
 
 
@@ -413,14 +425,21 @@ def scan(root_id: int, root: str) -> int:
     skipped = []
     # One read of what this folder already holds, instead of a query per file on disk.
     known = {r["path"]: r for r in c.execute(
-        "SELECT id, path, mtime, size, status, thumb FROM files WHERE root_id=?", (root_id,))}
+        "SELECT id, path, mtime, size, status, thumb, seq_json FROM files WHERE root_id=?", (root_id,))}
     for dirpath, entries in _walk(root, excluded, skipped):
         members = set()
         names = [e.name for e in entries]
         for info in sequences.detect(names):          # thousands of numbered frames become one item
             info["dir"] = dirpath
-            if sequences.verify(info) and _register_sequence(c, root_id, info, seen):
-                members.update(sequences.frame_name(info, n) for n in range(info["first"], info["last"] + 1))
+            first = known.get(os.path.join(dirpath, sequences.frame_name(info, info["first"])))
+            already = first is not None and sequences.same_numbering(sequences.load(first["seq_json"]), info)
+            sure = sequences.verify(info, already)
+            info.pop("check", None)                   # how it was recognised, not part of what it is
+            if sure and _register_sequence(c, root_id, info, seen):
+                frames = {sequences.frame_name(info, n) for n in range(info["first"], info["last"] + 1)}
+                members.update(frames)
+                if not already:
+                    _keep_marks(c, info, [known[p]["id"] for f in frames if (p := os.path.join(dirpath, f)) in known])
         parent = os.path.normcase(dirpath)
         for e in entries:
             fn = e.name
@@ -474,8 +493,11 @@ def _run(root_id: int, root: str):
     try:
         state.update(phase="scanning", message="Scanning folder…", done=0, errors=0, total=0)
         scan(root_id, root)
+        hide.classify(conn())
         c.execute("UPDATE files SET status='pending', error=NULL WHERE root_id=? AND status='error' AND "
-                  "(error LIKE '%CUDA%' OR error LIKE '%out of memory%')", (root_id,))   # blamed on the GPU, not the file
+                  "(error LIKE '%CUDA%' OR error LIKE '%out of memory%' OR "              # blamed on the GPU, not the file
+                  "(seq_json IS NOT NULL AND path LIKE '%.exr' AND error LIKE 'Could not be decoded (%'))",  # before layers
+                  (root_id,))
         c.commit()
         pending = c.execute(
             "SELECT id, path, name, kind, seq_json FROM files WHERE root_id=? AND status='pending' "
@@ -527,7 +549,7 @@ def _run(root_id: int, root: str):
             if r["seq_json"] and (info := sequences.load(r["seq_json"])):
                 thumb = sequences.make_thumb(info, extract._thumb_path(p))
                 if not thumb:
-                    raise ValueError("Could not be decoded (corrupt or unsupported)")
+                    raise ValueError("No picture could be read from these frames")
                 return thumb, embedder.prepare_sequence(p, info, r["name"])
             thumb = extract.make_thumb(p, r["kind"], keep=True)
             if r["kind"] in ("image", "video") and not thumb:

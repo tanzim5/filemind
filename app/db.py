@@ -177,6 +177,15 @@ def init():
     for name, sql_type in (("tw", "INTEGER"), ("th", "INTEGER"), ("parent", "TEXT")):
         if name not in cols:
             conn().execute(f"ALTER TABLE files ADD COLUMN {name} {sql_type}")
+    if "shown" not in {r["name"] for r in conn().execute("PRAGMA table_info(discover_cache)")}:
+        conn().execute("ALTER TABLE discover_cache ADD COLUMN shown TEXT")       # the hide rules it was made under
+    # What the user said about a project File Mind found by itself: another name, or not to show it.
+    conn().execute("CREATE TABLE IF NOT EXISTS found_projects (key TEXT PRIMARY KEY, name TEXT, hidden INTEGER NOT NULL DEFAULT 0)")
+    if "texture" not in cols:                       # 1 = a map of a 3D material, 0 = not, NULL = not looked at yet
+        conn().execute("ALTER TABLE files ADD COLUMN texture INTEGER")
+    conn().execute("CREATE INDEX IF NOT EXISTS idx_files_texture_new ON files(id) WHERE texture IS NULL AND kind='image'")
+    conn().execute("""CREATE TRIGGER IF NOT EXISTS files_texture_moved AFTER UPDATE OF path ON files WHEN OLD.path IS NOT NEW.path
+                      BEGIN UPDATE files SET texture=NULL WHERE id=NEW.id; END""")
     conn().execute("CREATE INDEX IF NOT EXISTS idx_files_gallery_name ON files(status,name COLLATE NOCASE,id)")
     conn().execute("CREATE INDEX IF NOT EXISTS idx_files_parent ON files(parent)")
     # Listing which files carry an embedding must not read the embeddings themselves (50 MB of them).

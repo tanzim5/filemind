@@ -35,8 +35,6 @@ public sealed partial class SettingsPage : Page
         GuidesSwitch.IsOn = St.PointerGuides;
         GlassSwitch.IsOn = St.Glass; GlassSlider.IsEnabled = St.Glass;
         VoiceEngineBox.SelectedIndex = St.VoiceEngine == "windows" ? 1 : 0; ShowVoiceNote();
-        MinSideBox.SelectedIndex = Math.Max(0, new[] { 0, 256, 300, 512, 720, 1080 }.ToList().IndexOf(St.MinSide));
-        MinSideModeBox.SelectedIndex = St.MinSideMode == "long" ? 1 : 0;
         BuildOrder();
         _ = BuildStorageAsync();
         ShowHotkey(); KeepSwitch.IsOn = St.KeepRunning;
@@ -71,15 +69,6 @@ public sealed partial class SettingsPage : Page
         if (!_ready) return;
         St.SimilarFiles = SimilarChoice.SelectedIndex == 1 ? "side" : "below";
         Save();
-    }
-
-    private async void MinSide_Changed(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_ready || MinSideBox.SelectedItem is not ComboBoxItem n || MinSideModeBox.SelectedItem is not ComboBoxItem m) return;
-        St.MinSide = int.Parse((string)n.Tag); St.MinSideMode = (string)m.Tag;
-        Save();
-        if (AppRuntime.Current.Api is { } api) await api.SetMinSideAsync(St.MinSide, St.MinSideMode);
-        LibraryPage.Current?.RefreshAfterPrefs();
     }
 
     private async void Speed_Changed(object sender, SelectionChangedEventArgs e)

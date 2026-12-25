@@ -241,4 +241,7 @@ public sealed class LibraryStats
 {
     [JsonPropertyName("total")] public int Total { get; set; }
     [JsonPropertyName("kinds")] public Dictionary<string, int> Kinds { get; set; } = new();
+    /// <summary>Files the hide rules keep away, and whether they are being shown for now.</summary>
+    [JsonPropertyName("hidden")] public int Hidden { get; set; }
+    [JsonPropertyName("show_hidden")] public bool ShowHidden { get; set; }
 }

@@ -12,9 +12,10 @@ namespace FileMind.Pages;
 /// <summary>Something with edges the pointer can light up. <paramref name="Note"/> is shown under its corner (a picture's size).</summary>
 internal readonly record struct GuideBox(Rect Area, float Radius, string? Note = null);
 
-/// <summary>Guide lines: like the canvas of a design tool. The edges of whatever is near the pointer light up as it passes, small
-/// handles appear on the corners, dashed lines run on past them, and a picture says how big it is. The lines are drawn once and
-/// only the light moves, on Windows' composition thread, so following the pointer costs next to nothing and standing still nothing.</summary>
+/// <summary>The light around the pointer. The edges of whatever is near it light up as it passes, across every picture and button at
+/// once, so the light travels with the pointer instead of hopping from one to the next. That alone is the pointer light
+/// (<see cref="Plain"/>). Guide lines add what the canvas of a design tool has: small handles on the corners, dashed lines that run on
+/// past them, and how big a picture is. The lines are drawn once and only the light moves, on Windows' composition thread, so following the pointer costs next to nothing and standing still nothing.</summary>
 internal sealed class Guides
 {
     private const float Reach = 250, CornerReach = 130, Run = 340;
@@ -40,7 +41,20 @@ internal sealed class Guides
     private Point _at, _foundAt;
     private long _foundWhen;
     private Rect _active;
-    private bool _shown, _pausing, _dark, _lit;
+    private bool _shown, _pausing, _dark, _lit, _plain;
+
+    /// <summary>Only the light on the edges, without lines, handles and sizes.</summary>
+    public bool Plain
+    {
+        get => _plain;
+        set
+        {
+            if (_plain == value) return;
+            _plain = value;
+            _edge.EllipseRadius = new Vector2(value ? 210 : Reach);
+            if (_shown && !_pausing) Find();
+        }
+    }
 
     /// <param name="host">An empty layer over the page; it never takes a click.</param>
     /// <param name="find">Adds what has edges inside an area of that layer.</param>
@@ -182,13 +196,13 @@ internal sealed class Guides
         GuideBox? near = null;
         foreach (var b in _boxes)
             if (Away(b.Area) is var d && d <= 40 && (near is not { } n || d < Away(n.Area) || d == Away(n.Area) && b.Area.Width * b.Area.Height < n.Area.Width * n.Area.Height)) near = b;
-        foreach (var b in _boxes)
+        if (!_plain) foreach (var b in _boxes)
         {
             float l = (float)b.Area.X - 0.5f, t = (float)b.Area.Y - 0.5f, r = (float)b.Area.Right + 0.5f, m = (float)b.Area.Bottom + 0.5f;
             foreach (var (x, y) in new[] { (l, t), (r, t), (l, m), (r, m) })
                 if (Math.Abs(x - _at.X) < CornerReach + 40 && Math.Abs(y - _at.Y) < CornerReach + 40 && b.Area.Width > 60 && b.Area.Height > 40) Corner(corners++, x, y);
         }
-        if (near is { } box)
+        if (!_plain && near is { } box)
         {
             float l = (float)box.Area.X - 0.5f, t = (float)box.Area.Y - 0.5f, r = (float)box.Area.Right + 0.5f, m = (float)box.Area.Bottom + 0.5f;
             foreach (var y in new[] { t, m }) { Line(lines++, l - 5, y, l - Run, y); Line(lines++, r + 5, y, r + Run, y); }
@@ -199,8 +213,8 @@ internal sealed class Guides
 
         var was = _active;
         _active = near is { } on ? on.Area : default;
-        if (_active != was) { _rest.Stop(); if (near is { Area: { Width: > 60, Height: > 40 } } && _active != _glinted) _rest.Start(); }
-        if (near is { Note: { Length: > 0 } note } pic && _active.Contains(_at))
+        if (_active != was) { _rest.Stop(); if (!_plain && near is { Area: { Width: > 60, Height: > 40 } } && _active != _glinted) _rest.Start(); }
+        if (!_plain && near is { Note: { Length: > 0 } note } pic && _active.Contains(_at))
         {
             if (_note.Text != note) _note.Text = note;
             _noteBox.Translation = new Vector3((float)Math.Round(pic.Area.X) + 9, (float)Math.Round(pic.Area.Bottom) - 1, 0);

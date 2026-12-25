@@ -23,7 +23,7 @@ from fastapi.routing import APIRoute
 from . import colors as colors_mod
 from . import names as names_mod
 from . import commit as commit_mod
-from . import db, embedder, extract, indexer, media_meta, memory
+from . import db, embedder, extract, hide, indexer, media_meta, memory
 from . import understand as understand_mod
 from . import workspace
 from . import voice_stream
@@ -105,6 +105,9 @@ def _settle():
         c.execute("DELETE FROM project_files WHERE file_id NOT IN (SELECT id FROM files)")
         c.execute("DELETE FROM proposed_names WHERE file_id NOT IN (SELECT id FROM files)")
         c.commit()
+        # hf_ files were once taken for Hugging Face; they are Higgsfield's. A live space that follows them keeps working.
+        c.execute("""UPDATE smart_spaces SET spec=REPLACE(spec, '"source": "huggingface"', '"source": "higgsfield"')""")
+        c.commit()
         _migrate_labels(c)
         _drop_files(c, "root_id NOT IN (SELECT id FROM roots)")     # left behind by a folder that was forgotten long ago
         indexer.invalidate()
@@ -122,6 +125,11 @@ def _settle():
         for r in c.execute("SELECT id, path FROM roots ORDER BY id").fetchall():
             if os.path.isdir(r["path"]):
                 indexer.start(r["id"], r["path"])
+        # The first visit to Discover should not start with an empty page: find the projects once, when all is quiet.
+        while indexer.state["running"]:
+            time.sleep(5)
+        if not discover_mod.has_projects():
+            discover_mod.request_groups()
     except Exception:
         import traceback; traceback.print_exc()
 
@@ -235,7 +243,7 @@ def workspace_indexing(body: dict = Body(...)):
 @app.get("/api/directories")
 def directories():
     """One card per actual parent directory. No filesystem walk or vector reads."""
-    where = _min_side_sql() or "1"
+    where = hide.sql() or "1"
     gen = _library_generation()
     return _cached_directories(gen, where) if gen else _scan_directories(where)
 
@@ -433,9 +441,9 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
     where, args = ["f.status='done'"], []      # only fully read files; never half-processed cards
     if media:                                   # the All page can show just pictures and videos
         where.append("f.kind IN ('image','video')")
-    hide = _min_side_sql()
-    if hide:
-        where.append(hide)
+    shown = hide.sql()
+    if shown:
+        where.append(shown)
     if name:
         # Every word has to appear somewhere in the path, in any order: "contact mobile" finds
         # shots/contact.mobile.png. This is what the launcher answers with while the model is still loading.
@@ -621,36 +629,16 @@ def labels_apply(body: dict = Body(...)):
     return labels_list()
 
 
-def _min_side() -> tuple[int, str]:
-    c = db.conn()
-    try:
-        n = c.execute("SELECT value FROM meta WHERE key='min_side'").fetchone()
-        m = c.execute("SELECT value FROM meta WHERE key='min_side_mode'").fetchone()
-    except sqlite3.OperationalError:
-        return 0, "short"
-    return (int(n[0]) if n else 0), (m[0] if m else "short")
-
-
-def _min_side_sql() -> str:
-    """Hide pictures and clips smaller than the chosen size. Files whose size is unknown stay visible; nothing is deleted."""
-    n, mode = _min_side()
-    if n <= 0:
-        return ""
-    side = "MIN(f.width, f.height)" if mode == "short" else "MAX(f.width, f.height)"
-    return f"(f.kind NOT IN ('image','video') OR f.width IS NULL OR f.height IS NULL OR {side} >= {int(n)})"
+@app.get("/api/prefs")
+def get_prefs():
+    """What is kept out of sight, how many files that is, and the file types there are."""
+    return hide.overview()
 
 
 @app.post("/api/prefs")
 def set_prefs(body: dict = Body(...)):
-    """{min_side: int, min_side_mode: 'short'|'long'}: display preferences the library views respect."""
-    c = db.conn()
-    if "min_side" in body:
-        c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('min_side', ?)", (str(max(0, min(int(body["min_side"]), 20000))),))
-    if body.get("min_side_mode") in ("short", "long"):
-        c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('min_side_mode', ?)", (body["min_side_mode"],))
-    c.commit()
-    n, mode = _min_side()
-    return {"min_side": n, "min_side_mode": mode}
+    """{min_side, min_side_mode: 'short'|'long', textures, types: [ext], show_hidden}: display preferences the library views respect."""
+    return hide.save(body)
 
 
 # ---------------------------------------------------------------- tags and favourites
@@ -810,6 +798,16 @@ def _smart_space_ids(pid: int) -> set[int] | None:
 @app.get("/api/discover")
 def discover():
     return discover_mod.request_groups()
+
+
+@app.post("/api/discover/project")
+def discover_project(body: dict = Body(...)):
+    """{key, name?, hidden?}: what the user says about a project that was found for them."""
+    key = str(body.get("key") or "")
+    if not key.startswith("project:") or "#" in key:
+        raise HTTPException(400, "Not a found project")
+    discover_mod.say(key, body.get("name"), body.get("hidden"))
+    return {"ok": True}
 
 
 @app.get("/api/sources")
@@ -1077,10 +1075,11 @@ def _search_filter(body):
         if wanted:
             labelled = {r[0] for r in db.conn().execute(
                 f"SELECT file_id FROM file_labels WHERE label IN ({','.join('?' * len(wanted))})", wanted)}
-    smallest, side = _min_side()
+    hidden = hide.ids()
+    group = discover_mod.file_ids(str(body["discover"])) if body.get("discover") else None
     directory = os.path.normcase(body.get("directory") or "")
     pattern = body.get("pattern")
-    if not (pattern or directory or color or source or project or tagged is not None or labelled is not None or smallest or any(value is not None for value in filters.values())):
+    if not (pattern or directory or color or source or project or tagged is not None or labelled is not None or hidden or group is not None or any(value is not None for value in filters.values())):
         return None
     members = None
     if project:
@@ -1097,8 +1096,7 @@ def _search_filter(body):
             return False
         if labelled is not None and r["id"] not in labelled:
             return False
-        if smallest and r["kind"] in ("image", "video") and r["width"] and r["height"] and \
-                (min(r["width"], r["height"]) if side == "short" else max(r["width"], r["height"])) < smallest:
+        if r["id"] in hidden or group is not None and r["id"] not in group:
             return False
         for key, column, comparison in (("min_size", "size", lambda a, b: a >= b),
                                         ("max_size", "size", lambda a, b: a <= b),
@@ -1399,8 +1397,9 @@ async def search_by_image(file: UploadFile = File(...), root: int | None = None,
 @app.get("/api/stats")
 def stats():
     c = db.conn()
-    kinds = {r["kind"]: r["n"] for r in c.execute("SELECT kind, COUNT(*) n FROM files WHERE status='done' GROUP BY kind")}
-    return {"total": sum(kinds.values()), "kinds": kinds,
+    shown = hide.sql()
+    kinds = {r["kind"]: r["n"] for r in c.execute(f"SELECT kind, COUNT(*) n FROM files f WHERE status='done'{' AND ' + shown if shown else ''} GROUP BY kind")}
+    return {"total": sum(kinds.values()), "kinds": kinds, "hidden": hide.count(), "show_hidden": hide.revealed(),
             "unassigned": c.execute("SELECT COUNT(*) FROM files WHERE status='done' AND id NOT IN (SELECT file_id FROM project_files)").fetchone()[0],
             "renames": c.execute("SELECT COUNT(*) FROM proposed_names").fetchone()[0]}
 
@@ -1547,7 +1546,7 @@ def info(fid: int):
     pn = c.execute("SELECT new_name FROM proposed_names WHERE file_id=?", (fid,)).fetchone()
     d = _file_dict(r)
     d["ocr"] = (r["ocr"] or "")[:4000] if "ocr" in r.keys() else ""
-    d.update(colors=colors, projects=projs, proposed=pn["new_name"] if pn else None,
+    d.update(colors=colors, projects=projs, found_projects=discover_mod.projects_of(fid), proposed=pn["new_name"] if pn else None,
              folder=os.path.dirname(r["path"]), error=r["error"],
              # Measured when the file was read; only a file that predates that is opened here.
              dimensions=[r["width"], r["height"]] if r["width"] and r["height"] and not r["seq_json"]

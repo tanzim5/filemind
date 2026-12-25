@@ -144,7 +144,7 @@ public sealed partial class LibraryPage
 
     private void Workspace_Click(object sender, RoutedEventArgs e)
     {
-        var menu = new MenuFlyout();
+        var menu = new MenuFlyout().Inside();
         void Command(string title, Func<Task> action)
         {
             var item = new MenuFlyoutItem { Text = title };

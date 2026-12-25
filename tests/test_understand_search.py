@@ -99,11 +99,11 @@ class SoftHintSearchTests(unittest.TestCase):
             self.assertEqual((sources.call_count, folders.call_count), (1, 1))
             c.execute("UPDATE files SET name='hf_test.jpg' WHERE id=1")
             c.commit()
-            self.assertIn("huggingface", [s["key"] for s in main.sources()["sources"]])
+            self.assertIn("higgsfield", [s["key"] for s in main.sources()["sources"]])
             c.execute("DELETE FROM files WHERE id=1")
             c.commit()
             self.assertEqual(sum(f["files"] for f in main.directories()), 3)
-            self.assertNotIn("huggingface", [s["key"] for s in main.sources()["sources"]])
+            self.assertNotIn("higgsfield", [s["key"] for s in main.sources()["sources"]])
 
     def test_folder_gallery_and_exact_scope(self):
         c = db.conn()
@@ -161,7 +161,7 @@ class SoftHintSearchTests(unittest.TestCase):
         self.assertEqual([f["id"] for f in main.search(dict(body, offset=2, limit=2))["files"]], ids[2:])
 
     def test_filename_prefix_wins_over_uuid_and_downloads(self):
-        for prefix, key in [("HF_", "huggingface"), ("higgsfield_", "higgsfield"), ("dreamina_", "dreamina")]:
+        for prefix, key in [("HF_", "higgsfield"), ("higgsfield_", "higgsfield"), ("dreamina_", "dreamina")]:
             name = prefix + "20261211_225126_9f4bd30a-63fe-4f9d-8d87-83484162bf30.mp4"
             self.assertEqual(main.names_mod.source_of(name, "C:/Downloads/" + name), key)
 

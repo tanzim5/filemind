@@ -9,7 +9,7 @@ import time
 import numpy as np
 from PIL import Image
 
-from . import db, embedder, names
+from . import autoprojects, db, embedder, hide, names
 
 
 CATEGORIES = (
@@ -104,36 +104,106 @@ def _index_gen():
 def _saved():
     """The last result kept in the index, or None. It survives a restart, so opening Discover costs nothing."""
     try:
-        row = db.conn().execute("SELECT gen, model_ready, groups, ids FROM discover_cache WHERE id=1").fetchone()
+        row = db.conn().execute("SELECT gen, model_ready, shown, groups, ids FROM discover_cache WHERE id=1").fetchone()
     except sqlite3.OperationalError:
         return None
     if not row:
         return None
     try:
-        return {"gen": row["gen"], "ready": row["model_ready"], "groups": json.loads(row["groups"]),
+        return {"gen": row["gen"], "ready": row["model_ready"], "shown": row["shown"], "groups": json.loads(row["groups"]),
                 "ids": {k: set(v) for k, v in json.loads(row["ids"]).items()}}
     except ValueError:
         return None
 
 
-def _save(gen, groups_, ids):
+def _save(gen, groups_, ids, shown):
     if gen is None:
         return
     try:
         c = db.conn()
-        c.execute("INSERT OR REPLACE INTO discover_cache(id, gen, model_ready, created, groups, ids) VALUES (1, ?, ?, ?, ?, ?)",
-                  (gen, int(bool(embedder.ready())), time.time(), json.dumps(groups_), json.dumps({k: sorted(v) for k, v in ids.items()})))
+        c.execute("INSERT OR REPLACE INTO discover_cache(id, gen, model_ready, shown, created, groups, ids) VALUES (1, ?, ?, ?, ?, ?, ?)",
+                  (gen, int(bool(embedder.ready())), shown, time.time(), json.dumps(groups_), json.dumps({k: sorted(v) for k, v in ids.items()})))
         c.commit()
     except sqlite3.OperationalError:
         pass
 
 
 def request_groups():
+    """The groups, with the names people gave to the projects found for them."""
+    out = _request_groups()
+    said = _said()
+    out["groups"] = [g | said.get(g["key"], {}) if g["key"].startswith("project:") else g for g in out["groups"]]
+    return out
+
+
+def _said() -> dict:
+    try:
+        return {r["key"]: ({"title": r["name"]} if r["name"] else {}) | {"hidden": bool(r["hidden"])}
+                for r in db.conn().execute("SELECT key, name, hidden FROM found_projects")}
+    except sqlite3.OperationalError:
+        return {}
+
+
+def say(key: str, name: str | None = None, hidden: bool | None = None):
+    """Rename a found project ("" gives its own name back), or stop showing it."""
+    c = db.conn()
+    c.execute("INSERT OR IGNORE INTO found_projects(key) VALUES(?)", (key,))
+    if name is not None:
+        c.execute("UPDATE found_projects SET name=? WHERE key=?", (name.strip()[:80] or None, key))
+    if hidden is not None:
+        c.execute("UPDATE found_projects SET hidden=? WHERE key=?", (int(hidden), key))
+    c.commit()
+
+
+def projects_of(fid: int) -> list[dict]:
+    """The found projects a file is in, with the tags it has there. From the last result; nothing is worked out for this."""
+    if not _cache["ids"] and (saved := _saved()):
+        _cache.update(groups=saved["groups"], ids=saved["ids"])
+    said, out = _said(), []
+    for g in _cache["groups"]:
+        if g["key"].startswith("project:") and fid in _cache["ids"].get(g["key"], ()):
+            mine = said.get(g["key"], {})
+            if not mine.get("hidden"):
+                out.append({"key": g["key"], "title": mine.get("title", g["title"]),
+                            "tags": [t for t in g.get("tags", []) if fid in _cache["ids"].get(t["key"], ())]})
+    return out
+
+
+def has_projects() -> bool:
+    """Whether projects have been looked for before (on an index from an older version they have not)."""
+    saved = _saved()
+    return bool(saved) and any(g["key"].startswith("project:") for g in saved["groups"])
+
+
+def _projects(rows, roots):
+    """Groups and id sets of the projects found in these files (see autoprojects)."""
+    from . import indexer, tags
+    looks = None
+    if embedder.ready():
+        ids, mat = indexer.matrix()
+        if len(ids) >= 8:
+            looks = (tags.TAGS, tags._vecs(), *tags._stats(ids, mat))
+    kinds = {int(r["id"]): r["kind"] for r in rows}
+    groups_, sets = [], {}
+    for p in autoprojects.find(rows, indexer.matrix(), roots, looks):
+        sets[p["key"]] = p["ids"]
+        tags_ = []
+        for word, ids in p["tags"]:
+            tag = f"{p['key']}#{word}"
+            sets[tag] = ids
+            tags_.append({"key": tag, "title": word, "count": len(ids)})
+        groups_.append({"key": p["key"], "title": p["name"], "detail": p["folder"] or "", "icon": "folder" if p["by"] == "folder" else "sparkle",
+                        "count": len(p["ids"]), "sample": [{"id": i, "kind": kinds[i]} for i in p["cover"]],
+                        "first": p["first"], "last": p["last"], "tags": tags_})
+    return groups_, sets
+
+
+def _request_groups():
     """Return immediately. The last result is kept in the index; it is rebuilt in the background only when the library changed."""
     global _building
-    gen = _index_gen()
+    gen, shown = _index_gen(), hide.sql()
     saved = _saved() if gen is not None else None
-    if saved and saved["gen"] == gen and saved["ready"] == int(bool(embedder.ready())):
+    if saved and saved["gen"] == gen and saved["ready"] == int(bool(embedder.ready())) and saved["shown"] == shown:
         _cache.update(key=("saved", gen), groups=saved["groups"], ids=saved["ids"])
         return {"groups": saved["groups"], "building": False}
     if saved:                                           # out of date: show it now, refresh behind it
@@ -144,7 +214,7 @@ def request_groups():
                 threading.Thread(target=_build_async, daemon=True).start()
         return {"groups": saved["groups"], "building": True, "stale": True}
     r = db.conn().execute("SELECT COUNT(*) AS n, SUM(id) AS ids, SUM(CAST(mtime AS INTEGER)) AS modified FROM files WHERE status='done'").fetchone()
-    key = (r["n"], r["ids"] or 0, r["modified"] or 0, embedder.ready())
+    key = (r["n"], r["ids"] or 0, r["modified"] or 0, embedder.ready(), shown)
     with _build_lock:
         if _cache["key"] == key:
             return {"groups": _cache["groups"], "building": False}
@@ -173,9 +243,13 @@ def groups():
         rows = db.conn().execute(
             "SELECT id,path,name,kind,mtime,thumb,vec FROM files WHERE status='done' ORDER BY mtime DESC"
         ).fetchall()
-    key = (len(rows), sum(int(r["id"]) for r in rows), sum(int(r["mtime"] or 0) for r in rows), embedder.ready())
+    shown = hide.sql()
+    key = (len(rows), sum(int(r["id"]) for r in rows), sum(int(r["mtime"] or 0) for r in rows), embedder.ready(), shown)
     if _cache["key"] == key:
         return _cache["groups"]
+    if shown:
+        hidden = hide.ids()
+        rows = [r for r in rows if r["id"] not in hidden]
 
     by_group = defaultdict(list)
     for r in rows:
@@ -223,9 +297,16 @@ def groups():
     for key_name, ids in sorted(((k, v) for k, v in by_group.items() if k.startswith("camera:")), key=lambda item: -len(item[1]))[:12]:
         add(key_name, key_name[7:], "Camera model in photo metadata", "image", ids)
 
-    _cache.update(key=key, groups=out, ids=dict(by_group))
+    try:
+        roots = [r[0] for r in db.conn().execute("SELECT path FROM roots")]
+        found, sets = _projects(rows, roots)
+        out = found + out
+        by_group.update(sets)
+    except sqlite3.OperationalError:
+        pass
+    _cache.update(key=key, groups=out, ids={k: set(v) for k, v in by_group.items()})
     db.conn().commit()
-    _save(gen, out, by_group)
+    _save(gen, out, by_group, shown)
     return out
 
 
