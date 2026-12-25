@@ -144,7 +144,7 @@ class Bangla(unittest.TestCase):
                                    ("nouka nauka noukay", "boat"), ("brishti bristi", "rain"), ("ghora ghorar", "horse"), ("khabar khabarer", "food")):
             for said in spellings.split():
                 self.assertEqual(bangla.to_english(said), (english, True), said)
-        for said, english in (("am gach", "mango tree"), ("rater shohor", "night city"), ("ekjon lok nachche", "one person dancing"),
+        for said, english in (("pastel color chilo", "pastel colour"), ("ekta cartoon", "a cartoon"), ("am gach", "mango tree"), ("rater shohor", "night city"), ("ekjon lok nachche", "one person dancing"),
                               ("dariwala buro lok", "old man with a beard"), ("cartoon choritro", "cartoon character"), ("a gari near the river", "a car near the river")):
             self.assertEqual(bangla.to_english(said), (english, True))
 
@@ -246,6 +246,27 @@ class Search(unittest.TestCase):
         r = self.ask("2 months ago a cartoon in pastel colours")
         self.assertEqual(r["files"][0]["id"], 3)
         self.assertEqual(len(r["files"]), 5)                      # clues rank, they never throw anything out
+
+    def test_a_sound_that_is_a_little_like_everything_does_not_win(self):
+        # File 6 is a jingle: closer to this question than the picture that shows it, because it is close to every question.
+        def unit(*at):
+            v = np.zeros(768, np.float32); v[list(at)] = 1
+            return v / np.linalg.norm(v)
+        asked, common = unit(0, 1), unit(1)
+        mat = np.vstack([unit(2)] * 3 + [unit(3), unit(0, 1, 4), unit(1, 0, 1)])
+        c = db.conn()
+        c.execute("INSERT INTO files(id,root_id,path,parent,name,ext,kind,size,mtime,status) VALUES(6,1,'C:\\lib\\6.wav','c:\\lib','6.wav','.wav','audio',9,?,'done')", (NOW - 60 * DAY,))
+        c.commit()
+        mat[5] = 0.97 * unit(1) + 0.24 * unit(0)
+        mat[4] = 0.60 * unit(0) + 0.35 * unit(1) + 0.7 * unit(4)
+        with patch.object(main.indexer, "matrix", lambda: (np.arange(1, 7), mat)), patch.object(main.embedder, "embed_query", lambda text: asked):
+            with patch.object(main.tags_mod, "common", lambda: None):
+                self.assertEqual(self.ask("a cartoon")["files"][0]["id"], 6)                      # how it was
+            with patch.object(main.tags_mod, "common", lambda: common):
+                self.assertEqual(self.ask("a cartoon")["files"][0]["id"], 5)
+        # A sound has no colours: asked for a look, it counts less than a picture that does not have that look either.
+        clues = recall.Clues(main._recall_library(), {"moods": ["pastel"]}, set(), NOW)
+        self.assertLess(clues.points[clues.where(np.array([6]))[0]], clues.points[clues.where(np.array([4]))[0]] - 5)
 
     def test_a_clue_can_be_taken_back(self):
         self.assertEqual(self.ask("2 months ago, red")["files"][0]["why"][0], "2 months ago")

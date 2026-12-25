@@ -68,6 +68,16 @@ def _vecs():
         return _st["vecs"]
 
 
+def common() -> np.ndarray | None:
+    """What all questions have in common: the middle of the tag words. None while they were never embedded; it never waits for the model."""
+    if _st["vecs"] is None and not any(DATA_DIR.glob("tags_*.npy")):
+        return None
+    if _st.get("common") is None or _st.get("common_of") is not _st["vecs"]:
+        vecs = _vecs()
+        _st.update(common=vecs.mean(axis=0), common_of=vecs)
+    return _st["common"]
+
+
 def _stats(ids, mat):
     key = (len(ids), int(ids[-1]) if len(ids) else 0)
     if _st["key"] != key:

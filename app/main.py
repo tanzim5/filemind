@@ -973,6 +973,30 @@ def _scan_name_groups(min_count: int):
     return {"groups": out}
 
 
+_usual_cache: tuple | None = None
+
+
+def _usual(ids, mat) -> np.ndarray | None:
+    """How much closer to any question at all a sound or document is than a picture. A short sound is a little like everything for
+    the model; without taking this off, "a cartoon" finds jingles before cartoons. Pictures and videos are left as they are."""
+    global _usual_cache
+    if (gen := _library_generation()) is None:
+        return None
+    key = (db.DB_PATH, gen, len(ids))
+    if _usual_cache is None or _usual_cache[0] != key:
+        try:
+            if (common := tags_mod.common()) is None or common.shape[0] != mat.shape[1]:
+                return None
+        except Exception:                              # the model is needed for it and is not there: go without
+            return None
+        close = mat @ common
+        shown = np.fromiter((r[0] for r in db.conn().execute("SELECT id FROM files WHERE kind IN ('image', 'video')")), np.int64)
+        shown = np.isin(ids, shown)
+        off = np.where(shown, 0.0, close - (close[shown].mean() if shown.any() else close.mean())).astype(np.float32)
+        _usual_cache = key, off
+    return _usual_cache[1]
+
+
 def _rank(qvec, root, kinds, limit, exclude_id=None, said=(), keep=None, neg=None, clues=None):
     """qvec is one query vector, or several stacked (k x 768): then a file must fit every one of
     them, so the weakest match counts most (several search tags narrow the results).
@@ -984,6 +1008,8 @@ def _rank(qvec, root, kinds, limit, exclude_id=None, said=(), keep=None, neg=Non
     if qvec.ndim == 1:
         qvec = qvec[None, :]
     each = mat @ qvec.T                                       # files × tags
+    if said and (usual := _usual(ids, mat)) is not None:
+        each = each - usual[:, None]
     z = (each - np.median(each, axis=0)) / (each.std(axis=0) + 1e-6)
     rank_by = 0.6 * z.min(axis=1) + 0.4 * z.mean(axis=1)      # every tag has to fit, each counts the same
     sims = each.mean(axis=1)                                  # what is shown as the match score
@@ -1038,7 +1064,7 @@ def _rank(qvec, root, kinds, limit, exclude_id=None, said=(), keep=None, neg=Non
             break
     # Pictures whose own text (read by OCR) contains every word of the search float to the top, even when the model ranked them low.
     seen_ids = {fid for _, _, fid in out}
-    written = 1.5 if not clues else (out[0][0] if out else 0.0)
+    written = 1.5 if not clues else (out[0][0] * (1.0 if len(tokens) > 1 else 0.7) if out else 0.0)
     for fid in _ocr_matches(tokens):
         read.add(fid)
         if fid in seen_ids or (exclude_id and fid == exclude_id):
@@ -1074,11 +1100,12 @@ def _ocr_matches(tokens) -> list[int]:
     if not words:
         return []
     try:
-        rows = db.conn().execute("SELECT id FROM files INDEXED BY idx_files_ocr_present WHERE status='done' AND ocr IS NOT NULL AND ocr != '' AND " + " AND ".join("ocr LIKE ?" for _ in words) + " LIMIT 300",
+        rows = db.conn().execute("SELECT id, ocr FROM files INDEXED BY idx_files_ocr_present WHERE status='done' AND ocr IS NOT NULL AND ocr != '' AND " + " AND ".join("ocr LIKE ?" for _ in words) + " LIMIT 300",
                                  [f"%{w}%" for w in words]).fetchall()
     except sqlite3.OperationalError:
         return []
-    return [r[0] for r in rows]
+    whole = [re.compile(rf"(?<!\w){re.escape(w)}s?(?!\w)" if len(w) < 5 else re.escape(w), re.I) for w in words]      # "car" is not in "card"
+    return [r[0] for r in rows if all(rx.search(r[1]) for rx in whole)]
 
 
 def _when(r):

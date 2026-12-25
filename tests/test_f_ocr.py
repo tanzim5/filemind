@@ -46,6 +46,7 @@ class OcrTests(unittest.TestCase):
         main.ocr_store({"id": 2, "text": "Quarterly report totals"})
         self.assertEqual(main._ocr_matches(["quarterly", "report"]), [2])
         self.assertEqual(main._ocr_matches(["quarterly", "missing"]), [])
+        self.assertEqual(main._ocr_matches(["port"]), [])                                             # a piece of "report" is not a word
         self.assertEqual(main._ocr_matches(["ab"]), [])                                     # too short to mean anything
 
     def test_media_only_leaves_out_text_and_sound(self):

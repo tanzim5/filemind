@@ -159,6 +159,8 @@ class Clues:
         for kind, _, fit in self.fits:
             weight = 1.0 if kind != "color" else 1.0 / math.sqrt(len(named))      # three colours are not three times the evidence
             self.points += weight * _points(fit, RELIABLE[kind], scope)
+        if any(kind in ("color", "mood") for kind, *_ in self.fits):               # a sound has no colours: it is not what was seen
+            self.points[~lib.shares.any(axis=1) & (lib.looks[:, looks.PARTS.index("C")] < 0)] -= 6.0
 
     def __bool__(self):
         return bool(self.fits)

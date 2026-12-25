@@ -765,6 +765,9 @@ _OURS = frozenset("a about ago minutes minute hours hour days day weeks week mon
 _L_MARKS = re.compile(r"\b(?:ekta|ekti|akta|ami|amar|kaj|kaaj|chilo|silo|chhilo|goto|gotokal|kalke|ajke|porshu|chobi|chhobi|sobi|shobuj|sobuj|holud|golapi|beguni|kalo|"
                       r"lal|niye|niya|diye|theke|sheta|seta|jeta|oita|eita|moto|khuje|dekhao|dao|ghonta|ghanta|mash|bochor|shoptaho|soptaho|din|rong|ronger|"
                       r"meye|chele|gari|goru|gach|dokan\w*|hoy|mone|shathe|sathe|er|age|aage|ektu)\b")
+# Said about anything at all, and no word of another language: enough on its own to know the sentence is Bangla.
+_L_TALK = frozenset("ekta ekti akta ami amar amra chilo silo chhilo chilam jeta sheta oita eita gotokal kalke ajke porshu niye theke khuje khujo dekhao dekhan mone hoyto "
+                    "kortechi kortesi kortechilam kortesilam korchilam korsilam".split())
 _L_VERB = re.compile(r"\b(?:k[ao]r(?:t|ch|s)\w*l(?:am|um)|\w{2,}(?:techi|tesi|chi|si)l(?:am|um))\b")
 
 
@@ -827,11 +830,11 @@ def _latin(t: str) -> tuple[str, bool]:
     marks = set(_L_MARKS.findall(t))
     sure = bool(_L_VERB.search(t)) or len(marks) >= 2
     # One word that can only be Bangla is enough as well ("nodi", "am gach"). In an English sentence only such words are changed.
-    only = {w for w in tokens if len(w) > 2 and w not in _L_BOTH and _heard(w)}
+    only = {w for w in tokens if w in _L_TALK or (len(w) > 2 and w not in _L_BOTH and _heard(w))}
     if not sure and not only:
         return t, False
     if not sure and _L_ENGLISH.intersection(tokens):
-        return _smooth(re.sub(r"[a-z]+", lambda m: f" {_heard(m.group(0))} " if m.group(0) in only else m.group(0), t)), True
+        return _smooth(re.sub(r"[a-z]+", lambda m: f" {_L_WORDS.get(m.group(0)) or _heard(m.group(0)) or ''} " if m.group(0) in only else m.group(0), t)), True
     for rx, to in _L_PHRASES:
         t = rx.sub(to, t)
     english = _L_ENGLISH.intersection(tokens)
