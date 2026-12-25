@@ -32,6 +32,7 @@ public sealed partial class SettingsPage : Page
         GlassSlider.Value = St.Transparency * 100;
         HoverSwitch.IsOn = St.GlassHover;
         IconMotionSwitch.IsOn = St.IconMotion;
+        GuidesSwitch.IsOn = St.PointerGuides;
         GlassSwitch.IsOn = St.Glass; GlassSlider.IsEnabled = St.Glass;
         VoiceEngineBox.SelectedIndex = St.VoiceEngine == "windows" ? 1 : 0; ShowVoiceNote();
         MinSideBox.SelectedIndex = Math.Max(0, new[] { 0, 256, 300, 512, 720, 1080 }.ToList().IndexOf(St.MinSide));
@@ -54,6 +55,14 @@ public sealed partial class SettingsPage : Page
         if (!_ready || CacheBudget.SelectedItem is not ComboBoxItem item) return;
         St.ThumbnailMB = int.Parse((string)item.Tag);
         TileVm.DropCache();
+        Save();
+    }
+
+    private void Guides_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        St.PointerGuides = GuidesSwitch.IsOn;
+        if (!St.PointerGuides) App.Window?.HideGuides();
         Save();
     }
 
@@ -156,6 +165,8 @@ public sealed partial class SettingsPage : Page
     private async void Licence_Click(object s, RoutedEventArgs e) => await ShowLegalAsync("Licence", Legal.LicenceFile);
 
     private async void Notices_Click(object s, RoutedEventArgs e) => await ShowLegalAsync("Third-party notices", Legal.NoticesFile);
+
+    private async void Tour_Click(object s, RoutedEventArgs e) { if (App.Window is { } w) await w.ShowTourAsync(); }
 
     private void Source_Click(object s, RoutedEventArgs e) => Legal.OpenSource();
 

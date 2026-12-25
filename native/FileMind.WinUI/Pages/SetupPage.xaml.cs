@@ -13,6 +13,10 @@ public sealed partial class SetupPage : Page
 
     /// <summary>Raised when the person has to see this page (an error, or a download to wait for) even though the Library is already showing.</summary>
     public event Action? NeedsAttention;
+    /// <summary>What is going on and how far along it is, for the welcome tour, which covers this page.</summary>
+    public event Action<string, double?>? Progress;
+    /// <summary>It went wrong, and the choice of what to do now is on this page.</summary>
+    public event Action? Failed;
 
     public SetupPage()
     {
@@ -40,6 +44,7 @@ public sealed partial class SetupPage : Page
 
                 ShowBusy("Starting the engine", rt.SourceLabel is null ? "Waking the engine…" : $"Waking the engine ({rt.SourceLabel})…");
                 var engine = early ?? Task.Run(() => rt.StartEngineAsync(launch, CancellationToken.None));
+                Progress?.Invoke("Starting the engine", null);
                 await engine;
                 BootClock.Mark("engine");
                 await EnsureModelAsync();
@@ -86,6 +91,8 @@ public sealed partial class SetupPage : Page
             ShowBusy(Headline.Text, what);
             SetBar(m.Done, m.Total);
             if (m.Total > 0) BusyText.Text = $"{what}\n{Mb(m.Done)} of {Mb(m.Total)}";
+            if (m.Total > 0) Progress?.Invoke($"Getting the AI ready · {Mb(m.Done)} of {Mb(m.Total)}", (double)m.Done / m.Total);
+            else Progress?.Invoke("Getting the AI ready", null);
             await Task.Delay(700);
         }
     }
@@ -93,8 +100,8 @@ public sealed partial class SetupPage : Page
     private async Task ShowErrorAsync(string message)
     {
         NeedsAttention?.Invoke();
+        Failed?.Invoke();
         Headline.Text = "That didn't work";
-        Detail.Text = "";
         Detail.Text = "";
         BusyPanel.Visibility = Visibility.Collapsed;
         ErrorText.Text = message;

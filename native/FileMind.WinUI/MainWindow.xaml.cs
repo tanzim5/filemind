@@ -15,10 +15,14 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         Shell.AddHandler(UIElement.PointerMovedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(TrackLight), true);
-        Shell.PointerExited += (_, _) => HideLight();
-        Shell.PointerCanceled += (_, _) => HideLight();
+        Shell.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(TrackGuides), true);
+        Shell.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, _) => { _edges.Clear(); _guides?.Pause(); }), true);
+        Shell.LayoutUpdated += (_, _) => { if (_edges.Count > 0) _edges.Clear(); };
+        Shell.PointerExited += (_, _) => { HideLight(); HideGuides(); };
+        Shell.PointerCanceled += (_, _) => { HideLight(); HideGuides(); };
         Shell.PointerCaptureLost += (_, _) => HideLight();
-        Activated += (_, args) => { if (args.WindowActivationState == WindowActivationState.Deactivated) HideLight(); };
+        Activated += (_, args) => { if (args.WindowActivationState == WindowActivationState.Deactivated) { HideLight(); AutoScroll?.Stop(); } };
+        AutoScroll = Pages.AutoScroll.Attach(Root);
         SystemBackdrop = Backdrop(ThemeEngine.Find(AppRuntime.Current.Settings.Theme));
 
         ExtendsContentIntoTitleBar = true;
@@ -83,6 +87,7 @@ public sealed partial class MainWindow : Window
     }
 
     private readonly Windows.UI.ViewManagement.UISettings _ui = new();
+    internal Pages.AutoScroll AutoScroll { get; }       // middle-click scrolling, in every list of the window
 
     /// <summary>Minimised or in the notification area: nothing is drawn, so nothing is asked for and memory goes back to Windows.</summary>
     public bool Resting { get; private set; }
@@ -172,7 +177,7 @@ public sealed partial class MainWindow : Window
                 if (b.Top >= TitleBar.Height || b.Bottom <= 0) return;
                 rects.Add(new RectInt32((int)(b.X * scale), (int)(b.Y * scale), (int)Math.Ceiling(b.Width * scale), (int)Math.Ceiling(b.Height * scale)));
             }
-            if (Shell.Visibility == Visibility.Visible && TopBar.Visibility == Visibility.Visible)
+            if (_tour is null && Shell.Visibility == Visibility.Visible && TopBar.Visibility == Visibility.Visible)
             {
                 Add(NavButtons);
                 // The actions host is as wide as its column; only what the page put in it takes clicks.
@@ -232,6 +237,97 @@ public sealed partial class MainWindow : Window
         GlassLight.Opacity = 0;
     }
 
+    // ---- Guide lines: the gallery lights its own tiles (its lines pass under the toolbar), this lights everything around it ----
+    private Pages.Guides? _guides;
+
+    private void TrackGuides(object sender, PointerRoutedEventArgs e)
+    {
+        if (!AppRuntime.Current.Settings.PointerGuides || e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch) return;
+        GuidesAt(e.GetCurrentPoint(Shell).Position);
+    }
+
+    private void GuidesAt(Windows.Foundation.Point at)
+    {
+        if (ContentFrame.Content is Pages.ViewerPage && SettingsScrim.Visibility != Visibility.Visible) { HideGuides(); return; }      // nothing over a picture being looked at
+        (_guides ??= new Pages.Guides(ChromeGuides, FindEdges)).Move(at);
+        if (ContentFrame.Content is not Pages.LibraryPage lib) return;
+        if (SettingsScrim.Visibility == Visibility.Visible) lib.HideGuides();
+        else lib.TrackGuides(Shell.TransformToVisual(lib.GuideLayer).TransformPoint(at));
+    }
+
+    public void HideGuides() { _edges.Clear(); _guides?.Hide(); Pages.LibraryPage.Current?.HideGuides(); }
+
+    /// <summary>Buttons, fields and cards near the pointer. Where they are is only looked up again after something has moved.</summary>
+    private void FindEdges(Windows.Foundation.Rect area, List<Pages.GuideBox> into)
+    {
+        void Add(FrameworkElement root, double top)
+        {
+            var whole = PlaceOf(root);
+            if (!Touch(whole, area)) return;
+            if (!_edges.TryGetValue(root, out var boxes)) _edges[root] = boxes = EdgesOf(root, whole, top);
+            foreach (var b in boxes) if (Touch(b.Area, area)) into.Add(b);
+        }
+        if (SettingsScrim.Visibility == Visibility.Visible) { Add(SettingsPanel, 0); return; }
+        if (RailCard.Visibility == Visibility.Visible) Add(RailCard, 0);
+        if (TopBar.Visibility == Visibility.Visible) Add(TopBar, 0);
+        if (ContentFrame.Content is Page page and not Pages.LibraryPage and not Pages.ViewerPage) Add(page, TopBar.ActualHeight);
+    }
+
+    private readonly Dictionary<FrameworkElement, List<Pages.GuideBox>> _edges = [];
+
+    private static bool Touch(Windows.Foundation.Rect a, Windows.Foundation.Rect b) => a.X <= b.Right && a.Right >= b.X && a.Y <= b.Bottom && a.Bottom >= b.Y;
+
+    private Windows.Foundation.Rect PlaceOf(FrameworkElement e) => e.TransformToVisual(ChromeGuides).TransformBounds(new(0, 0, e.ActualWidth, e.ActualHeight));
+
+    private List<Pages.GuideBox> EdgesOf(FrameworkElement root, Windows.Foundation.Rect whole, double top)
+    {
+        var found = new List<Pages.GuideBox>();
+        foreach (var e in VisualTreeHelper.FindElementsInHostCoordinates(whole, root))
+        {
+            if (e is not FrameworkElement { Visibility: Visibility.Visible, ActualWidth: >= 16, ActualHeight: >= 16 } f || ReferenceEquals(f, root)) continue;
+            double? round = f switch
+            {
+                Microsoft.UI.Xaml.Controls.Primitives.RepeatButton => null,
+                // Words you can click have no edge to light.
+                Microsoft.UI.Xaml.Controls.Primitives.ButtonBase or ComboBox => ((Control)f).BorderThickness.Left > 0 ? ((Control)f).CornerRadius.TopLeft : null,
+                Border { BorderThickness.Left: > 0, CornerRadius.TopLeft: > 0, ActualWidth: >= 60 } b => b.CornerRadius.TopLeft,
+                Grid { CornerRadius.TopLeft: > 0, ActualWidth: >= 60, ActualHeight: >= 40 } g => g.CornerRadius.TopLeft,
+                _ => null,
+            };
+            if (round is not { } r) continue;
+            var at = PlaceOf(f);
+            // A control and the frame drawn inside it are one box; what has scrolled under the bar is out of sight.
+            if (at.Y < top || found.Any(b => Math.Abs(b.Area.X - at.X) < 3 && Math.Abs(b.Area.Y - at.Y) < 3 && Math.Abs(b.Area.Right - at.Right) < 3 && Math.Abs(b.Area.Bottom - at.Bottom) < 3)) continue;
+            found.Add(new(at, (float)r));
+        }
+        return found;
+    }
+
+    /// <summary>Development aid: glides the light to a place in the window, as a pointer would.</summary>
+    private async Task DevGuidesAsync()
+    {
+        AppRuntime.Current.Settings.PointerGuides = true;
+        var parts = (Environment.GetEnvironmentVariable("FILEMIND_DEV_AT") ?? "760,400").Split(',');
+        var to = new Windows.Foundation.Point(double.Parse(parts[0]), double.Parse(parts[1]));
+        await Task.Delay(4000);
+        for (var n = 0; n < 12; n++)
+        {
+            var spent = new System.Diagnostics.Stopwatch();
+            double worst = 0;
+            var dev = Environment.GetEnvironmentVariable("FILEMIND_DEV_THEN");
+            if (n == 0 && dev is { Length: > 0 }) { Select(dev); await Task.Delay(1500); }
+            for (var i = 0; i <= 30; i++)
+            {
+                var before = spent.Elapsed.TotalMilliseconds;
+                spent.Start(); GuidesAt(new(to.X - 300 + 10 * i, to.Y - 90 + 3 * i)); spent.Stop();
+                worst = Math.Max(worst, spent.Elapsed.TotalMilliseconds - before);
+                await Task.Delay(16);
+            }
+            if (n < 3) App.Log("guides", null, $"{spent.Elapsed.TotalMilliseconds / 31:0.00} ms a move, worst {worst:0.0}");
+            await Task.Delay(1500);
+        }
+    }
+
     private void LeaveLight(object sender, PointerRoutedEventArgs e) => HideLight();
     private void LightUnloaded(object sender, RoutedEventArgs e) => HideLight();
 
@@ -283,10 +379,11 @@ public sealed partial class MainWindow : Window
             (ContentFrame.Content as Pages.ViewerPage)?.ApplySurface();
             App.Launcher?.ApplyTheme();
             var bar = AppWindow.TitleBar;
-            var fg = p.Dark ? Colors.White : Windows.UI.Color.FromArgb(255, 24, 24, 28);
+            var dark = p.Dark || _tour is not null;
+            var fg = dark ? Colors.White : Windows.UI.Color.FromArgb(255, 24, 24, 28);
             bar.ButtonForegroundColor = fg; bar.ButtonHoverForegroundColor = fg; bar.ButtonPressedForegroundColor = fg;
             bar.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(0x80, fg.R, fg.G, fg.B);
-            var hov = Windows.UI.Color.FromArgb(p.Dark ? (byte)0x24 : (byte)0x1A, fg.R, fg.G, fg.B);
+            var hov = Windows.UI.Color.FromArgb(dark ? (byte)0x24 : (byte)0x1A, fg.R, fg.G, fg.B);
             bar.ButtonHoverBackgroundColor = hov; bar.ButtonPressedBackgroundColor = hov;
             var amoled = p.Key == "amoled" && !st.Glass;
             SystemBackdrop = !ThemeEngine.Liquid ? null : Backdrop(p);
@@ -338,7 +435,7 @@ public sealed partial class MainWindow : Window
         void Add(Windows.System.VirtualKey key, string tag)
         {
             var a = new KeyboardAccelerator { Key = key, Modifiers = Windows.System.VirtualKeyModifiers.Control };
-            a.Invoked += (_, e) => { if (Shell.Visibility == Visibility.Visible && Shell.IsHitTestVisible) Select(tag); e.Handled = true; };
+            a.Invoked += (_, e) => { if (_tour is null && Shell.Visibility == Visibility.Visible && Shell.IsHitTestVisible) Select(tag); e.Handled = true; };
             Root.KeyboardAccelerators.Add(a);
         }
         Add(Windows.System.VirtualKey.Number1, "library");
@@ -350,7 +447,7 @@ public sealed partial class MainWindow : Window
         void Nav(Windows.System.VirtualKey key, Func<Task> go)
         {
             var a = new KeyboardAccelerator { Key = key, Modifiers = Windows.System.VirtualKeyModifiers.Menu };
-            a.Invoked += async (_, e) => { e.Handled = true; await go(); };
+            a.Invoked += async (_, e) => { e.Handled = true; if (_tour is null) await go(); };
             Root.KeyboardAccelerators.Add(a);
         }
         Nav(Windows.System.VirtualKey.Left, GoBackAnyAsync);
@@ -393,7 +490,8 @@ public sealed partial class MainWindow : Window
 
     private void Show(Place place)
     {
-        HideLight();
+        HideLight(); HideGuides();
+        AutoScroll.Stop();
         FrameWatch.Mark(place.Page);
         switch (place.Page)
         {
@@ -505,6 +603,17 @@ public sealed partial class MainWindow : Window
             }
             SetupFrame.Navigate(typeof(Pages.SetupPage));
             var setup = (Pages.SetupPage)SetupFrame.Content;
+            // A new person gets the tour while the engine starts and its model downloads behind it.
+            var dev = Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE");
+            _ = int.TryParse(Environment.GetEnvironmentVariable("FILEMIND_DEV_STEP"), out var step);
+            if (_tour is null && (dev == "welcome" || string.IsNullOrEmpty(dev) && AppRuntime.Current.Settings.WelcomeDue(snap is not null)))
+                OpenTour(false, [], step);
+            if (_tour is not null && dev == "welcome" && step == 0) _ = _tour.DevWalkAsync(int.TryParse(Environment.GetEnvironmentVariable("FILEMIND_DEV_EACH"), out var each) ? each : 3000, Environment.GetEnvironmentVariable("FILEMIND_DEV_FOLDER"));
+            if (_tour is not null)
+            {
+                setup.Progress += (text, part) => { if (_tour is { } t) { t.Visibility = Visibility.Visible; t.Status(text, part); } };
+                setup.Failed += () => { if (_tour is { } t) t.Visibility = Visibility.Collapsed; };
+            }
             if (snap is not null)
             {
                 Pages.TileVm.DiskThumbs = snap.ThumbsDir;
@@ -537,6 +646,8 @@ public sealed partial class MainWindow : Window
             else RunDevPage();
             if (snap is not null) { try { if (Pages.LibraryPage.Current is { } lib) await lib.GoLiveAsync(); } catch (Exception ex) { App.Log("boot", ex, ex.Message); } }
             Pages.LibraryPage.Seed = null;
+            if (_tour is { } tour) { tour.Status(null, null); tour.TakeFocus(); }
+            await AddChosenFoldersAsync();
             Updater.StartBackground();
             OcrService.Start();
             // The opening screen fades away over the Library (about a quarter of a second); nothing waits for it.
@@ -546,6 +657,53 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { App.Log("boot", ex, ex.Message); }
         finally { _booting = false; }
         if (!AppRuntime.Current.Host.IsRunning) await WatchEngineAsync();      // it ended while the pages were being put up
+    }
+
+    // ---- The welcome tour, over everything ----
+    private Pages.WelcomeTour? _tour;
+    private IReadOnlyList<string> _chosen = [];
+
+    private void OpenTour(bool again, IEnumerable<string> have, int step = 0)
+    {
+        var tour = _tour = new Pages.WelcomeTour(again, have, step);
+        Canvas.SetZIndex(tour, 10);
+        Root.Children.Add(tour);
+        ApplyGlass();                 // the window buttons turn white
+        QueueTitleRegions();
+        tour.Finished += async folders =>
+        {
+            AppRuntime.Current.Settings.Welcome = "done";
+            try { AppRuntime.Current.Settings.Save(AppRuntime.Current.Paths); } catch (Exception ex) { App.Log("welcome", ex, ex.Message); }
+            _chosen = folders;
+            var added = AddChosenFoldersAsync();       // when the engine is still starting, BootAsync does this once it is up
+            Pages.Anim.Out(tour, 320, () =>
+            {
+                Root.Children.Remove(tour);
+                if (ReferenceEquals(_tour, tour)) _tour = null;
+                ApplyGlass();
+                QueueTitleRegions();
+            });
+            await added;
+        };
+    }
+
+    /// <summary>The tour again, from Settings.</summary>
+    public async Task ShowTourAsync()
+    {
+        if (_tour is not null) return;
+        IEnumerable<string> have = [];
+        try { have = (await AppRuntime.Current.Api!.GetRootsAsync()).Select(r => r.Path); } catch (Exception ex) { App.Log("welcome", ex, ex.Message); }
+        CloseSettings();
+        OpenTour(true, have);
+    }
+
+    /// <summary>Hands the folders chosen in the tour to the engine, once both are there.</summary>
+    private async Task AddChosenFoldersAsync()
+    {
+        if (_chosen.Count == 0 || Shell.Visibility != Visibility.Visible || Pages.LibraryPage.Current is not { } library) return;
+        var folders = _chosen;
+        _chosen = [];
+        await library.AddFoldersAsync(folders);
     }
 
     /// <summary>If the engine process ever dies underneath the app, bring it back (up to three times a minute).</summary>
@@ -830,6 +988,21 @@ public sealed partial class MainWindow : Window
             {
                 _devPageDone = true;
                 _ = Pages.LibraryPage.Current?.DevWorkspaceAsync(dev);
+            }
+            else if (!_devPageDone && dev is "timeline" or "timeline-jump" or "autoscroll")
+            {
+                _devPageDone = true;
+                _ = Pages.LibraryPage.Current?.DevTimelineAsync(dev);
+            }
+            else if (!_devPageDone && dev == "guides")
+            {
+                _devPageDone = true;
+                _ = DevGuidesAsync();
+            }
+            else if (!_devPageDone && dev == "tour-again")
+            {
+                _devPageDone = true;
+                _ = Task.Delay(1500).ContinueWith(_ => DispatcherQueue.TryEnqueue(async () => { await ShowTourAsync(); if (_tour is { } t) await t.DevWalkAsync(400, null); }));
             }
             else if (!_devPageDone && dev == "text-layer")
             {

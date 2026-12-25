@@ -84,6 +84,34 @@ public sealed class TileLayout : VirtualizingLayout
         return final;
     }
 
+    /// <summary>How tall all the tiles are together.</summary>
+    public double Height => _height;
+
+    /// <summary>Where a tile is, counted from the top of the gallery.</summary>
+    public Rect? RectOf(int index) => index >= 0 && index < _count ? _rects[index] : null;
+
+    /// <summary>The tile at this height. (Every layout hands out tiles from the top down.)</summary>
+    public int IndexAt(double y)
+    {
+        int low = 0, high = _count - 1;
+        while (low < high)
+        {
+            var mid = (low + high + 1) / 2;
+            if (_rects[mid].Y <= y) low = mid; else high = mid - 1;
+        }
+        return Math.Max(0, low);
+    }
+
+    /// <summary>The tiles that touch an area.</summary>
+    public IEnumerable<(int Index, Rect Rect)> Near(Rect area)
+    {
+        for (var i = IndexAt(area.Y - _maxHeight); i < _count && _rects[i].Y <= area.Bottom; i++)
+        {
+            var r = _rects[i];
+            if (r.Bottom >= area.Y && r.X <= area.Right && r.Right >= area.X) yield return (i, r);
+        }
+    }
+
     private double AspectOf(VirtualizingLayoutContext context, int i) =>
         Items is { } items && i < items.Count ? items[i].Aspect : context.GetItemAt(i) is TileVm t ? t.Aspect : 1.35;
 
