@@ -135,8 +135,27 @@ class Bangla(unittest.TestCase):
         self.assertIn("yesterday", bangla.to_english("গতকাল")[0])
 
     def test_english_is_left_alone(self):
-        for said in ("my age is 10", "a man in a red car", "lal bagh fort", "the band at noon"):
+        for said in ("my age is 10", "a man in a red car", "lal bagh fort", "the band at noon", "harry at the wedding", "math homework", "a cat on a chair",
+                     "rangpur", "neon sign", "what a nice short dress", "two toys in a box"):
             self.assertEqual(bangla.to_english(said), (said, False))
+
+    def test_bangla_in_latin_letters_however_it_is_spelled(self):
+        for spellings, english in (("nodi nadi nodite nodir", "river"), ("mohila mohilaa", "woman"), ("biral birale", "cat"), ("ful phul", "flowers"),
+                                   ("nouka nauka noukay", "boat"), ("brishti bristi", "rain"), ("ghora ghorar", "horse"), ("khabar khabarer", "food")):
+            for said in spellings.split():
+                self.assertEqual(bangla.to_english(said), (english, True), said)
+        for said, english in (("am gach", "mango tree"), ("rater shohor", "night city"), ("ekjon lok nachche", "one person dancing"),
+                              ("dariwala buro lok", "old man with a beard"), ("cartoon choritro", "cartoon character"), ("a gari near the river", "a car near the river")):
+            self.assertEqual(bangla.to_english(said), (english, True))
+
+    def test_both_scripts_say_the_same(self):
+        for one, other in (("মাঠে একটা গরু", "mathe ekta goru"), ("নদীতে নৌকা", "nodite nouka"), ("টেবিলে খাবার", "tebile khabar"), ("শাড়ি পরা মহিলা", "shari pora mohila")):
+            self.assertEqual(bangla.to_english(one), bangla.to_english(other))
+
+    def test_the_word_as_it_was_typed_is_kept_for_names(self):
+        self.assertEqual(understand("nodite nouka", 0)["typed"], ["nodi", "nouka"])
+        self.assertEqual(understand("নদীতে নৌকা", 0)["typed"], ["নদী", "নৌকা"])
+        self.assertNotIn("typed", understand("a boat on a river", 0))
 
 
 class Looks(unittest.TestCase):

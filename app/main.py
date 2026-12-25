@@ -24,7 +24,7 @@ from fastapi.routing import APIRoute
 from . import colors as colors_mod
 from . import names as names_mod
 from . import commit as commit_mod
-from . import db, embedder, extract, hide, indexer, media_meta, memory, prompts
+from . import db, embedder, extract, hide, indexer, media_meta, memory, named, prompts
 from . import understand as understand_mod
 from . import workspace
 from . import voice_stream
@@ -973,9 +973,10 @@ def _scan_name_groups(min_count: int):
     return {"groups": out}
 
 
-def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None, neg=None, clues=None):
+def _rank(qvec, root, kinds, limit, exclude_id=None, said=(), keep=None, neg=None, clues=None):
     """qvec is one query vector, or several stacked (k x 768): then a file must fit every one of
     them, so the weakest match counts most (several search tags narrow the results).
+    said is what was asked, thought by thought, as named.match takes it: files that carry the words in their name count more.
     clues (recall.Clues) are the rest of what was remembered: when, which colours, where. Their points join the words' own."""
     ids, mat = indexer.matrix()
     if len(ids) == 0:
@@ -993,10 +994,12 @@ def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None,
     if clues:
         rank_by = recall.word_points(rank_by) + clues.points[clues.where(ids)]
         step = 5.0                                            # points are finer than standard deviations
+    name_match = named.match(said)
+    rank_by = rank_by + (step if clues else 3.0) * name_match.where(ids)
     order = np.argsort(-rank_by)
     c = db.conn()
-    tokens = [t for t in re.split(r"\W+", (query_text or "").lower()) if len(t) > 1]
-    out, named, read = [], set(), set()
+    tokens = said[0][0] if len(said) == 1 else []
+    out, read = [], set()
     prompted = prompts.matches(tokens)                         # made from these very words
     # A rare kind or small root may have no hits in the first 600 global matches.
     if root or kinds:
@@ -1026,10 +1029,7 @@ def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None,
             if keep and not keep(r):
                 continue
             score, key = float(sims[idx]), float(rank_by[idx])
-            if tokens and all(t in r["name"].lower() for t in tokens):
-                key += step   # exact filename hits float to the top
-                named.add(fid)
-            elif fid in prompted:
+            if fid in prompted:
                 key += 0.6 * step
             out.append((key, score, fid))
             if keep and len(out) >= limit * 3:
@@ -1057,8 +1057,8 @@ def _rank(qvec, root, kinds, limit, exclude_id=None, query_text=None, keep=None,
     found = [_file_dict(full[fid], score) for _, score, fid in chosen if fid in full]
     for f in found:
         why = clues.why(f["id"]) if clues else []
-        if f["id"] in named:
-            why.append("In the name")
+        if carries := name_match.why(f["id"]):
+            why += carries
         elif f["id"] in read:
             why.append("Text in the picture")
         elif f["id"] in prompted:
@@ -1313,22 +1313,24 @@ def search(body: dict = Body(...)):
     if body.get("first") and contextual and not embedder.loaded():
         # File Mind has just started and the model is still loading. Names, dates and colours need no model, so they answer now;
         # "waiting" tells the app to ask once more for the full answer.
-        found = _first_answer([it["text"] for it in its], soft, place_roots, now, root, kinds, keep, limit)
+        found = _first_answer([[named.words(it["text"]), it.get("typed") or []] for it in its if it["text"]], soft, place_roots, now, root, kinds, keep, limit)
         return {"files": found, "understood": chips, "waiting": True}
-    vecs, negs, texts = [], [], []
+    vecs, negs, said = [], [], []
     for q, it in zip(qs, its):
         if it["without"]:
             negs.append(embedder.embed_query(it["without"]))
         if contextual and has_text and not it["text"]:
             continue
         text = it["phrase"] or it["text"] or {"video": "a video", "image": "a photo", "audio": "a sound"}.get(kinds[0] if kinds else "", q)
-        vecs.append(embedder.embed_query(text)); texts.append(text)
+        vecs.append(embedder.embed_query(text))
+        if it["phrase"] or it["text"]:
+            said.append([named.words(text), it.get("typed") or []])
     qvec = vecs[0] if len(vecs) == 1 else np.vstack(vecs)
     neg = None
     if negs:
         neg = np.mean(negs, axis=0); neg /= np.linalg.norm(neg) or 1
     clues = recall.Clues(_recall_library(), soft, place_roots, now) if soft else None
-    found = _rank(qvec, root, kinds, limit + offset, query_text=texts[0] if len(vecs) == 1 and texts else None, keep=keep, neg=neg,
+    found = _rank(qvec, root, kinds, limit + offset, said=said, keep=keep, neg=neg,
                   clues=clues)[offset:]
     return {"files": found, "understood": chips}
 
@@ -1376,26 +1378,19 @@ def _recall_library() -> recall.Library:
         return lib
 
 
-_PLAIN = frozenset("the and with for from that this was were are has have had not you his her its our their some any all one two who what very".split())
-
-
-def _first_answer(texts, soft, place_roots, now, root, kinds, keep, limit) -> list[dict]:
+def _first_answer(said, soft, place_roots, now, root, kinds, keep, limit) -> list[dict]:
     """What can be said without the model: files with these words in their name or folder, put in order by the other clues."""
     lib, c = _recall_library(), db.conn()
     clues = recall.Clues(lib, soft, place_roots, now)
-    words = list(dict.fromkeys(w for t in texts for w in re.findall(r"\w{3,}", (t or "").lower()) if w not in _PLAIN))[:8]
-    said = np.zeros(len(lib.ids))
-    for w in words:
-        stem = w[:-1] if len(w) > 4 and w.endswith("s") else w
-        like = "%" + re.sub(r"([\\%_])", r"\\\1", stem) + "%"
-        hits = np.fromiter((r[0] for r in c.execute("SELECT id FROM files WHERE status='done' AND path LIKE ? ESCAPE '\\'", (like,))), np.int64)
-        if len(hits):
-            said[np.isin(lib.ids, hits)] += 4.0
-    if not said.any() and not clues:
+    # One word at a time as well: without the model a file with some of the words is all there is to go by.
+    words = [[way] for way in dict.fromkeys(w for ways in said for way in ways for w in way)]
+    match, single = named.match(said), named.match([[w] for w in words])
+    carried = 6.0 * match.where(lib.ids) + 4.0 * single.where(lib.ids)
+    if not carried.any() and not clues:
         return []
-    order = np.lexsort((-np.maximum(lib.mtime, lib.opened), -np.round(said + clues.points, 1)))
+    order = np.lexsort((-np.maximum(lib.mtime, lib.opened), -np.round(carried + clues.points, 1)))
     if not clues:
-        order = order[said[order] > 0]
+        order = order[carried[order] > 0]
     out = []
     for i in range(0, min(len(order), 4000), 400):
         part = lib.ids[order[i:i + 400]].tolist()
@@ -1405,7 +1400,7 @@ def _first_answer(texts, soft, place_roots, now, root, kinds, keep, limit) -> li
             if r is None or (root and r["root_id"] != root) or (kinds and r["kind"] not in kinds) or (keep and not keep(r)):
                 continue
             f = _file_dict(r)
-            if why := clues.why(k) + (["In the name"] if any(w in r["name"].lower() for w in words) else []):
+            if why := clues.why(k) + (match.why(k) or single.why(k)):
                 f["why"] = why
             out.append(f)
             if len(out) >= limit:

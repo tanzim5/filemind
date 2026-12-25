@@ -570,8 +570,8 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
         leftover = ""                                 # "that thing", "the one": nothing to search by meaning
     out["text"] = leftover
     out["phrase"] = _bare(_tidy([w.strip("\u2039\u203a").replace("_", " ") for w in everything if w])) if leftover else ""
-    if spoken_bangla and re.search(r"[\u0980-\u09ff]", leftover):
-        out["original"] = original                    # some words are not in the list: the model may know them
+    if spoken_bangla and leftover and (typed := bangla.typed(original)):
+        out["typed"] = typed                          # a file can carry the word as it was typed in its name
     # A colour beside other content ("a red picture of a car") ranks red higher; a colour alone ("red photos") filters.
     if out["color"] and leftover:
         soft["color"] = out["color"]

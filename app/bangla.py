@@ -7,6 +7,8 @@ translator: it holds how people name times, colours, kinds of files and the thin
 to_english(text) -> (text, whether anything was Bangla)"""
 import re
 import unicodedata
+from difflib import SequenceMatcher
+from functools import lru_cache
 
 _n = lambda s: unicodedata.normalize("NFC", s)      # য় can be stored two ways; one of them is used everywhere here
 
@@ -290,6 +292,165 @@ _THING = _table("""
 অনেক = many
 অনেকগুলো = many
 দুইজন = two people
+চরিত্র ক্যারেক্টার = character
+নাচছে নাচতেছে নাচতেসে নাচানাচি = dancing
+গাইছে গাচ্ছে = singing
+খাচ্ছে খাইতেছে = eating
+পড়ছে পড়তেছে = reading
+উড়ছে উড়তেছে = flying
+সাঁতার = swimming
+লাফ লাফাচ্ছে = jumping
+পরা পরনে পরে = wearing
+দাড়িওয়ালা = with a beard
+চশমাপরা = with glasses
+রাগী রাগ = angry
+ভয় ভয়ংকর ভয়ানক = scary
+দুঃখ মনখারাপ = sad
+খুশি আনন্দ = happy
+প্রেম ভালোবাসা = love
+নায়ক হিরো = hero
+নায়িকা = actress
+রাজা = king
+রানী রানি = queen
+ভূত = ghost
+পরী = fairy
+ডাক্তার = doctor
+পুলিশ = police
+শিক্ষক টিচার = teacher
+ছাত্র ছাত্রী = student
+শ্রমিক = worker
+মা আম্মু = mother
+বাবা আব্বু = father
+দাদা দাদু নানা = grandfather
+দাদি নানি নানী = grandmother
+ভাইবোন = siblings
+বর = groom
+বউ বৌ কনে = bride
+মহিষ = buffalo
+ভেড়া = sheep
+বানর বাঁদর = monkey
+সাপ = snake
+ব্যাঙ = frog
+মৌমাছি = bee
+পিঁপড়া = ant
+কাক = crow
+কবুতর = pigeon
+ইলিশ = hilsa fish
+চিংড়ি = shrimp
+গোলাপ = rose
+সূর্যমুখী = sunflower
+শাপলা = water lily
+কাশফুল = white kans grass flowers
+নারিকেল নারকেল ডাব = coconut
+তালগাছ = palm tree
+বাঁশ = bamboo
+তরমুজ = watermelon
+আনারস = pineapple
+পেঁপে = papaya
+পেয়ারা = guava
+কমলালেবু = orange fruit
+লেবু = lemon
+আলু = potato
+টমেটো = tomato
+মরিচ = chilli
+পেঁয়াজ = onion
+ডিম = egg
+মাংস গোশত = meat
+রুটি = bread
+মিষ্টি = sweets
+বিরিয়ানি = biryani
+দুধ = milk
+ঝড় = storm
+বজ্রপাত বিদ্যুৎ = lightning
+বন্যা = flood
+ঝর্ণা ঝরনা = waterfall
+দ্বীপ = island
+মরুভূমি = desert
+শীত শীতকাল = winter
+গরমকাল গ্রীষ্ম = summer
+বর্ষা বর্ষাকাল = rainy season
+বসন্ত = spring season
+শরৎ = autumn
+সকালবেলা ভোর = early morning
+বিকেলবেলা = afternoon light
+সন্ধ্যা সন্ধ্যাবেলা গোধূলি = dusk
+সেতু ব্রিজ = bridge
+টাওয়ার = tower
+স্টেশন = station
+বিমানবন্দর এয়ারপোর্ট = airport
+হাসপাতাল = hospital
+কারখানা ফ্যাক্টরি = factory
+গুদাম = warehouse
+উঠান = courtyard
+ছাদ = roof
+দেয়াল ওয়াল = wall
+সিঁড়ি = stairs
+মেঝে = floor
+বারান্দা = balcony
+গলি = alley
+হোটেল রেস্টুরেন্ট = restaurant
+চায়ের = tea
+কাপ = cup
+গ্লাস = glass
+প্লেট থালা = plate
+চামচ = spoon
+ছুরি = knife
+হাঁড়ি পাতিল = cooking pot
+ছাতা = umbrella
+আয়না = mirror
+ঘুড়ি = kite
+বেলুন = balloon
+উপহার গিফট = gift
+চাবি = key
+তালা = lock
+মোমবাতি = candle
+বাতি ল্যাম্প = lamp
+পাখা ফ্যান = fan
+পোশাক কাপড় ড্রেস = clothes
+লুঙ্গি = lungi
+গহনা গয়না = jewellery
+আংটি = ring
+মালা হার = necklace
+মুকুট = crown
+মুখোশ মাস্ক = mask
+তলোয়ার = sword
+বন্দুক = gun
+ট্রাক = truck
+ট্রাক্টর = tractor
+অটো সিএনজি = auto rickshaw
+লঞ্চ ফেরি = ferry
+রকেট = rocket
+গ্রহ = planet
+মহাকাশ = space
+ঈদ = eid
+পূজা পুজা = puja festival
+মেলা = fair
+জন্মদিন = birthday
+মিছিল = procession
+যুদ্ধ = war
+মিউজিয়াম জাদুঘর = museum
+মূর্তি ভাস্কর্য = statue
+মাটি = soil
+পাথর = stone
+কাঠ = wood
+ইট = brick
+লোহা = iron
+কাগজ = paper
+বালি = sand
+ঢেউ = waves
+জাল = fishing net
+কাদা = mud
+ধুলা = dust
+কাছাকাছি ক্লোজআপ = close-up
+ভাঙা = broken
+খালি = empty
+ভরা = full
+মোটা = fat
+চিকন = thin
+পরিষ্কার = clean
+ময়লা = dirty
+গরম = hot
+ঠান্ডা = cold
 একজন = one person
 লেখা টেক্সট = text
 দাগ = marks
@@ -397,6 +558,59 @@ def _word(w: str) -> str:
             return _WORDS[stem]
     # a verb about the person ("করতেছিলাম", "রাখছিলাম") says nothing about the picture
     return "" if re.search(_n(r"(?:ছিলাম|সিলাম|তেছি|েছি|চ্ছি|ছিলো|ছিল|লাম)$"), w) else w
+
+
+# ---- the sound of a word, the same for both scripts --------------------------------------------------------------------
+# নদী, nodi and nadi; মহিলা, mohila and mohilaa. Everyone spells Bangla in Latin letters their own way, so a word is known by a
+# rough key of its sound: one letter for each family of consonants, no doubled letters, and no "o", which is what the
+# unwritten vowel turns into (or does not).
+_SOUNDS = {**{_n(k): v for k, v in (pair.split(":") for pair in
+           "ক:k খ:K গ:g ঘ:g ঙ:N চ:c ছ:c জ:j ঝ:j ঞ:n ট:t ঠ:T ড:d ঢ:d ণ:n ত:t থ:T দ:d ধ:d ন:n প:p ফ:f ব:b ভ:v ম:m য:j র:r ল:l শ:s ষ:s স:s হ:h "
+           "ৎ:t ং:N ঁ: ঃ: অ: আ:a ই:i ঈ:i উ:u ঊ:u ঋ:ri এ:e ঐ:i ও: ঔ:u া:a ি:i ী:i ু:u ূ:u ৃ:ri ে:e ৈ:i ো: ৌ:u".split(" "))}}
+_LATIN = [("chh", "c"), ("ch", "c"), ("sh", "s"), ("kh", "K"), ("gh", "g"), ("jh", "j"), ("th", "T"), ("dh", "d"), ("ph", "f"), ("bh", "v"), ("rh", "r"),
+          ("ng", "N"), ("ee", "i"), ("oo", "u"), ("aa", "a"), ("ck", "k"), ("q", "k"), ("x", "ks"), ("z", "j"), ("w", ""), ("y", ""), ("o", "")]
+
+
+def _squeeze(s: str) -> str:
+    return re.sub(r"(.)\1+", r"\1", s)
+
+
+def _plain_letters(word: str) -> str:
+    w = _n(word).replace(_n("ড়"), "র").replace(_n("ঢ়"), "র").replace(_n("য়"), "")
+    w = w.replace(_n("অ্যা"), "A").replace("ক্ষ", "খ").replace("জ্ঞ", "গ").replace("র্য", "রজ")
+    w = re.sub("(?<=[সশদতজহ])্ব", "", w).replace("্য", "")
+    return w
+
+
+def _sound(word: str) -> str:
+    """The key of a Bangla word."""
+    return _squeeze("".join("e" if c == "A" else _SOUNDS.get(c, "") for c in _plain_letters(word))).replace("Ng", "N")
+
+
+_SPELLED = {**{k: v for k, v in _SOUNDS.items() if v}, **dict(zip("খচছঠথশষভঘধঝংও", ["kh", "ch", "chh", "th", "th", "sh", "sh", "bh", "gh", "dh", "jh", "ng", "o"])),
+            _n("ো"): "o", _n("ৌ"): "ou", _n("ঐ"): "oi", _n("ৈ"): "oi", "ঙ": "ng", "A": "a"}
+
+
+_OU = (_n("ৌ"), "ঔ")
+
+
+def _spell(word: str, unwritten: str = "o") -> str:
+    """A Bangla word the way most people type it: নদী -> nodi (or nadi)."""
+    w, out = _plain_letters(word), ""
+    for i, c in enumerate(w):
+        out += "au" if unwritten == "a" and c in _OU else _SPELLED.get(c, "")
+        after = w[i + 1:i + 2]
+        if "ক" <= c <= "হ" and after and "ক" <= after <= "হ" and i + 2 < len(w):          # a bare consonant before another one
+            out += unwritten
+    return out.replace("ngg", "ng")
+
+
+def _sound_latin(word: str) -> str:
+    if len(word) > 2 and word[-1] == "y" and word[-2] not in "aeiou":
+        word = word[:-1] + "i"
+    for a, b in _LATIN:
+        word = word.replace(a, b)
+    return _squeeze(word).replace("Ng", "N")
 
 
 # ---- Bangla in Latin letters ------------------------------------------------------------------------------------------
@@ -518,6 +732,35 @@ upore = above
 pashe = next to
 shamne = in front of
 """)
+_THINGS = frozenset(v for v in _THING.values() if v)
+_L_THINGS = frozenset(k for k, v in _L_WORDS.items() if v and v not in ("a", "with", "without", "only"))
+_L_ENGLISH = frozenset("the a an with of in on at is are was were my and for from this that it i to by near under next".split())
+# Sound like a Bangla word and are words or names of their own: read as Bangla only when the rest of the sentence is.
+_L_BOTH = frozenset((
+    "aad aaj aand abu add adder addr adh adher ado ador aka akar akka allo alo aloe alu alue amm amo amor amu ana anaer anand anna anod anode anwar anya "
+    "aonde apel appel appell appelle awd baba backs bag bagg baik bali balliye bana bang bangor baos barrie barrier barrio bas basa base basey bash bass "
+    "bassa basse basta baton bawang bays bazar bharati bhatt bho bie bier bio bior biota biy black blak blake blu blue blur boas bon bona bone bor border "
+    "bore borr bose bottle bou bour boute bouw bowser braun brid bride bro broke bsa bse bur bure burke burr burrow buy buyer bwr byu cad cade cadr caer "
+    "cashier casi cata catar cele cha chad chadd chai chair chao char chay color colore colour cul curie dab dabb dada dag dage dagger dago dan dane danke "
+    "dante daran dari dario dark darker deal dealer deu deur dha dhar dhawan dim dime dimer dimmer dio dior dip diper diyor doa doar dok dokument dour dres "
+    "dress dresser dring drying dud dude dur dure dwres dyke edd edhe edo edw fail fan fat fate fato fator fatta fatti fatto fawn ferrite file filer fios "
+    "fis fish fisher fiss flo flor flota fois fol folder fon fonte fonti fot foto foul foule full fuller futbol gali gan gana ganar gann gar garder "
+    "gare garo garr gas gase ghan ghana ghar ghost gift glas glass gli glider goalie gol golden gole goll gonna gora gore gori gost gosto gram gramm gre "
+    "gree greer greta grew grey grin grinder groe groin gru gwar gyan haar hait har harder hare hari harr harrier harta harte has hase hash hasher hass "
+    "hasta haste hat hate hatt hatta hatte hatter hays hir hire hiro horde hotel idd ido iit iod iot ito itt jal jeweler jol judd jut jute kadar kako kal "
+    "kala kale kalor kamala kamera kana kane kanya kanye kap kapp kar kare karo karoti karta karte kath kayla kayna kek kla klar klm kne knee kofi kola "
+    "kolay kone krim kuasa laf laff lait lamp lampe lanc lance lancer laptop lek lekk lekker loaf lock locke locker log logo loke loko lynch maa maar mache "
+    "macho machte mala malay malla manuss mao mask masker math mati maw may mayer mee meer meg mesin meyer mla mma molar mta nac nace nadie nak nakk nana "
+    "ndi neck neel nek neke neko nice nicer niche niin nil nile nin nine nino noin nyil obi obie obr obu odio odk odour oed oid okada olaf olok oma omar "
+    "opr opro orang orange oto otor panier para parar pare parete pari pariy paroi parti partie partir partita partite party pase paseo passe passer pastel "
+    "pepe peper pepper photo plen pleno polen pollen popraw pore postwar pra prata prati prayer pre prem prer preta pri prie proche prone purus racket rag "
+    "rage raggi rajya rang range ranger rango rani rat rate rato ratt red redd rede redo redor rhum rng robot roboto rocket rum rumor sap sape saper sapp "
+    "sari sart shape shit short shorter sing singer singh siri sit site skul skull skulle soap sobie sonda sort sorte swap swing tala talla tara tekst til "
+    "tile till tille tiller toil toile tot tote tow towar tower toy track tracker trak tren trener trente two twor upor wad wade wakati wam wana wchar wed "
+    "weder what wid wide wider wit witte wrang wrong wto yad yam yana yed yhat "
+).split())
+_OURS = frozenset("a about ago minutes minute hours hour days day weeks week months month years year just now few little while long time last this "
+                  "night morning afternoon evening yesterday today worked on downloaded opened i saw".split())
 # Words no English sentence has. Two of them (or one that is a whole verb) mean the sentence is Bangla.
 _L_MARKS = re.compile(r"\b(?:ekta|ekti|akta|ami|amar|kaj|kaaj|chilo|silo|chhilo|goto|gotokal|kalke|ajke|porshu|chobi|chhobi|sobi|shobuj|sobuj|holud|golapi|beguni|kalo|"
                       r"lal|niye|niya|diye|theke|sheta|seta|jeta|oita|eita|moto|khuje|dekhao|dao|ghonta|ghanta|mash|bochor|shoptaho|soptaho|din|rong|ronger|"
@@ -525,14 +768,94 @@ _L_MARKS = re.compile(r"\b(?:ekta|ekti|akta|ami|amar|kaj|kaaj|chilo|silo|chhilo|
 _L_VERB = re.compile(r"\b(?:k[ao]r(?:t|ch|s)\w*l(?:am|um)|\w{2,}(?:techi|tesi|chi|si)l(?:am|um))\b")
 
 
+@lru_cache(maxsize=1)
+def _by_sound() -> dict[str, list[tuple[str, str]]]:
+    """{key: [(as it is mostly typed, English)]} of what can be seen in a picture or said about its looks."""
+    out: dict[str, list] = {}
+    for table in (_THING, _COLOUR, _KIND, _PLACE):
+        for word, english in table.items():
+            for unwritten in "oa" if english else "":
+                typed = _spell(word, unwritten)
+                for key in dict.fromkeys((_sound(word), _sound_latin(typed))):
+                    if len(typed) > 1 and all(e[0] != typed for e in out.setdefault(key, [])):
+                        out[key].append((typed, english))
+    return out
+
+
+_L_ENDINGS = ("gulote", "gulor", "guloke", "gulo", "gula", "guli", "take", "tate", "tar", "der", "yer", "ta", "ti", "er", "te", "ke", "ye", "e", "r")
+
+
+@lru_cache(maxsize=4096)
+def _heard_as(token: str) -> tuple[str, str] | None:
+    """(English, the word without its ending) of a Bangla word in Latin letters, however it was spelled; None when it is none."""
+    stems = [token] + [token[: -len(e)] for e in _L_ENDINGS if token.endswith(e) and len(token) - len(e) >= 3]
+    for stem in stems:
+        if _L_WORDS.get(stem) and stem in _L_THINGS:
+            return _L_WORDS[stem], stem
+        found = [(SequenceMatcher(None, stem, typed).ratio(), english) for typed, english in _by_sound().get(_sound_latin(stem), ())]
+        if found and (best := max(found, key=lambda x: x[0]))[0] >= 0.8:
+            return best[1], stem
+    return None
+
+
+def _heard(token: str) -> str | None:
+    found = _heard_as(token)
+    return found and found[0]
+
+
+def _smooth(t: str) -> str:
+    """What word for word leaves behind: "one person person", "with a beard old man"."""
+    t = re.sub(r"\s+", " ", t).strip()
+    t = re.sub(r"\bcolour\s+colour\b", "colour", t)
+    t = re.sub(r"\b(one person|two people|people|old man|woman|man|boy|girl|child)( person)+\b", r"\1", t)
+    t = re.sub(r"^(a )?(with (?:a beard|glasses)) (.+)$", r"\1\3 \2", t)
+    return re.sub(r"\s+([,.])", r"\1", t).strip()
+
+
+# Places are called by their names, whatever the names mean.
+_L_PLACES = re.compile(r"\b(?:lal\s*bagh?|shah\s*bagh?|aram\s*bagh?|hatir\s*jheel|hatir\s*pool|cox'?s?\s*ba[zj]ar|kaw?ran\s*ba[zj]ar|bangla\s*ba[zj]ar|moulvi\s*ba[zj]ar|"
+                       r"raja\s*ba[zj]ar|shona\s*r?\s*gao?n|sonar\s*gao?n|chand\s*pur|rang\s*pur|rang\s*a?\s*mati|khagra\s*chh?ari|banani|pahar\s*pur)\b")
+
+
 def _latin(t: str) -> tuple[str, bool]:
+    if places := _L_PLACES.findall(t):
+        rest, bangla = _latin(_L_PLACES.sub(" 0place0 ", t))
+        for name in places:
+            rest = rest.replace("0place0", name, 1)
+        return (rest, True) if bangla else (t, False)
+    tokens = re.findall(r"[a-z]+", t)
     marks = set(_L_MARKS.findall(t))
-    if not (_L_VERB.search(t) or len(marks) >= 2):
+    sure = bool(_L_VERB.search(t)) or len(marks) >= 2
+    # One word that can only be Bangla is enough as well ("nodi", "am gach"). In an English sentence only such words are changed.
+    only = {w for w in tokens if len(w) > 2 and w not in _L_BOTH and _heard(w)}
+    if not sure and not only:
         return t, False
+    if not sure and _L_ENGLISH.intersection(tokens):
+        return _smooth(re.sub(r"[a-z]+", lambda m: f" {_heard(m.group(0))} " if m.group(0) in only else m.group(0), t)), True
     for rx, to in _L_PHRASES:
         t = rx.sub(to, t)
-    t = re.sub(r"[a-z]+", lambda m: f" {_L_WORDS[m.group(0)]} " if m.group(0) in _L_WORDS else m.group(0), t)
-    return re.sub(r"\s+", " ", t).strip(), True
+    english = _L_ENGLISH.intersection(tokens)
+
+    def one(m):
+        w = m.group(0)
+        if w in _L_WORDS:
+            return f" {_L_WORDS[w]} "
+        if w in _OURS or (english and w in _L_BOTH):          # put there by the phrases above, or as good as English here
+            return w
+        return f" {_heard(w)} " if _heard(w) else w
+    return _smooth(re.sub(r"[a-z]+", one, t)), True
+
+
+def typed(text: str) -> list[str]:
+    """The words of a Bangla question that may be in a file's name just as they were typed: "nouka", not "boat"."""
+    out = []
+    for w in re.findall(rf"[{_LETTERS}]+|[a-z0-9]+", _n(text).lower()):
+        if _BANGLA_RUN.match(w):
+            if _word(w) in _THINGS:
+                out.append(next((w[: -len(e)] for e in _ENDINGS if w.endswith(e) and w[: -len(e)] in _THING), w))
+        elif (found := _heard_as(w)) and _L_WORDS.get(w, found[0]) in _THINGS:
+            out.append(found[1])
+    return out[:6]
 
 
 def to_english(text: str) -> tuple[str, bool]:
@@ -543,6 +866,4 @@ def to_english(text: str) -> tuple[str, bool]:
         t = rx.sub(to, t)
     t = _POST.sub(lambda m: f"{_PLACE[m.group(2)]} {m.group(1)}", t)
     t = _BANGLA_RUN.sub(lambda m: f" {_word(m.group(0))} ", t)
-    t = re.sub(r"\bcolour\s+colour\b", "colour", re.sub(r"\s+", " ", t))
-    t = re.sub(r"\bpeople person\b", "people", re.sub(r"\bone person person\b", "one person", t))
-    return re.sub(r"\s+([,.])", r"\1", t).strip(), True
+    return _smooth(t), True
