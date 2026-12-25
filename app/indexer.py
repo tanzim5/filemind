@@ -12,7 +12,7 @@ import numpy as np
 
 import json
 
-from . import colors, embedder, extract, hide, looks, media_meta, memory, prompts, runtime, sequences
+from . import colors, embedder, extract, hide, leftout, looks, media_meta, memory, prompts, runtime, sequences, tiny
 from .db import DATA_DIR, conn
 
 # Caches and package folders, which hold a program's own files and never a person's pictures.
@@ -263,6 +263,8 @@ def configure_workspace(body):
 
 
 def _excluded(path, root):
+    if leftout.is_out(os.path.dirname(path)):
+        return True
     if not _prefs.get("exclude"):
         return False
     parts = Path(os.path.relpath(path, root)).parts[:-1]
@@ -315,9 +317,7 @@ def drop_files(c, where: str, args: tuple = (), previews: list | None = None) ->
     for table in _FILE_LINKS:
         c.execute(f"DELETE FROM {table} WHERE file_id IN (SELECT id FROM files WHERE {where})", args)
     c.execute(f"DELETE FROM files WHERE {where}", args)
-    c.execute("DELETE FROM dup_cache")
-    c.execute("DELETE FROM discover_cache")
-    c.commit()
+    c.commit()                                        # what Discover and Duplicates keep leaves these files out by itself
     invalidate()
     removal_epoch += 1
     ids = {r["id"] for r in rows}
@@ -419,7 +419,7 @@ def _walk(root: str, excluded: set, skipped: list):
                 continue
             if e.name.casefold().endswith(SKIP_SUFFIXES):
                 continue
-            if excluded and e.name.casefold() in excluded:
+            if excluded and e.name.casefold() in excluded or leftout.is_out(e.path) and not leftout.stays_below(e.path):
                 skipped.append(os.path.normcase(e.path))
                 continue
             stack.append(e.path)
@@ -436,6 +436,9 @@ def scan(root_id: int, root: str) -> int:
     known = {r["path"]: r for r in c.execute(
         "SELECT id, path, mtime, size, status, thumb, seq_json FROM files WHERE root_id=?", (root_id,))}
     for dirpath, entries in _walk(root, excluded, skipped):
+        if leftout.is_out(dirpath):                   # only here on the way to a folder inside it that stays
+            seen.update(e.path for e in entries)
+            continue
         members = set()
         names = [e.name for e in entries]
         for info in sequences.detect(names):          # thousands of numbered frames become one item
@@ -513,8 +516,7 @@ def _run(root_id: int, root: str):
             "ORDER BY CASE kind WHEN 'image' THEN 0 WHEN 'doc' THEN 1 WHEN 'text' THEN 1 WHEN 'audio' THEN 2 ELSE 3 END, "
             "mtime DESC, id",                 # recent files first: they're the ones people look for
             (root_id,)).fetchall()
-        if _prefs.get("exclude"):
-            pending = [r for r in pending if not _excluded(r["path"], root)]
+        pending = [r for r in pending if not _excluded(r["path"], root)]
         # regenerate thumbnails made by older versions (different size)
         for r in c.execute("SELECT id, path, kind, thumb FROM files WHERE root_id=? AND status='done' "
                            "AND kind IN ('image','video')", (root_id,)).fetchall():
@@ -691,7 +693,33 @@ def _stack(wait=None) -> None:
 
 def _afterwards() -> None:
     media_meta.backfill()
+    tiny.backfill()
     _stack(lambda: time.sleep(0.05))
+    freshen_pages()
+
+
+_soon: threading.Timer | None = None
+
+
+def freshen_soon(seconds: float = 4.0) -> None:
+    """After a click that changed what is shown: the page on screen gets its answer first. Clicks close together count as one."""
+    global _soon
+    if _soon is not None:
+        _soon.cancel()
+    _soon = threading.Timer(seconds, freshen_pages)
+    _soon.daemon = True
+    _soon.start()
+
+
+def freshen_pages() -> None:
+    """Discover and Duplicates keep their last result; bring it up to date now, so that opening them never has to."""
+    from . import discover, duplicates
+    if state["running"]:
+        return
+    if discover.has_projects():
+        discover.freshen()
+    if not state["running"]:
+        duplicates.freshen()
 
 
 looks_epoch = 0             # goes up when colours are filled in later, so what was made from them is made again

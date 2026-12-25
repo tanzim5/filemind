@@ -179,7 +179,7 @@ def init():
             BEGIN UPDATE meta SET value = value + 1 WHERE key = 'index_gen'; END;
     """)
     # Cached fingerprints, reused while the file is unchanged (hash_key = "size:mtime").
-    for name, sql_type in (("sha256", "BLOB"), ("hash_key", "TEXT"), ("dh", "TEXT"), ("seq_json", "TEXT"), ("camera", "TEXT"), ("camera_key", "TEXT"), ("sharp", "REAL"), ("sharp_key", "TEXT"), ("ocr", "TEXT"), ("ocr_key", "TEXT"), ("prompt", "TEXT"), ("stack", "INTEGER")):
+    for name, sql_type in (("sha256", "BLOB"), ("hash_key", "TEXT"), ("dh", "TEXT"), ("seq_json", "TEXT"), ("camera", "TEXT"), ("camera_key", "TEXT"), ("sharp", "REAL"), ("sharp_key", "TEXT"), ("ocr", "TEXT"), ("ocr_key", "TEXT"), ("prompt", "TEXT"), ("stack", "INTEGER"), ("wave", "TEXT")):
         if name not in cols:
             conn().execute(f"ALTER TABLE files ADD COLUMN {name} {sql_type}")
     for name, sql_type in (("tw", "INTEGER"), ("th", "INTEGER"), ("parent", "TEXT")):
@@ -203,6 +203,7 @@ def init():
     # Avoid scanning every embedding-bearing row when few files have OCR text.
     conn().execute("CREATE INDEX IF NOT EXISTS idx_files_ocr_present ON files(id) WHERE status='done' AND ocr IS NOT NULL AND ocr != ''")
     conn().execute("CREATE INDEX IF NOT EXISTS idx_files_prompt_present ON files(id) WHERE status='done' AND prompt IS NOT NULL AND prompt != ''")
+    conn().execute("CREATE INDEX IF NOT EXISTS idx_files_wave_new ON files(id) WHERE wave IS NULL AND kind='audio'")
     conn().execute("CREATE INDEX IF NOT EXISTS idx_files_stack ON files(id, stack) WHERE stack IS NOT NULL")
     conn().commit()
 

@@ -1,13 +1,23 @@
 """Read-only duplicate candidates; deletion always remains a separate user action."""
 import functools
 import hashlib
+import json
 import os
+import sqlite3
+import threading
+import time
+import traceback
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from PIL import Image
 
-from . import db, extract
+from . import db, extract, leftout, memory
+
+SHOWN = 60                       # sets of each kind the page gets at a time
+_AT_ONCE = 6                     # files read side by side
+_EDGE = 64 * 1024
 
 
 def _digest(path):
@@ -26,26 +36,71 @@ def _dhash(path):
     return bits, width / max(height, 1)
 
 
-def _file_digest(row):
-    """SHA-256 of a file, reused from the index while the file is unchanged (same size and modified time)."""
-    key = f"{row['size']}:{row['mtime']}"
-    if row["sha256"] is not None and row["hash_key"] == key:
-        return bytes(row["sha256"])
-    digest = _digest(row["path"])
-    c = db.conn()
-    c.execute("UPDATE files SET sha256=?, hash_key=? WHERE id=?", (digest, key, row["id"]))
-    return digest
+def _or_none(read, *args):
+    try:
+        return read(*args)
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):          # gone, being written, or not a picture any more
+        return None
 
 
-def _thumb_hash(row):
-    """dHash of a thumbnail, remembered per thumbnail file."""
-    cached = row["dh"]
-    if cached and cached.split("|")[0] == row["thumb"]:
-        _, bits, ratio = cached.split("|")
-        return int(bits, 16), float(ratio)
-    bits, ratio = _dhash(extract.THUMB_DIR / row["thumb"])
-    db.conn().execute("UPDATE files SET dh=? WHERE id=?", (f"{row['thumb']}|{bits:x}|{ratio}", row["id"]))
-    return bits, ratio
+def _edges(row):
+    """The first and last 64 KB. Files of one size that differ here are different, without reading the rest of them."""
+    with open(row["path"], "rb") as stream:
+        first = stream.read(_EDGE)
+        if row["size"] > 2 * _EDGE:
+            stream.seek(-_EDGE, os.SEEK_END)
+        return hashlib.sha256(first + stream.read(_EDGE)).digest()
+
+
+def _hash_key(row):
+    return f"{row['size']}:{row['mtime']}"
+
+
+def _digests(sets, pool):
+    """{id: SHA-256} for the files that share their size with another. Remembered while a file is unchanged (same size and
+    modified time); a new one is read in full only when its first and last part are those of another file too."""
+    out, new = {}, []
+    for rows in sets:
+        fresh = [r for r in rows if r["sha256"] is None or r["hash_key"] != _hash_key(r)]
+        out.update({r["id"]: bytes(r["sha256"]) for r in rows if r["sha256"] is not None and r["hash_key"] == _hash_key(r)})
+        if fresh:
+            new.append((rows, fresh))
+    ends = dict(zip([r["id"] for rows, _ in new for r in rows], pool.map(lambda r: _or_none(_edges, r), [r for rows, _ in new for r in rows])))
+    need = []
+    for rows, fresh in new:
+        by_ends = defaultdict(list)
+        for r in rows:
+            by_ends[ends[r["id"]]].append(r)
+        need += [r for r in fresh if ends[r["id"]] is not None and len(by_ends[ends[r["id"]]]) > 1]
+    c, found = db.conn(), []
+    for r, digest in zip(need, pool.map(lambda r: _or_none(_digest, r["path"]), need)):
+        if digest is not None:
+            out[r["id"]] = digest
+            found.append((digest, _hash_key(r), r["id"]))
+    if found:
+        c.executemany("UPDATE files SET sha256=?, hash_key=? WHERE id=?", found)
+        c.commit()
+    return out
+
+
+def _thumb_hashes(rows, pool):
+    """[(id, dHash, shape)] from the previews, remembered per preview file."""
+    out, new = {}, []
+    for r in rows:
+        kept = r["dh"].split("|") if r["dh"] else [None]
+        if kept[0] == r["thumb"]:
+            out[r["id"]] = int(kept[1], 16), float(kept[2])
+        else:
+            new.append(r)
+    found = []
+    for r, got in zip(new, pool.map(lambda r: _or_none(_dhash, extract.THUMB_DIR / r["thumb"]), new)):
+        if got is not None:
+            out[r["id"]] = got
+            found.append((f"{r['thumb']}|{got[0]:x}|{got[1]}", r["id"]))
+    if found:
+        db.conn().executemany("UPDATE files SET dh=? WHERE id=?", found)
+        db.conn().commit()
+    return [(r["id"], *out[r["id"]]) for r in rows if r["id"] in out]
 
 
 # ---- which copy to keep ----
@@ -109,50 +164,59 @@ def best(rows: list[dict], exact: bool = False) -> tuple[int, str]:
     return int(top["id"]), why or "Identical to the rest"
 
 
-def describe(groups_: list[list[int]], exact: bool) -> list[dict]:
+def describe(groups_: list[list[int]], exact: bool, measure: bool = True) -> list[dict]:
     """For each group (ids): the best file and why. Sharpness is measured only for look-alikes, and remembered while unchanged."""
     c = db.conn()
     out = []
+    if not exact and measure:
+        _measure_sharpness(c, [i for ids in groups_ for i in ids])
+    known = {r["id"]: dict(r) for r in c.execute(
+        "SELECT id,name,ext,kind,width,height,size,mtime,path,sharp,sharp_key FROM files WHERE id IN (SELECT value FROM json_each(?))",
+        (json.dumps([i for ids in groups_ for i in ids]),))}
     for ids in groups_:
-        marks = ",".join("?" * len(ids))
-        rows = [dict(r) for r in c.execute(
-            f"SELECT id,name,ext,kind,width,height,size,mtime,path,sharp,sharp_key FROM files WHERE id IN ({marks})", ids)]
+        rows = [known[i] for i in ids if i in known]
         if not rows:
             out.append({"best": ids[0], "reason": ""})
             continue
-        if not exact:
-            for r in rows:
-                if r["kind"] != "image":
-                    continue
-                key = f"{r['size']}:{r['mtime']}"
-                if r["sharp_key"] != key:
-                    r["sharp"] = sharpness(r["path"])
-                    c.execute("UPDATE files SET sharp=?, sharp_key=? WHERE id=?", (r["sharp"], key, r["id"]))
         top, why = best(rows, exact)
         out.append({"best": top, "reason": why})
-    c.commit()
     return out
 
 
-_vec_cache: dict[int, object] = {}
+def _measure_sharpness(c, ids, at_once: int = 0) -> None:
+    new = []
+    for s in range(0, len(ids), 900):
+        part = ids[s:s + 900]
+        new += [r for r in c.execute(f"SELECT id, path, size, mtime, sharp_key FROM files WHERE kind='image' AND id IN ({','.join('?' * len(part))})", part)
+                if r["sharp_key"] != _hash_key(r)]
+    if new:
+        with ThreadPoolExecutor(at_once or _AT_ONCE, thread_name_prefix="sharp") as pool:
+            found = [(value, _hash_key(r), r["id"]) for r, value in zip(new, pool.map(lambda r: sharpness(r["path"]), new))]
+        c.executemany("UPDATE files SET sharp=?, sharp_key=? WHERE id=?", found)
+        c.commit()
 
 
-def _same_meaning(a: int, b: int) -> bool:
-    """True when the model's vectors for two files agree (or one is missing, so nothing can be said against them)."""
+def _meaning():
+    """same(a, b): whether the model's vectors for two files agree (or one is missing, so nothing can be said against them)."""
+    c = db.conn()
+
+    @functools.lru_cache(maxsize=None)
     def vec(i):
-        if i not in _vec_cache:
-            r = db.conn().execute("SELECT vec FROM files WHERE id=?", (i,)).fetchone()
-            _vec_cache[i] = np.frombuffer(r["vec"], dtype=np.float32) if r and r["vec"] is not None else None
-        return _vec_cache[i]
-    va, vb = vec(a), vec(b)
-    if va is None or vb is None or va.shape != vb.shape:
-        return True
-    return float(va @ vb) >= COSINE_MIN
+        r = c.execute("SELECT vec FROM files WHERE id=?", (i,)).fetchone()
+        return np.frombuffer(r["vec"], dtype=np.float32) if r and r["vec"] is not None else None
+
+    def same(a: int, b: int) -> bool:
+        va, vb = vec(a), vec(b)
+        return va is None or vb is None or va.shape != vb.shape or float(va @ vb) >= COSINE_MIN
+    return same
 
 
-def groups(limit=60, focus=None):
-    _vec_cache.clear()
-    rows = db.conn().execute("SELECT id,path,size,mtime,kind,thumb,sha256,hash_key,dh FROM files WHERE status='done' AND seq_json IS NULL ORDER BY mtime DESC").fetchall()
+def groups(limit=SHOWN, focus=None):
+    """{exact, visual: [[file ids]], total_exact, total_visual}, the largest sets first. limit=None: all of them."""
+    away = leftout.sql()
+    rows = db.conn().execute("SELECT id,path,size,mtime,kind,thumb,sha256,hash_key,dh FROM files f WHERE status='done' AND seq_json IS NULL"
+                             + (f" AND NOT ({away})" if away else "") + " ORDER BY mtime DESC").fetchall()
+    _same_meaning = _meaning()
     if focus is not None:
         chosen = next((row for row in rows if row["id"] == focus), None)
         if chosen is None:
@@ -184,28 +248,19 @@ def groups(limit=60, focus=None):
     for row in rows:
         by_size[row["size"]].append(row)
     exact, exact_ids = [], set()
-    for candidates in by_size.values():
-        if len(candidates) < 2:
-            continue
-        by_hash = defaultdict(list)
-        for row in candidates:
-            try:
-                by_hash[_file_digest(row)].append(row["id"])
-            except OSError:
-                continue
-        for ids in by_hash.values():
-            if len(ids) > 1:
-                exact.append(ids)
-                exact_ids.update(ids)
-    visual = []
-    for row in rows:
-        if row["id"] in exact_ids or row["kind"] not in ("image", "video") or not row["thumb"]:
-            continue
-        try:
-            bits, ratio = _thumb_hash(row)
-            visual.append((row["id"], bits, ratio))
-        except OSError:
-            continue
+    same_size = [candidates for candidates in by_size.values() if len(candidates) > 1]
+    with ThreadPoolExecutor(_AT_ONCE, thread_name_prefix="same") as pool:
+        digests = _digests(same_size, pool)
+        for candidates in same_size:
+            by_hash = defaultdict(list)
+            for row in candidates:
+                if row["id"] in digests:
+                    by_hash[digests[row["id"]]].append(row["id"])
+            for ids in by_hash.values():
+                if len(ids) > 1:
+                    exact.append(ids)
+                    exact_ids.update(ids)
+        visual = _thumb_hashes([r for r in rows if r["id"] not in exact_ids and r["kind"] in ("image", "video") and r["thumb"]], pool)
     # Compare only similarly shaped thumbnails. A conservative 64-bit distance
     # avoids turning a shared subject into a destructive "duplicate" claim.
     parent = {item[0]: item[0] for item in visual}
@@ -236,7 +291,100 @@ def groups(limit=60, focus=None):
 
 
 def _safe_digest(path):
+    return _or_none(_digest, path)
+
+
+# ---- the last result, kept in the index ----
+_refreshing = threading.Lock()
+_measuring = threading.Lock()
+
+
+def _gen(c) -> int:
+    return int(c.execute("SELECT value FROM meta WHERE key='index_gen'").fetchone()[0])
+
+
+def _stamps(c, ids) -> dict[int, str]:
+    """What each file was when it was compared. A number alone is not enough: a new file can get the one of a file that is gone."""
+    out, ids = {}, list(ids)
+    for s in range(0, len(ids), 900):
+        part = ids[s:s + 900]
+        for r in c.execute(f"SELECT id, path, size, mtime FROM files WHERE status='done' AND id IN ({','.join('?' * len(part))})", part):
+            out[r["id"]] = f"{r['size']}:{r['mtime']}:{r['path']}"
+    return out
+
+
+def scan() -> dict:
+    """Compares the whole library (files that did not change are not read again) and keeps the result."""
+    c = db.conn()
+    gen = _gen(c)
+    found = groups(limit=None)
+    found["stamps"] = {str(i): s for i, s in _stamps(c, {i for k in ("exact", "visual") for g in found[k] for i in g}).items()}
+    c.execute("INSERT OR REPLACE INTO dup_cache(id, gen, created, result) VALUES (1, ?, ?, ?)", (gen, time.time(), json.dumps(found)))
+    c.commit()
+    return kept()
+
+
+def kept(limit: int = SHOWN) -> dict | None:
+    """The last result without the files that are gone, changed or left out since; None when nothing was compared yet.
+    Adds stale (the library changed since) and scanned (when it was made)."""
+    c = db.conn()
     try:
-        return _digest(path)
-    except OSError:
+        row = c.execute("SELECT gen, created, result FROM dup_cache WHERE id=1").fetchone()
+        found = json.loads(row["result"]) if row else {}
+    except (sqlite3.OperationalError, ValueError):
         return None
+    if "stamps" not in found:                         # none, or made by a version that did not keep them
+        return None
+    gen = _gen(c)
+    if row["gen"] != gen:
+        was = {int(i): s for i, s in found["stamps"].items()}
+        now, away = _stamps(c, was), leftout.ids()
+        good = {i for i, s in was.items() if now.get(i) == s and i not in away}
+        for k in ("exact", "visual"):
+            sets = ([i for i in g if i in good] for g in found[k])
+            found[k] = [g for g in sets if len(g) > 1]
+    size = {int(i): int(s.split(":")[0]) for i, s in found["stamps"].items()}
+
+    def spare(ids):                                   # what could be freed when the largest one stays
+        sizes = [size.get(i, 0) for i in ids]
+        return sum(sizes) - max(sizes)
+
+    for k in ("exact", "visual"):
+        found[k].sort(key=spare, reverse=True)        # where cleaning up pays most comes first
+    extra = sum(spare(g) for g in found["exact"])
+    return {"waste": extra, "exact": found["exact"][:limit], "visual": found["visual"][:limit], "total_exact": len(found["exact"]),
+            "total_visual": len(found["visual"]), "stale": row["gen"] != gen, "scanned": row["created"]}
+
+
+def measure_rest() -> None:
+    """How sharp the look-alikes further down the page are: a few at a time, and only while nobody is using the app."""
+    if not _measuring.acquire(blocking=False):
+        return
+    try:
+        c, all_of_them = db.conn(), kept(1 << 30)
+        ids = [i for g in (all_of_them or {}).get("visual", []) for i in g]
+        for s in range(0, len(ids), 24):
+            while memory.quiet_for() < 5:
+                time.sleep(2)
+            _measure_sharpness(c, ids[s:s + 24], at_once=2)
+    except Exception:
+        traceback.print_exc()
+    finally:
+        _measuring.release()
+
+
+def freshen() -> None:
+    """Brings a kept result up to date behind the scenes, once there is one: only files that are new or changed are read."""
+    if not _refreshing.acquire(blocking=False):
+        return
+    try:
+        c = db.conn()
+        row = c.execute("SELECT gen FROM dup_cache WHERE id=1").fetchone()
+        once = row is not None or c.execute("SELECT 1 FROM files WHERE dh IS NOT NULL LIMIT 1").fetchone() is not None
+        if once and (row is None or row["gen"] != _gen(c) or kept() is None):
+            describe((found := scan())["exact"], True)
+            describe(found["visual"], False)          # measures how sharp new look-alikes are, so the page does not wait for it
+    except Exception:
+        traceback.print_exc()
+    finally:
+        _refreshing.release()

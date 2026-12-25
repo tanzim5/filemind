@@ -9,9 +9,11 @@ Its tags are the words its files and folders use far more than the rest of the l
 Nothing is moved, renamed or asked. It is a view, and it follows the library by itself."""
 import difflib
 import hashlib
+import itertools
 import math
 import os
 import re
+import time
 from collections import Counter, defaultdict
 
 import numpy as np
@@ -24,6 +26,7 @@ JOIN_NEIGHBOURS = 5               # ...and most of its nearest neighbours have t
 GROUP_SIMILARITY = 0.90           # files without a folder make a project of their own when each is this close to the next
 JOIN_DAYS = 4                     # made while the project was going on, give or take
 GROUP_DAYS = 3
+DAY, HALF_LIFE, NOW_DAYS = 86400, 7, 14       # work counts half as much after a week; two weeks without any and it is not "now"
 WORD_FILES = 4                    # a word is a tag once this many files use it
 WORD_TAGS, LOOK_TAGS = 4, 3
 
@@ -55,8 +58,11 @@ _DULL = _GENERIC | set("""the and for with from this that into over under of on 
     scale pack catalog section session sessions workflow workflows research brief basic auto free contact home intermediate class
     analysis combined comparison compare label outro intro seconds second minutes live real clean desktop mobile
     win bin native pool visual visuals genid task then open opens there here while will can has have been more most very camera
-    worktree worktrees agent agents inside outside around visiting feeling pulled scenen""".split())
+    worktree worktrees agent agents inside outside around visiting feeling pulled scenen
+    claude blender unreal houdini photoshop illustrator premiere davinci resolve capcut figma nunchaku
+    invideo openart artlist elevenlabs suno krea leonardo ideogram freepik envato pexels pixabay unsplash""".split())
 # True of so many pictures that it doesn't tell one project from another.
+_ENDINGS = {"s", "es", "ed", "er", "ers", "ing", "ly", "al", "y", "ish"}
 _VAGUE = set("film still,app screen,3d render,cinematic,wide shot,close-up,actor,model,singer,table,shop,document,exterior,interior".split(","))
 _PLACES = {re.sub(r"\W", "", label[0]).lower() for label in names_mod.LABEL.values()}        # a folder called "Higgsfield" says where from
 _WORD = re.compile(r"[^\W\d_]{3,}")
@@ -131,16 +137,39 @@ def _folder_projects(rows, roots):
     for i, f in enumerate(of):
         if f:
             members[f].append(i)
-    kept = {}
+    kept, titles = {}, {}
     for f in sorted(members, key=lambda f: -len(members[f])):
         plain = re.sub(r"[\W\d_]+", "", title_of(f).lower())
         for (parent, name), first in kept.items():
-            if parent == os.path.dirname(f) and len(plain) >= 5 and _alike(plain, name):
+            spelled = parent == os.path.dirname(f) and len(plain) >= 5 and _alike(plain, name)
+            if spelled or _same_job(first, f, roots):
                 members[first] += members[f]
+                if not spelled:
+                    titles[first] = _shared(titles[first], title_of(f))
                 break
         else:
             kept[(os.path.dirname(f), plain)] = f
-    return {f: members[f] for f in kept.values() if len(members[f]) >= MIN_FILES}
+            titles[f] = title_of(f)
+    return {f: (members[f], titles[f]) for f in kept.values() if len(members[f]) >= MIN_FILES}
+
+
+def _same_job(a: str, b: str, roots) -> bool:
+    """"Logo Drafts" and "Old/Logo Selected", both inside one folder that has no name of its own ("01.02.26")."""
+    first = [title_of(f).split()[0].lower() for f in (a, b)]
+    if first[0] != first[1] or len(first[0]) < 4 or first[0] in _DULL or not first[0].isalpha():
+        return False
+    for r in roots:
+        base = r.rstrip("\\/") + os.sep
+        if a.lower().startswith(base.lower()) and b.lower().startswith(base.lower()):
+            tops = [f[len(base):].split(os.sep) for f in (a, b)]
+            return min(map(len, tops)) > 1 and tops[0][0].lower() == tops[1][0].lower() and bool(re.fullmatch(r"[\d.\-_ ]+", tops[0][0]))
+    return False
+
+
+def _shared(a: str, b: str) -> str:
+    """The words two titles begin with, or the first title when they are spelled differently from the start."""
+    both = [x for x, y in itertools.takewhile(lambda p: p[0].lower() == p[1].lower(), zip(a.split(), b.split()))]
+    return " ".join(both) or a
 
 
 def _nearest(mat, wanted, among, count):
@@ -221,7 +250,13 @@ def _word_tags(members, words, everywhere, name, folders):
                 same[0] = w
         elif len(tags) < WORD_TAGS:
             tags.append([w, set(files)])
-    return [(w, files) for w, files in tags]
+    return [(_whole(w, everywhere), files) for w, files in tags]
+
+
+def _whole(w: str, everywhere) -> str:
+    """'animation' for 'animatio': generators cut the names of their files short, often in the middle of a word."""
+    longer = [x for x in everywhere if len(w) >= 6 and x.startswith(w) and 1 <= len(x) - len(w) <= 2 and x[len(w):] not in _ENDINGS]
+    return min(longer, key=lambda x: (len(x), x)) if longer and w[-1] not in "sy" else w
 
 
 def _look_tags(members, mat, looks, have):
@@ -249,9 +284,27 @@ def _phrase(words: list[str], names: list[str]) -> str:
     return " & ".join(w.capitalize() for w in words)
 
 
-def _cover(members, mat, pictures):
-    """Up to four files that show what the project is: typical ones first, but not four times the same picture."""
+def _activity(times, looked_at, now: float) -> tuple[int, float, bool]:
+    """(days with work on it, how much of it was lately, whether that makes it something being worked on now).
+    A day counts by how long ago it was and a little by how much was made on it; a day on which a file was opened counts in full.
+    A big folder that arrived in one go and was never opened (a download, a copied code project) is not work."""
+    zone = time.localtime(now).tm_gmtoff or 0
+    made = Counter(((times + zone) // DAY).astype(int).tolist())
+    seen = {int((t + zone) // DAY) for t in looked_at}
+    today = int((now + zone) // DAY)
+    lately = sum(0.5 ** (max(0, today - d) / HALF_LIFE) * (1.0 if d in seen else 0.5 + 0.5 * min(1, made[d] / 8)) for d in made.keys() | seen)
+    at_once = len(times) >= 60 and max(made.values(), default=0) >= 0.9 * len(times) and not seen
+    recent = today - max(made.keys() | seen, default=0) <= NOW_DAYS
+    return len(made.keys() | seen), round(lately, 3), bool(recent and lately >= 0.75 and not at_once)
+
+
+def _cover(members, mat, pictures, before=()):
+    """Up to four files that show what the project is: typical ones first, but not four times the same picture. The ones it had
+    before stay while they are still in it, so the card looks the same from one day to the next."""
     pick = [i for i in members if pictures[i]][:400]
+    stay = [i for i in before if i in members and pictures[i]]
+    if len(stay) == 4:
+        return stay
     if len(pick) <= 4:
         return pick
     v = mat[pick]
@@ -265,11 +318,13 @@ def _cover(members, mat, pictures):
     return [pick[k] for k in chosen]
 
 
-def find(rows, vectors, roots, looks=None):
-    """The projects of a library, the one worked on last first.
+def find(rows, vectors, roots, looks=None, opened=None, covers=None, now=None):
+    """The projects of a library: what is being worked on now, most of all first, then the others, the last one worked on first.
 
     rows: id, path, name, kind, mtime, thumb of every file that may be shown. vectors: (ids, matrix) as the index keeps them.
-    Returns [{key, name, folder, by: 'folder'|'look', ids (newest first), cover, first, last, tags: [(tag, ids)]}]."""
+    opened: {id: when it was last opened}. covers: {key: the cover ids it had before}.
+    Returns [{key, name, folder, by: 'folder'|'look', ids (newest first), cover, first, last, days, now, tags: [(tag, ids)]}]."""
+    opened, covers, now = opened or {}, covers or {}, now or time.time()
     if not rows:
         return []
     ids, stored = vectors
@@ -287,10 +342,10 @@ def find(rows, vectors, roots, looks=None):
     folders = _folder_projects(rows, roots)
     home: list = [None] * len(rows)
     spans = {}
-    for f, members in folders.items():
+    for f, (members, _) in folders.items():
         for i in members:
             home[i] = f
-        times = np.sort(when[members])
+        times = _dated(when, members)
         spans[f] = times[len(times) // 50], times[-1 - len(times) // 50]          # a stray old file doesn't stretch it
     _join(home, mat, usable, media, when, spans)
 
@@ -298,7 +353,8 @@ def find(rows, vectors, roots, looks=None):
     for i, f in enumerate(home):
         if f:
             inside[f].append(i)
-    found = [(f, "folder", title_of(f), inside[f]) for f in folders]
+    found = [(f, "folder", title, inside[f]) for f, (_, title) in folders.items()]
+    row_of = {int(r["id"]): i for i, r in enumerate(rows)}
     found += [(None, "look", "", g) for g in _loose_groups(home, mat, usable, media, when)]
 
     parents = [os.path.dirname(r["path"]) for r in rows]
@@ -320,10 +376,21 @@ def find(rows, vectors, roots, looks=None):
             name = _phrase([t[0] for t in best], [rows[i]["name"].lower() for i in members])
             tags = [t for t in tags if t not in best]
             looks_like = [t for t in looks_like if t not in best]
-        times = np.sort(when[members])
-        out.append({"key": _key("", folder) if folder else _key("look-", str(min(int(rows[i]["id"]) for i in members))),
+        times = _dated(when, members)
+        key = _key("", folder) if folder else _key("look-", str(min(int(rows[i]["id"]) for i in members)))
+        looked_at = [t for i in members if (t := opened.get(int(rows[i]["id"])))]
+        days, lately, is_now = _activity(times, looked_at, now)
+        out.append({"key": key,
                     "name": name, "folder": folder, "by": by, "ids": [int(rows[i]["id"]) for i in members],
-                    "cover": [int(rows[i]["id"]) for i in _cover(members, mat, pictures)],
-                    "first": float(times[len(times) // 50]), "last": float(times[-1 - len(times) // 50]),
+                    "cover": [int(rows[i]["id"]) for i in _cover(members, mat, pictures, [row_of[c] for c in covers.get(key, ()) if c in row_of])],
+                    "days": days, "now": is_now, "lately": lately,
+                    "first": float(times[len(times) // 50]), "last": max([float(times[-1] if is_now else times[-1 - len(times) // 50])] + looked_at),
                     "tags": [(t, sorted(int(rows[i]["id"]) for i in files)) for t, files in tags + looks_like]})
-    return sorted(out, key=lambda p: -p["last"])
+    return sorted(out, key=lambda p: (not p["now"], -p["lately"] if p["now"] else -p["last"]))
+
+
+def _dated(when, members):
+    """The dates of these files in order. Files out of an archive can say 1980, which is no date at all."""
+    times = np.sort(when[members])
+    real = times[times > 0.9e9] if times[-1] > 0.9e9 else times
+    return real

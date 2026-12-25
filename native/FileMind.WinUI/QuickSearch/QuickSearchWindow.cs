@@ -203,7 +203,7 @@ public sealed class QuickSearchWindow : Window
         _speech.Partial += (stable, tentative) => DispatcherQueue.TryEnqueue(() =>
         {
             if (!_listening) return;
-            _box.Text = Joined([.. _said, (stable + " " + tentative).Trim()]);
+            if ((stable + " " + tentative).Trim() is { Length: > 0 } words) _box.Text = words;
             _box.SelectionStart = _box.Text.Length;
             SearchWhileSpeaking(stable);
         });
@@ -325,7 +325,7 @@ public sealed class QuickSearchWindow : Window
             // be on screen while the meaning search is still thinking, or still loading the model the first
             // time. Whatever the names found stays at the top when the meaning results arrive underneath.
             var byName = api.GetFilesAsync(new FileQuery { Kind = KindFilter, NameContains = text, Sort = "mtime" }, NameLimit, 0, cts.Token);
-            var parts = PartsOf(text);
+            string[] parts = [text];
             _takenBack.KeepTakenBack(parts);
             _takenBack.Kind = KindFilter;
             List<FileItem> names = [];
@@ -407,20 +407,10 @@ public sealed class QuickSearchWindow : Window
         }
     }
 
-    // A spoken question can come in several thoughts; the box shows them in a row, the engine gets them one by one.
+    // What was asked while listening, the newest last: each one is a search of its own, and "go back" returns to the one before.
     private readonly List<string> _said = [];
-    private string? _saying;
 
-    private static string Joined(IEnumerable<string> parts) => string.Join(", ", parts.Where(p => p.Length > 0));
-
-    private string[] PartsOf(string text)
-    {
-        if (_said.Count > 0 && text == Joined(_said)) return [.. _said];
-        if (_saying is { } s && text == Joined([.. _said, s])) return [.. _said, s];
-        return [text];
-    }
-
-    /// <summary>One finished thought: another clue for the search, or something said to File Mind ("start over").</summary>
+    /// <summary>One finished sentence: a new search, or something said to File Mind ("start over").</summary>
     private async Task TakeThoughtAsync(SpeechResult thought)
     {
         var said = thought.Text.Trim().TrimEnd('.', ' ');
@@ -430,16 +420,13 @@ public sealed class QuickSearchWindow : Window
             case "clear": _said.Clear(); _beforeVoice = ""; break;
             case "back": if (_said.Count > 0) _said.RemoveAt(_said.Count - 1); break;
             case "done" or "space": break;                 // nothing can be selected here, so there is nothing to put in a space
-            default:
-                if (_said.Count == 0 && Refines(said, thought.Understood)) _said.Add(_beforeVoice.Trim());
-                _said.Add(said);
-                break;
+            default: _said.Add(said); break;
         }
-        _saying = null; _sayingNow = null;
-        _box.Text = Joined(_said);
+        _sayingNow = null;
+        _box.Text = _said.LastOrDefault() ?? "";
         _box.SelectionStart = _box.Text.Length;
         await SearchAsync(_box.Text);
-        if (_listening && _rows.Count > 0 && _clues.Children.Count == 0) _status.Text = "Still listening. Anything else you remember?";
+        if (_listening && _rows.Count > 0 && _clues.Children.Count == 0) _status.Text = "Still listening. Say something else for a new search.";
     }
 
     private string? _sayingNow;
@@ -451,9 +438,6 @@ public sealed class QuickSearchWindow : Window
     {
         settled = settled.Trim();
         if (settled.Length < 3) return;
-        if (_said.Count == 0 && Refines(settled)) _said.Add(_beforeVoice.Trim());
-        _saying = settled;
-        settled = Joined([.. _said, settled]);
         if (settled == _lastQuery) return;
         _sayingNow = settled;
         if (_searchingLive) return;
@@ -464,11 +448,6 @@ public sealed class QuickSearchWindow : Window
         }
         finally { _searchingLive = false; }
     }
-
-    /// <summary>A spoken filter such as "just the vertical ones" refines the visible search; anything else is a new one.</summary>
-    private bool Refines(string said, Understood? understood = null) =>
-        !string.IsNullOrWhiteSpace(_beforeVoice) && (understood is { Text.Length: 0, Chips.Count: > 0 }
-            || System.Text.RegularExpressions.Regex.IsMatch(said, @"(?i)^(?:now |and |no,? )?(?:only |just |exclude |without )"));
 
     private FileItem? _previewed;
 
@@ -513,7 +492,7 @@ public sealed class QuickSearchWindow : Window
     private Action? _statusAction;
 
     /// <summary>Starts (or finishes) listening. The words appear in the box as they are spoken; every pause searches, and what comes
-    /// after it adds to the question. It ends after a few quiet seconds, on the shortcut or on "that's it".</summary>
+    /// after it is a new search. It ends after a few quiet seconds, on the shortcut or on "that's it".</summary>
     public async Task ToggleListenAsync()
     {
         if (_listening) { _speech.Stop(); return; }
@@ -521,9 +500,9 @@ public sealed class QuickSearchWindow : Window
         _beforeVoice = _box.Text;
         _mic.Background = Res("AccentFillBrush");
         Anim.Voice(_micGlow, 0);
-        _sayingNow = _saying = null; _said.Clear();
+        _sayingNow = null; _said.Clear();
         ShowClues([], []);
-        _box.Text = ""; _box.PlaceholderText = "Listening… what do you remember?";
+        _box.Text = ""; _box.PlaceholderText = "Listening… what are you looking for?";
         _status.Text = "Say it as it comes to you. Pauses are fine, Esc stops.";
         Resize(true);
         SpeechResult? result = null;
@@ -543,10 +522,9 @@ public sealed class QuickSearchWindow : Window
             _box.PlaceholderText = "Search files, or describe one…";
             _box.Focus(FocusState.Programmatic);
         }
-        _saying = null;
         if (result is not null && !_voiceCancelled && result.Text.Trim(' ', '.').Length > 0) { await TakeThoughtAsync(result); return; }
         // Nothing (more) was said: what was understood so far stays, or the question from before comes back.
-        _box.Text = _said.Count > 0 ? Joined(_said) : _beforeVoice;
+        _box.Text = _said.LastOrDefault() ?? _beforeVoice;
         _box.SelectionStart = _box.Text.Length;
         if (_voiceCancelled || _said.Count > 0) { if (_clues.Children.Count > 0 || _voiceCancelled) _status.Text = ""; return; }
         if (result is not null) { Resize(true); _status.Text = "Didn't catch that. Try again (Alt+V)."; }

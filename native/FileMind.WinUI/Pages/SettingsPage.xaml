@@ -44,7 +44,7 @@
               <Grid>
                 <StackPanel VerticalAlignment="Center">
                   <TextBlock Text="Pointer light"/>
-                  <TextBlock Text="Edges near the pointer light up" Style="{StaticResource SecondaryText}"/>
+                  <TextBlock Text="A soft light on the button under the pointer" Style="{StaticResource SecondaryText}"/>
                 </StackPanel>
                 <ToggleSwitch x:Name="HoverSwitch" HorizontalAlignment="Right" AutomationProperties.Name="Pointer light"
                               OnContent="" OffContent="" Toggled="HoverSwitch_Toggled"/>
@@ -99,8 +99,8 @@
             </Grid>
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Stack takes of the same picture"/><TextBlock Text="Nearly the same and made within minutes of each other: one tile with a number, the best on top. The number opens it." Style="{StaticResource Helper}"/></StackPanel>
-              <ToggleSwitch x:Name="StacksSwitch" AutomationProperties.Name="Stack takes of the same picture" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Stacks_Toggled"/>
+              <StackPanel Spacing="2"><TextBlock Text="Stack takes and layers"/><TextBlock Text="Takes that look nearly the same, and the render layers (EXR and other frames) of one shot: one tile with a number, the best on top. The number opens it." Style="{StaticResource Helper}"/></StackPanel>
+              <ToggleSwitch x:Name="StacksSwitch" AutomationProperties.Name="Stack takes and layers" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Stacks_Toggled"/>
             </Grid>
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -234,6 +234,7 @@
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
+            <local:LeftOutPanel/>
           </StackPanel>
         </Border>
 

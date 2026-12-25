@@ -16,6 +16,7 @@ public sealed class AudioCard : Grid
     private static readonly Windows.UI.Color Idle = Windows.UI.Color.FromArgb(170, 214, 150, 150);
     private static readonly Windows.UI.Color Hot = Windows.UI.Color.FromArgb(255, 255, 106, 40);
     private static readonly Dictionary<(int, double, long), double[]> Peaks = [];
+    private static readonly double[] Quiet = [0.06];              // not measured yet: a calm line, never an invented shape
     private static MediaPlayer? _player;
     private static AudioCard? _current;
     private static readonly DispatcherTimer Tick = new() { Interval = TimeSpan.FromMilliseconds(120) };
@@ -98,17 +99,19 @@ public sealed class AudioCard : Grid
         _meta.Text = $"{f.Ext.TrimStart('.')} · {f.SizeText}";
         _time.Text = f.DurationText;
         _name.Text = f.Name;
-        _loadedWave = Peaks.TryGetValue((f.Id, f.Mtime, f.Size), out var p);
-        Shape(p ?? Fake(f.Id));
+        var p = Known(f);
+        _loadedWave = p is not null;
+        Shape(p ?? Quiet);
         if (IsLoaded) _ = LoadWaveAsync();
         if (_current != this) { _played = 0; Paint(); Look(false); }
     }
 
-    private static double[] Fake(int id)
+    /// <summary>The waveform that came with the file list (one character a bar, 0 to z), or the one asked for earlier.</summary>
+    private static double[]? Known(FileItem f)
     {
-        var rnd = new Random(id * 7919 + 13);
-        var a = new double[N];
-        for (var i = 0; i < N; i++) a[i] = 0.25 + 0.6 * Math.Abs(Math.Sin(i * 0.55 + id)) * (0.5 + rnd.NextDouble() * 0.5);
+        if (f.Wave is not { Length: > 0 } wave) return Peaks.GetValueOrDefault((f.Id, f.Mtime, f.Size));
+        var a = new double[wave.Length];
+        for (var i = 0; i < a.Length; i++) a[i] = (wave[i] <= '9' ? wave[i] - '0' : wave[i] - 'a' + 10) / 35.0;
         return a;
     }
 

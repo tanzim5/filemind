@@ -5,9 +5,16 @@
   <Grid>
     <ScrollViewer VerticalScrollBarVisibility="Hidden">
       <StackPanel Padding="24,68,24,40" Spacing="26">
+        <StackPanel x:Name="NowBox" Spacing="8" Visibility="Collapsed">
+          <TextBlock Text="Working on now" FontWeight="SemiBold" FontSize="19"/>
+          <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" MaxWidth="640" HorizontalAlignment="Left"
+                     Text="What you made or opened files for in the last two weeks."/>
+          <local:WrapPanel x:Name="NowProjects" Spacing="20" SizeChanged="Projects_SizeChanged"/>
+        </StackPanel>
+
         <StackPanel x:Name="ProjectsBox" Spacing="8" Visibility="Collapsed">
           <Grid>
-            <TextBlock Text="Projects" FontWeight="SemiBold" FontSize="19" VerticalAlignment="Center"/>
+            <TextBlock x:Name="ProjectsTitle" Text="Projects" FontWeight="SemiBold" FontSize="19" VerticalAlignment="Center"/>
             <Button x:Name="AllProjects" HorizontalAlignment="Right" Style="{StaticResource GlassButton}" Visibility="Collapsed"/>
           </Grid>
           <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" MaxWidth="640" HorizontalAlignment="Left"

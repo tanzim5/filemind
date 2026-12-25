@@ -79,6 +79,31 @@ public sealed partial class LibraryPage
             if (page == "sources-open") { _expandedSources = true; BuildSourceChips(); FitSidebar(true); }
             if (page == "name-groups") NameGroups_Click(this, new RoutedEventArgs());
             if (page == "documents") await GoAsync(() => _q.Kind = "doc");
+            if (page == "sounds") await GoAsync(() => _q.Kind = "audio");
+            if (page == "leave-out")
+            {
+                // The menu of a tile, then the folder of that tile out and back, then a search and Library clicked again.
+                var deep = _tiles.First(t => FolderOrder.Around(Path.GetDirectoryName(t.Item.Path) ?? "", LeaveOut.Roots).Count > 1);
+                if (TileRepeater.TryGetElement(_tiles.IndexOf(deep)) is FrameworkElement on) ShowTileMenu(deep, on, new(20, 20));
+                await Task.Delay(1500);
+                var folders = LeaveOut.Item(Path.GetDirectoryName(deep.Item.Path)!) as MenuFlyoutSubItem;
+                App.Log("leave-out", null, $"menus open {VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Count}, \"{folders?.Text}\" offers {folders?.Items.Count} folders");
+                foreach (var open in VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot)) open.IsOpen = false;
+                await LeaveOut.DoAsync(FolderOrder.Around(Path.GetDirectoryName(deep.Item.Path)!, LeaveOut.Roots)[0]);
+                await Task.Delay(1500);
+                App.Log("leave-out", null, $"out: {_total} files, still there {_tiles.Contains(deep)}, notice {App.Window!.OfferOpen}");
+                App.Window!.DevAccept();
+                await Task.Delay(1200);
+                App.Log("leave-out", null, $"back: {_total} files, notice {App.Window!.OfferOpen}");
+                await DevSayAsync(["red car"]);
+                await Task.Delay(1500);
+                SetChecked(_tiles[0], true); AfterSelectionChange(); ScrollTo(900);
+                App.Log("home", null, $"searched: box '{SearchBox.Text}', {_tags.Count} words, {_sel.Count} ticked, {_tiles.Count} tiles");
+                await Task.Delay(300);
+                App.Window!.ShowPage("library");
+                await Task.Delay(1200);
+                App.Log("home", null, $"home: box '{SearchBox.Text}', {_tags.Count} words, {_sel.Count} ticked, {_total} files, at {TileScroll.VerticalOffset}");
+            }
             if (page == "history") await HistoryAsync();
             if (page == "workspace") Workspace_Click(ToolsBtn, new RoutedEventArgs());
             if (page == "compare") await CompareAsync(_tiles.Where(t => t.Item.Kind == "image").Take(2).Select(t => t.Item).ToList());
@@ -395,7 +420,7 @@ public sealed partial class LibraryPage
                     recent.Clear();
                     _recentFiles.Clear();
                     _recentQueries.Clear();
-                    Settings.FolderVisits.Clear();
+                    Settings.FolderVisits.Clear(); Settings.FolderSeen.Clear();
                     FlushHistory(null, EventArgs.Empty);
                     Refresh();
                 }));

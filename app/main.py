@@ -24,13 +24,14 @@ from fastapi.routing import APIRoute
 from . import colors as colors_mod
 from . import names as names_mod
 from . import commit as commit_mod
-from . import db, embedder, extract, hide, indexer, keywords, media_meta, memory, named, prompts
+from . import db, embedder, extract, hide, indexer, keywords, leftout, media_meta, memory, named, prompts
 from . import understand as understand_mod
 from . import workspace
 from . import recycle
 from . import stacks as stacks_mod
 from . import undo as undo_mod
-from . import voice_stream
+from . import folders as folders_mod
+from . import tiny, voice_stream, waves
 from . import suggest as suggest_mod
 from . import tags as tags_mod
 from . import fetch as fetch_mod
@@ -122,6 +123,8 @@ def _settle():
         indexer.backfill_thumb_sizes()
         _backfill_parents(c)
         media_meta.backfill()
+        waves.backfill()
+        tiny.backfill()
         stacks_mod.refresh(wait=lambda: time.sleep(0.05))
         keywords.kick()
         prompts.backfill(wait=lambda: time.sleep(0.3 if indexer.state["running"] else 0.08))
@@ -137,6 +140,8 @@ def _settle():
             time.sleep(5)
         if not discover_mod.has_projects():
             discover_mod.request_groups()
+        else:
+            indexer.freshen_pages()
     except Exception:
         import traceback; traceback.print_exc()
 
@@ -188,6 +193,8 @@ def _file_dict(r, score=None):
     d.update({key: r[key] for key in ("width", "height", "duration", "fps", "codec") if key in r.keys()})
     d["tags"] = _file_tags().get(r["id"], [])
     d["label"] = _file_labels().get(r["id"])
+    if r["kind"] == "audio" and "wave" in r.keys():
+        d["wave"] = waves.shown(r)
     if "seq_json" in r.keys() and r["seq_json"] and (info := sequences_mod.load(r["seq_json"])):
         d["seq"] = sequences_mod.brief(info, r["fps"] if "fps" in r.keys() else None)
         d["duration"] = sequences_mod.span(info) / d["seq"]["fps"]
@@ -252,7 +259,7 @@ def directories():
     """One card per actual parent directory. No filesystem walk or vector reads."""
     where = hide.sql() or "1"
     gen = _library_generation()
-    return _cached_directories(gen, where) if gen else _scan_directories(where)
+    return folders_mod.cards(gen, where, lambda: _cached_directories(gen, where) if gen else _scan_directories(where))
 
 
 def _library_generation():
@@ -303,27 +310,29 @@ def _scan_directories(where):
         path = os.path.dirname(row["path"])
         key = os.path.normcase(path)
         if key not in groups:
-            groups[key] = {"path": path, "files": 0, "covers": []}
+            groups[key] = {"path": path, "files": 0, "covers": [], "_when": []}
         group = groups[key]
         group["files"] += 1
         group["latest"] = max(group.get("latest", 0), row["mtime"] or 0)
+        group["_when"].append(row["mtime"] or 0)
         if row["thumb"]:
             covers = group["covers"]
-            covers.append((row["mtime"] or 0, row["id"]))
+            covers.append((row["mtime"] or 0, row["id"], row["thumb"]))
             covers.sort(reverse=True)
             del covers[3:]
     for group in groups.values():
-        group["covers"] = [fid for _, fid in group["covers"]]
+        group["thumbs"] = [thumb for _, _, thumb in group["covers"]]
+        group["covers"] = [fid for _, fid, _ in group["covers"]]
     return sorted(groups.values(), key=lambda g: (-g["files"], g["path"].casefold()))
 
 
 @app.get("/api/roots")
 def roots():
     c = db.conn()
-    out = []
+    out, away = [], leftout.sql()
     for r in c.execute("SELECT * FROM roots ORDER BY id"):
         s = c.execute("SELECT COUNT(*) n, SUM(status='done') d, SUM(status='error') e "
-                      "FROM files WHERE root_id=?", (r["id"],)).fetchone()
+                      f"FROM files f WHERE root_id=?{f' AND NOT ({away})' if away else ''}", (r["id"],)).fetchone()
         done, bad = s["d"] or 0, s["e"] or 0
         out.append({"id": r["id"], "path": r["path"], "files": (s["n"] or 0) - bad,   # unreadable files are hidden
                     "indexed": done, "errors": bad})
@@ -695,6 +704,31 @@ def get_prefs():
     return hide.overview()
 
 
+@app.get("/api/leftout")
+def folders_left_out():
+    """The folders that are kept out of the library, the ones inside them that stay in, and folders that look like a program's own."""
+    return leftout.overview()
+
+
+@app.post("/api/leftout")
+def leave_out(body: dict = Body(...)):
+    """{path, out: true|false|null}: leave a folder out, keep one inside it in, or forget what was said about it.
+    Files on disk are never touched, and what is known about them stays, so bringing a folder back is instant."""
+    path = os.path.abspath(str(body.get("path") or ""))
+    c = db.conn()
+    roots_ = {r["id"]: r["path"] for r in c.execute("SELECT id, path FROM roots")}
+    inside = next(((i, r) for i, r in roots_.items() if leftout.norm(path).startswith(os.path.join(leftout.norm(r), ""))), None)
+    out = body.get("out")
+    if inside is None and out is not None:
+        raise HTTPException(400, "Pick a folder inside one of your library folders.")
+    leftout.set_rule(path, None if out is None else bool(out))
+    if not out and inside is not None and os.path.isdir(inside[1]):        # what was added to it in the meantime is read now
+        indexer.start(*inside)
+    else:
+        indexer.freshen_soon()
+    return leftout.overview()
+
+
 @app.post("/api/prefs")
 def set_prefs(body: dict = Body(...)):
     """{min_side, min_side_mode: 'short'|'long', textures, types: [ext], show_hidden}: display preferences the library views respect.
@@ -1024,9 +1058,9 @@ def ideas(n: int = 30):
 def _idea_kinds(items):
     """Each idea carries its best matches as {id, kind} so the chip can show little thumbnails."""
     ids = {i for x in items for i in x["top"]}
-    kinds = {r["id"]: r["kind"] for r in db.conn().execute(
-        f"SELECT id, kind FROM files WHERE id IN ({','.join(map(str, ids)) or '0'})")}
-    return [{**x, "top": [{"id": i, "kind": kinds.get(i, "image")} for i in x["top"]]} for x in items]
+    known = {r["id"]: r for r in db.conn().execute(
+        f"SELECT id, kind, thumb FROM files WHERE id IN ({','.join(map(str, ids)) or '0'})")}
+    return [{**x, "top": [{"id": i, "kind": known[i]["kind"], "thumb": known[i]["thumb"]} for i in x["top"] if i in known]} for x in items]
 
 
 @app.get("/api/moods")
@@ -1675,37 +1709,32 @@ def stats():
 
 
 @app.get("/api/duplicates")
-def duplicate_candidates(focus: int | None = None, rescan: bool = False, cached_only: bool = False):
-    """The last scan is kept in the index: opening the page costs nothing. rescan=true (or a library that changed
-    since) recomputes, and files that have not changed reuse their stored fingerprints."""
-    c = db.conn()
-    gen = int(c.execute("SELECT value FROM meta WHERE key='index_gen'").fetchone()[0])
-    cached = None if focus is not None else c.execute("SELECT gen, created, result FROM dup_cache WHERE id=1").fetchone()
-    if cached and not rescan:
-        out = _dup_payload(json.loads(cached["result"]))
-        out.update(stale=cached["gen"] != gen, scanned=cached["created"], cached=True)
-        return out
+def duplicate_candidates(focus: int | None = None, rescan: bool = False, cached_only: bool = False, every: bool = False):
+    """The last scan is kept in the index: opening the page costs nothing. When the library changed since, files that are gone or
+    changed are left out of it and the new ones are compared behind the scenes, for the next time the page opens.
+    every: all the sets instead of the first ones."""
+    if focus is not None:
+        return _dup_payload(duplicates_mod.groups(focus=focus)) | {"stale": False, "scanned": time.time(), "cached": False}
+    if not rescan and (kept := duplicates_mod.kept(1 << 30 if every else duplicates_mod.SHOWN)):
+        if kept["stale"] and not indexer.state["running"]:
+            threading.Thread(target=duplicates_mod.freshen, daemon=True).start()
+        if every:
+            threading.Thread(target=duplicates_mod.measure_rest, daemon=True).start()
+        return _dup_payload(kept, measure=not every) | {"stale": kept["stale"], "scanned": kept["scanned"], "waste": kept["waste"], "cached": True}
     if cached_only:
-        return {"exact": [], "visual": [], "total_exact": 0, "total_visual": 0, "stale": False, "scanned": 0, "cached": True}
-    result = duplicates_mod.groups(focus=focus)
-    if focus is None:
-        c.execute("INSERT OR REPLACE INTO dup_cache(id, gen, created, result) VALUES (1, ?, ?, ?)",
-                  (gen, time.time(), json.dumps(result)))
-        c.commit()
-    out = _dup_payload(result)
-    out.update(stale=False, scanned=time.time(), cached=False)
-    return out
+        return {"exact": [], "visual": [], "total_exact": 0, "total_visual": 0, "stale": False, "scanned": 0, "waste": 0, "cached": True}
+    found = duplicates_mod.scan()
+    return _dup_payload(found) | {"stale": False, "scanned": found["scanned"], "waste": found["waste"], "cached": False}
 
 
-def _dup_payload(result):
+def _dup_payload(result, measure=True):
     ids = {fid for category in ("exact", "visual") for group in result[category] for fid in group}
     c = db.conn()
-    rows = {r["id"]: _file_dict(r) for r in c.execute(
-        f"SELECT * FROM files WHERE id IN ({','.join('?' for _ in ids) or 'NULL'})", tuple(ids))}
+    rows = {r["id"]: _file_dict(r) for r in c.execute("SELECT * FROM files WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(list(ids)),))}
     return {"exact": [[rows[fid] for fid in group if fid in rows] for group in result["exact"]],
             "visual": [[rows[fid] for fid in group if fid in rows] for group in result["visual"]],
             "exact_info": duplicates_mod.describe(result["exact"], True),
-            "visual_info": duplicates_mod.describe(result["visual"], False),
+            "visual_info": duplicates_mod.describe(result["visual"], False, measure),
             "total_exact": result["total_exact"], "total_visual": result["total_visual"]}
 
 
@@ -1887,16 +1916,12 @@ def transcript_start(fid: int):
 @app.get("/api/wave/{fid}")
 def wave(fid: int):
     """Real waveform peaks (48 bars, 0..1) and duration for an audio file; cached on disk."""
-    import json
     r = db.conn().execute("SELECT path, size, mtime FROM files WHERE id=?", (fid,)).fetchone()
     if not r or not os.path.exists(r["path"]):
         raise HTTPException(404)
-    cache_dir = db.DATA_DIR / "waves"
-    cache_dir.mkdir(exist_ok=True)
-    cf = cache_dir / f"{fid}_{r['size']}_{int(r['mtime'])}_v2.json"
-    if cf.exists():
-        return json.loads(cf.read_text())
-    N = 48
+    if (kept := waves.read(fid, r["size"], r["mtime"])) is not None:
+        return kept
+    N = waves.BARS
     peaks, dur = [0.3] * N, 0.0
     try:
         p = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", r["path"]],
@@ -1915,7 +1940,7 @@ def wave(fid: int):
     except Exception as e:
         print(f"File Mind: no waveform for file {fid}: {e}", flush=True)
     out = {"peaks": peaks, "duration": dur}
-    cf.write_text(json.dumps(out))
+    waves.keep(fid, r["size"], r["mtime"], out)
     return out
 
 
@@ -2075,8 +2100,6 @@ def _bin_with_undo(c, paths: dict[int, list[str]], began: float, group: str | No
                     as_now[i] = i
             for table in saved:
                 undo_mod.put(c, table, as_now)
-            for table in ("dup_cache", "discover_cache"):
-                c.execute(f"DELETE FROM {table}")
             c.commit()
             _forget_metadata()
             indexer.invalidate()

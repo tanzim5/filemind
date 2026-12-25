@@ -37,7 +37,7 @@ The features below describe the Windows app. See the [Mac preview guide](https:/
 - **Search in plain language.** Stack several searches as tags to narrow down.
 - **Search by voice.** Press the microphone and speak. A Whisper model on this PC turns your voice into text (it downloads once) and stops listening when you pause. Settings can switch to Windows speech recognition instead.
 - **Search with a reference.** Open any image, video or audio file and choose *Search with this file*, optionally adding words.
-- **Search from memory.** Press Enter after each clue. Dates and colours normally lift likely matches, while “only red photos” and manually chosen filters narrow the results. Remove a clue to broaden the search.
+- **Search from memory.** Type or say everything you remember in one go. Dates and colours normally lift likely matches, while “only red photos” and manually chosen filters narrow the results. Every search is a new one; Back returns to the last.
 - **Find by details.** "4K videos of motorcycles", "vertical clips under 30 seconds", "images larger than 20 MB": media details become exact filters, the rest searches by meaning.
 - **Search the way you remember.** "That red picture from about 2 weeks ago", "a pdf about taxes from around March", "something with a dog, last summer, probably on my desktop": vague times, colours beside other words and folder places rank matching files first instead of hiding the rest.
 - **Find moments.** Search inside videos and sounds and open the result at the matching time.
@@ -52,7 +52,7 @@ The features below describe the Windows app. See the [Mac preview guide](https:/
 - **Discover > Spaces.** Group files into collections. *Live* spaces keep matching files added later; *snapshots* stay fixed. **Auto-group** suggests named collections for you to review.
 - **Discover > People.** Pick a few pictures of someone and give them a name; File Mind offers more that look alike and you say yes or no. It compares whole pictures and does not recognise faces, so it is a helper, not automatic sorting.
 - **Review duplicates**: byte-identical copies and visually similar matches. The last scan is remembered, so the page opens instantly; Scan again only re-reads files that changed. Nothing is deleted for you.
-- **Image sequences as one clip.** A folder of numbered frames (`render_0001.png`… PNG, JPG, TIFF, EXR, DPX, TGA) shows as one item with its frame count, searchable by a few sample frames and playable as a video with a speed menu. Delete, copy and move act on every frame.
+- **Image sequences as one clip.** A folder of numbered frames (`render_0001.png`… PNG, JPG, TIFF, EXR, DPX, TGA) shows as one item with its frame count, searchable by a few sample frames and playable as a video with a speed menu. Delete, copy and move act on every frame. The render layers of one shot (diffuse, shadow, depth…) stack into a single tile.
 - **Hide small pictures.** Settings > Library can leave out anything under 256 to 1080 px. Nothing is deleted.
 - **See where your data is.** Settings > Storage lists everything File Mind keeps (index, previews, models, engine, logs), what it is for, how big it is, and lets you clear the safe parts.
 - **Updates.** Installed builds can check GitHub every 12 hours. Turn checks off in Settings. MSI and portable installations use their respective verified downloads. Store-managed WindowsApps copies leave updates to Microsoft Store.
@@ -91,9 +91,10 @@ Open **…** next to search or press **Ctrl+J** in the Library.
 
 - Collect a selection in the **Tray**, then drag the originals together. Select two photos or videos for **Compare**. Zoom is linked. Videos can start together muted, with no frame-sync guarantee.
 - **History** (the clock inside the Library search bar) lists your last 20 searches and 20 opened files on this device. Pin a phrase to keep it when clearing history. Clearing also resets folder open counts.
-- **Folders** puts pinned locations first. Prominent prioritizes frequently used collections of at least five files and moves caches and support directories down. The gallery filters by name or path and sorts by file count, name, most recently modified file or opens in File Mind. Pinned folders stay first. Right-click a card to pin it. **Discover** previews your spaces above visual themes.
+- **Folders** puts pinned locations first, then the ones you are working in: files made or changed over several days, or opened lately. Folders that came with a program go to the end. The gallery filters by name or path and sorts by file count, name, most recently modified file or opens in File Mind. Pinned folders stay first. Right-click a card to pin it. **Discover** previews your spaces above visual themes.
 - **Search transcripts** looks through existing audio transcripts and opens matching timestamps. Transcribe an audio file first.
 - **Version stacks** uses filename endings like v2, rev3 and final within a folder. **Suggested projects** looks for mixed media and related production subfolders. Both leave files in place.
+- **Leave a folder out.** Right-click a folder card or a file and choose *Leave a folder out*, for example a plugin folder with thousands of icons. Nothing on disk changes. Settings > Folders lists what is left out, brings it back, and can keep one folder inside it.
 - **Indexing and exclusions** lets you skip folder names on subsequent scans and pause embedding batches during high CPU use. Already indexed items remain searchable.
 
 Press **Space** to preview a selected or hovered file and again to return. Hover across a video to sample up to 12 positions. In Settings, choose Full Dark, AMOLED or Pure White, or enable Glass in any theme. Changing themes preserves your Glass preference. The thumbnail budget estimates cached image memory. Visible media, model weights and other process memory are separate.
@@ -134,7 +135,7 @@ Python and FFmpeg are bundled. Initial setup downloads the model and runtime. Lo
 2. The builds are unsigned. Compare the download with its published SHA-256 before running it. See [verification and updates](docs/RELEASE-0.98.md).
 3. While it reads your files, the banner shows what it runs on (for example *on NVIDIA GeForce RTX 3060 (CUDA)* or *on CPU*). To watch the card work, open Task Manager → Performance → your NVIDIA GPU and switch a graph from *3D* to *Cuda*.
 
-**Requirements:** Windows 10/11 (64-bit), about 8 GB RAM. No graphics card needed. Searching is instant; reading a new library is a one-time job of a few seconds per photo (more for videos), you can keep using the app meanwhile, and it resumes where it left off.
+**Requirements:** Windows 10/11 (64-bit), 8 GB RAM; 16 GB is comfortable next to other heavy apps. No graphics card needed. File Mind itself uses about 2.5 GB with an NVIDIA card (plus 1.6 GB on the card) and about 4.5 GB without one while it reads new files. Searching is instant; reading a new library is a one-time job of a few seconds per photo (more for videos), you can keep using the app meanwhile, and it resumes where it left off.
 
 **Uninstall:** Quit File Mind. For the MSI, use Windows Settings → Apps. For a portable copy, remove the extracted application folder after saving any personal files there.
 

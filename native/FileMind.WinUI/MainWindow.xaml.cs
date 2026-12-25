@@ -14,11 +14,13 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        Shell.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(TrackGuides), true);
-        Shell.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, _) => { _edges.Clear(); _guides?.Pause(); }), true);
+        _light = new Pages.PointerLight(Shell, ChromeGuides);
+        Shell.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(TrackPointer), true);
+        Shell.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, _) => { _edges.Clear(); _light.Hide(); _guides?.Pause(); }), true);
         Shell.LayoutUpdated += (_, _) => { if (_edges.Count > 0) _edges.Clear(); };
         Shell.PointerExited += (_, _) => HideGuides();
         Shell.PointerCanceled += (_, _) => HideGuides();
+        Shell.PointerCaptureLost += (_, _) => HideGuides();
         Activated += (_, args) => { if (args.WindowActivationState == WindowActivationState.Deactivated) { HideGuides(); AutoScroll?.Stop(); } };
         AutoScroll = Pages.AutoScroll.Attach(Root);
         _undoTimer.Tick += (_, _) => { _undoTimer.Stop(); UndoTray.IsOpen = false; };
@@ -205,6 +207,7 @@ public sealed partial class MainWindow : Window
             byte a(double v) => (byte)(Math.Clamp(v, 0.05, 1) * 255);
             ThemeEngine.Apply(st, Root);
             HideGuides();
+            _light.Recolour();
             RailCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.RailOpacity(st)), p.Rail.R, p.Rail.G, p.Rail.B));
             PanelCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.PanelOpacity(st)), p.Panel.R, p.Panel.G, p.Panel.B));
         }
@@ -221,27 +224,30 @@ public sealed partial class MainWindow : Window
         return _glass;
     }
 
-    // ---- The light around the pointer: the gallery lights its own tiles (its lines pass under the toolbar), this lights everything around it ----
-    private Pages.Guides? _guides;
+    // ---- What the pointer does: a light inside the control it is on, or guide lines around everything near it ----
+    private readonly Pages.PointerLight _light;
+    private Pages.Guides? _guides;                  // the gallery has its own: its lines pass under the toolbar
 
-    private void TrackGuides(object sender, PointerRoutedEventArgs e)
+    private void TrackPointer(object sender, PointerRoutedEventArgs e)
     {
-        if (AppRuntime.Current.Settings is { PointerGuides: false, GlassHover: false } || e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch) return;
-        GuidesAt(e.GetCurrentPoint(Shell).Position);
+        var st = AppRuntime.Current.Settings;
+        if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch) return;
+        if (st.PointerGuides) GuidesAt(e.GetCurrentPoint(Shell).Position);
+        else if (st.GlassHover) _light.Track(e);
     }
 
     private void GuidesAt(Windows.Foundation.Point at)
     {
         _guides ??= new Pages.Guides(ChromeGuides, FindEdges);
         // No lines across a picture being looked at: there only the edges of the buttons and cards light up.
-        _guides.Plain = !AppRuntime.Current.Settings.PointerGuides || ContentFrame.Content is Pages.ViewerPage && SettingsScrim.Visibility != Visibility.Visible;
+        _guides.Plain = ContentFrame.Content is Pages.ViewerPage && SettingsScrim.Visibility != Visibility.Visible;
         _guides.Move(at);
         if (ContentFrame.Content is not Pages.LibraryPage lib) return;
         if (SettingsScrim.Visibility == Visibility.Visible) lib.HideGuides();
         else lib.TrackGuides(Shell.TransformToVisual(lib.GuideLayer).TransformPoint(at));
     }
 
-    public void HideGuides() { _edges.Clear(); _guides?.Hide(); Pages.LibraryPage.Current?.HideGuides(); }
+    public void HideGuides() { _edges.Clear(); _light.Hide(); _guides?.Hide(); Pages.LibraryPage.Current?.HideGuides(); }
 
     /// <summary>Buttons, fields and cards near the pointer. Where they are is only looked up again after something has moved.</summary>
     private void FindEdges(Windows.Foundation.Rect area, List<Pages.GuideBox> into)
@@ -292,11 +298,20 @@ public sealed partial class MainWindow : Window
     /// <summary>Development aid: glides the light to a place in the window, as a pointer would.</summary>
     private async Task DevGuidesAsync()
     {
-        if (Environment.GetEnvironmentVariable("FILEMIND_DEV_LIGHT") is { Length: > 0 }) (AppRuntime.Current.Settings.PointerGuides, AppRuntime.Current.Settings.GlassHover) = (false, true);
-        else AppRuntime.Current.Settings.PointerGuides = true;
+        var plain = Environment.GetEnvironmentVariable("FILEMIND_DEV_LIGHT") is { Length: > 0 };
+        (AppRuntime.Current.Settings.PointerGuides, AppRuntime.Current.Settings.GlassHover) = (!plain, plain);
         var parts = (Environment.GetEnvironmentVariable("FILEMIND_DEV_AT") ?? "760,400").Split(',');
         var to = new Windows.Foundation.Point(double.Parse(parts[0]), double.Parse(parts[1]));
         await Task.Delay(4000);
+        if (plain)
+        {
+            if (Environment.GetEnvironmentVariable("FILEMIND_DEV_THEN") is { Length: > 0 } go) { Select(go); await Task.Delay(1500); }
+            var spent = System.Diagnostics.Stopwatch.StartNew();
+            var on = VisualTreeHelper.FindElementsInHostCoordinates(to, Shell).Select(x => _light.Lightable(x)).FirstOrDefault(x => x is not null);
+            if (on is not null) _light.At(on, Shell.TransformToVisual(on).TransformPoint(to));
+            App.Log("light", null, $"{on?.GetType().Name} {on?.ActualWidth:0}x{on?.ActualHeight:0}, {spent.Elapsed.TotalMilliseconds:0.0} ms");
+            return;
+        }
         for (var n = 0; n < 12; n++)
         {
             var spent = new System.Diagnostics.Stopwatch();
@@ -325,6 +340,7 @@ public sealed partial class MainWindow : Window
             ThemeEngine.Apply(st, Root);
             _contrast = ThemeEngine.HighContrast;
             HideGuides();
+            _light.Recolour();
             Pages.LibraryPage.Current?.ApplySurface();
             (ContentFrame.Content as Pages.ViewerPage)?.ApplySurface();
             App.Launcher?.ApplyTheme();
@@ -399,7 +415,7 @@ public sealed partial class MainWindow : Window
         {
             if (FocusManager.GetFocusedElement(Root.XamlRoot) is TextBox or RichEditBox or PasswordBox) return;      // there it takes back typing
             e.Handled = true;
-            _ = UndoAsync(null);
+            if (UndoButton.Content is not "Undo" || !TakeOffer()) _ = UndoAsync(null);      // the notice in the corner is about the latest thing
         };
         Root.KeyboardAccelerators.Add(undo);
         void Nav(Windows.System.VirtualKey key, Func<Task> go)
@@ -474,6 +490,7 @@ public sealed partial class MainWindow : Window
             var rt = AppRuntime.Current;
             var visits = rt.Settings.FolderVisits;
             visits[path] = visits.GetValueOrDefault(path) + 1;
+            rt.Settings.FolderSeen[path] = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             try { rt.Settings.Save(rt.Paths); } catch (Exception ex) { App.Log("folder-history", ex, path); }
         }
         Go(new Place("library", state));
@@ -713,7 +730,17 @@ public sealed partial class MainWindow : Window
 
     internal Task DevUndoAsync() => UndoAsync(null);
     /// <summary>Screenshot helper: presses the button in the corner.</summary>
-    internal void DevAccept() { if (UndoTray.IsOpen) _offered?.Invoke(); }
+    internal void DevAccept() => TakeOffer();
+    internal bool OfferOpen => UndoTray.IsOpen;
+
+    /// <summary>Does what the notice in the corner offers, and puts the notice away.</summary>
+    private bool TakeOffer()
+    {
+        if (!UndoTray.IsOpen || UndoButton.Visibility != Visibility.Visible || _offered is not { } act) return false;
+        UndoTray.IsOpen = false;
+        act();
+        return true;
+    }
 
     /// <summary>A line in the corner with one thing that can be done about it.</summary>
     public void Offer(string text, string button, Action act) => Say(text, button, act);
@@ -741,7 +768,7 @@ public sealed partial class MainWindow : Window
 
     private void Undo_PointerEntered(object sender, PointerRoutedEventArgs e) => _undoTimer.Stop();
     private void Undo_PointerExited(object sender, PointerRoutedEventArgs e) => _undoTimer.Start();
-    private void Undo_Click(object sender, RoutedEventArgs e) => _offered?.Invoke();
+    private void Undo_Click(object sender, RoutedEventArgs e) => TakeOffer();
 
     /// <summary>Takes back the latest thing that was done to files, or this one, and lets the page on screen show it.</summary>
     private async Task UndoAsync(int? id)
@@ -942,18 +969,18 @@ public sealed partial class MainWindow : Window
         var glyphs = new Dictionary<string, string> { ["library"] = "", ["discover"] = "", ["folders"] = "", ["duplicates"] = "" };
         foreach (var (key, label) in Destinations)
         {
-            var row = new Grid { ColumnSpacing = 10, Margin = new Thickness(-10, 0, 0, 0) };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
+            var row = new Grid { ColumnSpacing = 11, Margin = new Thickness(-9, 0, 0, 0) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.Children.Add(new TextBlock { Text = label, FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new TextBlock { Text = label, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center });
             var count = new TextBlock { Text = "", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)Application.Current.Resources["GlassTextTertiaryBrush"] };
             Grid.SetColumn((TextBlock)row.Children[0], 1);
             Grid.SetColumn(count, 2); row.Children.Add(count);
             _counts[key] = count;
-            var icon = new FontIcon { Glyph = glyphs[key], FontSize = 14, Foreground = (Brush)Application.Current.Resources["AccentBrush"] };
+            var icon = new FontIcon { Glyph = glyphs[key], FontSize = 15.5, Foreground = (Brush)Application.Current.Resources["AccentBrush"] };
             row.Children.Add(icon);
-            var item = new NavigationViewItem { Tag = key, Content = row, MinHeight = 32, Height = 32, Padding = new Thickness(4, 0, 8, 0) };
+            var item = new NavigationViewItem { Tag = key, Content = row, MinHeight = 38, Height = 38, Padding = new Thickness(4, 0, 8, 0), CornerRadius = new CornerRadius(9) };
             if (key == "folders")
             {
                 ToolTipService.SetToolTip(item, "Right-click for pinned folders");
@@ -1045,7 +1072,7 @@ public sealed partial class MainWindow : Window
                 t.Tick += (_, _) => { t.Stop(); Pages.LibraryPage.Current?.ToggleVoice(); };
                 t.Start();
             }
-            else if (!_devPageDone && dev is "selection-bar" or "sources-open" or "name-groups" or "documents" or "history" or "workspace" or "compare" or "versions" or "transcripts" or "tray" or "index-options")
+            else if (!_devPageDone && dev is "selection-bar" or "sources-open" or "name-groups" or "documents" or "sounds" or "leave-out" or "history" or "workspace" or "compare" or "versions" or "transcripts" or "tray" or "index-options")
             {
                 _devPageDone = true;
                 _ = Pages.LibraryPage.Current?.DevWorkspaceAsync(dev);
@@ -1117,7 +1144,7 @@ public sealed partial class MainWindow : Window
                 // Screenshot helper: opens the Settings panel, or shows the first-run screen over the Library.
                 _devPageDone = true;
                 var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(9) };
-                t.Tick += (_, _) => { t.Stop(); if (dev == "settings") OpenSettings(); else Pages.LibraryPage.Current?.DevFirstRun(); };
+                t.Tick += (_, _) => { t.Stop(); if (dev == "settings") OpenSettings(Environment.GetEnvironmentVariable("FILEMIND_DEV_THEN")); else Pages.LibraryPage.Current?.DevFirstRun(); };
                 t.Start();
             }
             else if (!_devPageDone && dev == "library-say")
@@ -1307,9 +1334,10 @@ public sealed partial class MainWindow : Window
     private void SettingsPanel_Tapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e) => e.Handled = true;
     private void SettingsScrim_Tapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e) => CloseSettings();
 
-    private void OpenSettings()
+    /// <summary>Opens Settings, at one of its sections if one is named.</summary>
+    internal void OpenSettings(string? section = null)
     {
-        SettingsFrame.Navigate(typeof(Pages.SettingsPage));
+        SettingsFrame.Navigate(typeof(Pages.SettingsPage), section);
         SettingsScrim.Visibility = Visibility.Visible;
         SettingsRail.IsChecked = true;
         SyncNav();

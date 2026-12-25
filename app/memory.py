@@ -2,7 +2,8 @@
 
 Starting PyTorch and loading the model touches about 1.9 GB that is never looked at again. Windows keeps all of it
 assigned to the engine until something else runs short. Letting go of it once leaves well under 100 MB in use; pages
-that are needed after all come straight back, so the next search is about 40 ms slower, once."""
+that are needed after all come straight back, but the first click after a pause then waits for them. So it only happens on a
+PC that is short of memory: with plenty free there is nothing to gain and the app just feels slower."""
 import gc
 import os
 import threading
@@ -16,10 +17,32 @@ _watching = False
 _last_used = 0.0
 
 
-def trim() -> bool:
-    gc.collect()
+def free() -> tuple[int, int]:
+    """(bytes of memory that are free, bytes there are), or (0, 0) when Windows does not say."""
     if os.name != "nt":
+        return 0, 0
+    import ctypes
+
+    class Status(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [(n, ctypes.c_ulonglong) for n in ("all", "free", "a", "b", "c", "d", "e")]
+    s = Status(size=ctypes.sizeof(Status))
+    return (s.free, s.all) if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)) else (0, 0)
+
+
+def short() -> bool:
+    left, every = free()
+    return left < max(4 * 1024 ** 3, every // 5)
+
+
+def quiet_for() -> float:
+    """Seconds since the app last asked for something."""
+    return time.monotonic() - _last_used
+
+
+def trim() -> bool:
+    if os.name != "nt" or not short():
         return False
+    gc.collect()
     try:
         import ctypes
         k = ctypes.WinDLL("kernel32")

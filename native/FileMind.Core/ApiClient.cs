@@ -142,6 +142,9 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
     /// <summary>Tags written into JPEG and PNG files, for other programs to find.</summary>
     public Task<TagsInFiles> GetTagsInFilesAsync(CancellationToken ct = default) => GetAsync<TagsInFiles>("/api/tags/in-files", ct);
     public Task<TagsInFiles> SetTagsInFilesAsync(bool on, CancellationToken ct = default) => PostAsync<TagsInFiles>("/api/tags/in-files", new { on }, ct);
+    public Task<LeftOut> GetLeftOutAsync(CancellationToken ct = default) => GetAsync<LeftOut>("/api/leftout", ct);
+    /// <summary>Leave a folder out (true), keep one inside a left-out folder in (false), or forget what was said about it (null). Nothing on disk changes.</summary>
+    public Task<LeftOut> LeaveOutAsync(string path, bool? leave, CancellationToken ct = default) => PostAsync<LeftOut>("/api/leftout", new Dictionary<string, object?> { ["path"] = path, ["out"] = leave }, ct);
     public Task<HideRules> GetHideRulesAsync(CancellationToken ct = default) => GetAsync<HideRules>("/api/prefs", ct);
     /// <summary>Changes what the gallery hides. Only what is given changes; nothing is ever deleted.</summary>
     public Task SetHideRulesAsync(bool? textures = null, IEnumerable<string>? types = null, bool? showHidden = null, CancellationToken ct = default)
@@ -224,8 +227,12 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
     }
     public Task<DiscoverResponse> GetDiscoverAsync(CancellationToken ct = default) => GetAsync<DiscoverResponse>("/api/discover", ct);
     /// <summary>The last duplicate scan (instant). <paramref name="rescan"/> compares the library again.</summary>
-    public Task<DuplicatesResponse> GetDuplicatesAsync(bool rescan = false, bool cachedOnly = false, CancellationToken ct = default) =>
-        GetAsync<DuplicatesResponse>(rescan ? "/api/duplicates?rescan=true" : cachedOnly ? "/api/duplicates?cached_only=true" : "/api/duplicates", ct);
+    /// <param name="every">All the sets instead of the first ones; read away from the window's thread, it is a lot of text.</param>
+    public Task<DuplicatesResponse> GetDuplicatesAsync(bool rescan = false, bool cachedOnly = false, bool every = false, CancellationToken ct = default)
+    {
+        var url = "/api/duplicates?" + (rescan ? "rescan=true" : cachedOnly ? "cached_only=true" : "") + (every ? "&every=true" : "");
+        return every ? Task.Run(() => GetAsync<DuplicatesResponse>(url, ct), ct) : GetAsync<DuplicatesResponse>(url, ct);
+    }
 
     /// <summary>Returns its number. person: the pictures of someone.</summary>
     public async Task<int> CreateProjectAsync(string name, IEnumerable<int> fileIds, bool person = false, CancellationToken ct = default) =>

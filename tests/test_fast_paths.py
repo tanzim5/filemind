@@ -262,8 +262,13 @@ class StartTests(unittest.TestCase):
             self.assertTrue(done.wait(2))
             self.assertFalse(memory._watching)
 
-    def test_memory_can_be_handed_back(self):
-        self.assertTrue(memory.trim())
+    def test_memory_is_handed_back_only_when_there_is_little_left(self):
+        with patch.object(memory, "short", return_value=True):
+            self.assertTrue(memory.trim())
+        with patch.object(memory, "free", return_value=(30 << 30, 48 << 30)):
+            self.assertFalse(memory.short() or memory.trim())
+        with patch.object(memory, "free", return_value=(2 << 30, 8 << 30)):
+            self.assertTrue(memory.short())
 
 
 class ReplyTests(unittest.TestCase):

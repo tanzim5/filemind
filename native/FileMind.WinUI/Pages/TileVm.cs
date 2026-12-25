@@ -22,28 +22,30 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
         _bytes = 0;
     }
 
-    // The names of the previews the engine has written. Read once (about 14 ms for 16,000 files)
-    // instead of asking the disk about every tile while the grid is scrolling.
-    private static HashSet<string>? _onDisk;
+    // The names of the previews the engine has written. Read once, in the background, instead of asking the disk about
+    // every tile while the grid is scrolling. The first tiles don't wait for it.
+    private static volatile HashSet<string>? _onDisk;
     private static string? _onDiskFor;
 
     private static bool PreviewOnDisk(string dir, string file)
     {
-        if (_onDisk is null || _onDiskFor != dir)
+        if (_onDiskFor != dir)
         {
-            _onDiskFor = dir;
-            try
+            (_onDiskFor, _onDisk) = (dir, null);
+            _ = Task.Run(() =>
             {
-                _onDisk = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var path in System.IO.Directory.EnumerateFiles(dir))
-                    _onDisk.Add(System.IO.Path.GetFileName(path));
-            }
-            catch (Exception) { _onDisk = []; }
+                try
+                {
+                    var names = System.IO.Directory.EnumerateFiles(dir).Select(p => System.IO.Path.GetFileName(p)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    if (_onDiskFor == dir) _onDisk = names;
+                }
+                catch (Exception ex) { App.Log("previews", ex, ex.Message); }
+            });
         }
-        if (_onDisk.Contains(file)) return true;
+        if (_onDisk?.Contains(file) == true) return true;
         // Made since the names were read (a new file), or not there at all.
         if (!System.IO.File.Exists(System.IO.Path.Combine(dir, file))) return false;
-        _onDisk.Add(file);
+        _onDisk?.Add(file);
         return true;
     }
     private bool _checked, _hover, _focused, _anyChecked, _always;
@@ -57,7 +59,7 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
     public string SpokenName => string.Join(", ", new[]
     {
         Name, Item.Kind switch { "image" => "picture", "video" => "video", "audio" => "sound", _ => "document" }, Dates.Day(Item.Mtime),
-        IsStack ? $"stack of {Item.Takes!.Count}" : "", HasMark ? MarkName : "", Item.IsFavourite ? "favourite" : "", Item.Label is { Length: > 0 } label ? label + " label" : "", HasWhy ? WhyText : "",
+        IsStack ? $"stack of {Item.Takes!.Count} {TakesWord}" : "", HasMark ? MarkName : "", Item.IsFavourite ? "favourite" : "", Item.Label is { Length: > 0 } label ? label + " label" : "", HasWhy ? WhyText : "",
     }.Where(t => t.Length > 0));
     /// <summary>Why a search found it ("9 minutes ago · Red"), in small print on the tile.</summary>
     public string WhyText => Item.WhyText;
@@ -101,8 +103,10 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
         return Brushes[hex] = b;
     }
     public Microsoft.UI.Xaml.Media.Brush LabelBrush => HexBrush(LabelInfo.Hex(Item.Label));
-    /// <summary>The tile's colour until its picture arrives: the picture's dominant colour, darkened a little.</summary>
-    public Microsoft.UI.Xaml.Media.Brush Placeholder => Item.Has(TagInfo.Rejected) ? HexBrush("#101012") : Item.Dominant is { Length: 7 } d && d[0] == '#' ? HexBrush(d) : (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["GlassFillBrush"];
+    /// <summary>What fills the tile until its picture arrives: a tiny blurred version of it, or its main colour when there is none yet.</summary>
+    public Microsoft.UI.Xaml.Media.Brush Placeholder => Item.Has(TagInfo.Rejected) ? HexBrush("#101012")
+        : Item.HasThumb && !_pictureIn && !IsWord ? TinyPictures.Under(Item.Id, Item.ThumbFile, MainColour)! : MainColour;
+    private Microsoft.UI.Xaml.Media.Brush MainColour => Item.Dominant is { Length: 7 } d && d[0] == '#' ? HexBrush(d) : (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["GlassFillBrush"];
     public void SetLabel(string? label) { Item.Label = label; Raise(nameof(LabelVisible), nameof(LabelBrush)); }
     // ---- Kept or rejected in the viewer
     internal static readonly Microsoft.UI.Xaml.Media.SolidColorBrush KeptBrush = new(Windows.UI.Color.FromArgb(255, 0x22, 0xC5, 0x5E)), RejectedBrush = new(Windows.UI.Color.FromArgb(255, 0xEF, 0x44, 0x44));
@@ -118,7 +122,9 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
     /// <summary>The badge comes with the picture: while tiles fly by as plain colours nobody can read it.</summary>
     public bool StackShown => IsStack && (_pictureIn || !ColoursOnly);
     public string StackText => $"{Item.Takes?.Count ?? 0:N0}";
-    public string StackName => Open ? $"Close this stack of {StackText} takes" : $"Show all {StackText} takes";
+    /// <summary>Frame sequences that belong to one shot are its layers (diffuse, shadow, depth), not takes of a picture.</summary>
+    public string TakesWord => Item.Seq is null ? "takes" : "layers";
+    public string StackName => Open ? $"Close this stack of {StackText} {TakesWord}" : $"Show all {StackText} {TakesWord}";
     public Thickness StackMargin => new(0, BadgeVisible == Visibility.Visible ? 38 : 10, 10, 0);
     public Microsoft.UI.Xaml.Media.Brush StackBrush => _open ? Accent : Dark;
     /// <summary>Its other takes are shown beside it.</summary>
@@ -169,12 +175,14 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
     public static int DecodeWidth { get; set; } = 420;
 
     /// <summary>Where a file's preview is. They sit on this PC already, so it is read directly instead of through the engine.</summary>
-    internal static Uri? PreviewUri(FileItem item, ApiClient? api) =>
-        item.ThumbFile is { Length: > 0 } f && DiskThumbs is { } dir && PreviewOnDisk(dir, f)
-            ? new Uri(System.IO.Path.Combine(dir, f)) : api?.ThumbUri(item.Id);
+    internal static Uri? PreviewUri(FileItem item, ApiClient? api) => PreviewUri(item.Id, item.ThumbFile, api);
 
-    /// <summary>While the month ruler is dragged across thousands of files, a tile is its picture's main colour and nothing is
-    /// read or decoded for it. The pictures follow where the drag comes to rest (<see cref="ShowPicture"/>).</summary>
+    internal static Uri? PreviewUri(int id, string? file, ApiClient? api) =>
+        file is { Length: > 0 } f && DiskThumbs is { } dir && PreviewOnDisk(dir, f)
+            ? new Uri(System.IO.Path.Combine(dir, f)) : api?.ThumbUri(id);
+
+    /// <summary>While the month ruler is dragged across thousands of files, a tile is the tiny version of its picture and nothing is
+    /// read or decoded for it. The sharp ones follow where the drag comes to rest (<see cref="ShowPicture"/>).</summary>
     public static bool ColoursOnly { get; set; }
 
     private bool _pictureIn;
@@ -203,7 +211,7 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
                 return FadeIn(hit.Image);
             }
             if (ColoursOnly) return null;
-            var uri = PreviewUri(Item, api);
+            var uri = PreviewUri(Item, api ?? AppRuntime.Current.Api);
             if (uri is null) return null;   // launch snapshot and no preview file on disk: the dominant colour stands in
             var image = new BitmapImage { DecodePixelWidth = width, UriSource = uri };
             var cost = (long)(4 * width * width / Math.Max(0.1, Aspect));

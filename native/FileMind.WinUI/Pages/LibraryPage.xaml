@@ -277,7 +277,7 @@
         <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
 
-      <!-- The search pill. Each Enter adds a search tag; tags combine. -->
+      <!-- The search pill. Each Enter is a new search. -->
       <Border x:Name="SearchPill" Height="30" CornerRadius="6" Padding="10,0,2,0" HorizontalAlignment="Stretch" VerticalAlignment="Center"
               Background="{StaticResource FieldFillBrush}" BorderBrush="{StaticResource FieldBorderBrush}" BorderThickness="1">
         <Grid ColumnSpacing="8">
@@ -304,6 +304,9 @@
             </TextBox>
           </Grid>
           <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2">
+          <Button x:Name="SearchClear" Style="{StaticResource BarButton}" Width="26" Height="26" Click="SearchClear_Click" Visibility="Collapsed"
+                  AutomationProperties.Name="Clear the search" ToolTipService.ToolTip="Clear the search (Esc)">
+            <local:LineIcon Kind="close" Size="11"/></Button>
           <Button Style="{StaticResource BarButton}" Width="26" Height="26" Click="History_Click"
                   AutomationProperties.Name="Search history" ToolTipService.ToolTip="Recent and pinned searches">
             <FontIcon Glyph="&#xE81C;" FontSize="15"/></Button>

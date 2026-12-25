@@ -31,6 +31,8 @@ public sealed class FileItem
     [JsonIgnore] public string WhyText => Why is { Count: > 0 } w ? string.Join("  ·  ", w) : "";
     /// <summary>It stands for a stack of takes: all of them, this one first. Null when it is alone.</summary>
     [JsonPropertyName("takes")] public List<int>? Takes { get; set; }
+    /// <summary>A sound's waveform, one character (0-9, a-z) for each bar.</summary>
+    [JsonPropertyName("wave")] public string? Wave { get; set; }
     [JsonPropertyName("tags")] public List<string> Tags { get; set; } = [];
     /// <summary>The Finder-style colour label (red, orange, ...), or null.</summary>
     [JsonPropertyName("label")] public string? Label { get; set; }
@@ -111,6 +113,31 @@ public sealed class FolderGroup
     [JsonPropertyName("path")] public string Path { get; set; } = "";
     [JsonPropertyName("files")] public int Files { get; set; }
     [JsonPropertyName("covers")] public int[] Covers { get; set; } = [];
+    /// <summary>The preview files of the covers, so they can be read from the disk.</summary>
+    [JsonPropertyName("thumbs")] public string?[] Thumbs { get; set; } = [];
+    /// <summary>On how many days it was worked in, how much of that was lately, and whether that makes it one of the folders in use now.</summary>
+    [JsonPropertyName("days")] public int Days { get; set; }
+    [JsonPropertyName("lately")] public double Lately { get; set; }
+    [JsonPropertyName("now")] public bool Now { get; set; }
+    /// <summary>When a file in it was last opened (Unix seconds), or 0.</summary>
+    [JsonPropertyName("opened")] public double Opened { get; set; }
+    /// <summary>It only holds what came with a program: plug-ins, a downloaded code project, a cache.</summary>
+    [JsonPropertyName("program")] public bool Program { get; set; }
+}
+
+/// <summary>Folders kept out of the library, folders inside those that stay in, and folders that look like a program's own.</summary>
+public sealed class LeftOut
+{
+    [JsonPropertyName("out")] public List<LeftOutFolder> Out { get; set; } = [];
+    [JsonPropertyName("kept")] public List<string> Kept { get; set; } = [];
+    [JsonPropertyName("suggested")] public List<LeftOutFolder> Suggested { get; set; } = [];
+}
+
+public sealed class LeftOutFolder
+{
+    [JsonPropertyName("path")] public string Path { get; set; } = "";
+    [JsonPropertyName("files")] public int Files { get; set; }
+    [JsonPropertyName("why")] public string Why { get; set; } = "";
 }
 
 public sealed class RootFolder

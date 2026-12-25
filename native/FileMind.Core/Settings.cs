@@ -11,6 +11,8 @@ public sealed class AppSettings
     public int ThumbnailMB { get; set; } = 128;
     public string FolderSort { get; set; } = "priority";
     public Dictionary<string, int> FolderVisits { get; set; } = [];
+    /// <summary>When a folder was last opened in File Mind (Unix seconds).</summary>
+    public Dictionary<string, double> FolderSeen { get; set; } = [];
     public List<string> RecentQueries { get; set; } = [];
     public List<string> RecentPaths { get; set; } = [];
     public List<string> PinnedFolders { get; set; } = [];
