@@ -27,6 +27,24 @@ public sealed partial class LibraryPage
             }
             yield break;
         }
+        if (Environment.GetEnvironmentVariable("FILEMIND_DEV_STEPS") == "sounds")
+        {
+            yield return ("sounds", () => SetKind("audio"));
+            yield return ("scroll down", () => Glide(8));
+            yield return ("scroll up", () => Glide(-8));
+            yield return ("all", () => SetKind("all"));
+            yield return ("sounds", () => SetKind("audio"));
+            yield return ("play", () => AudioCard.DevPlayAsync(TileRepeater));
+            yield return ("pause", () => AudioCard.DevPlayAsync(TileRepeater));
+            yield return ("play on", () => AudioCard.DevPlayAsync(TileRepeater));
+            yield return ("scroll down", () => Glide(8));
+            yield break;
+        }
+        if (Environment.GetEnvironmentVariable("FILEMIND_DEV_STEPS") == "quick" && App.Launcher is { } quick)
+        {
+            foreach (var step in quick.DevSteps()) yield return step;
+            yield break;
+        }
         yield return ("videos", () => SetKind("video"));
         yield return ("photos", () => SetKind("image"));
         yield return ("all", () => SetKind("all"));

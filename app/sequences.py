@@ -2,6 +2,7 @@
 
 The index holds a single row for a sequence: kind 'video', `path` = its first frame, `seq_json` = what is needed to find
 every frame again. It is searched through a few sample frames and played through a small preview video made on demand."""
+import contextlib
 import hashlib
 import json
 import os
@@ -194,7 +195,25 @@ def _look_alike(frames: list[str], limit: float) -> bool:
     return away[len(away) // 2] <= limit                      # the middle one, so that a single cut doesn't decide
 
 
-_unlike: set = set()          # numbered pictures that turned out not to be one animation, so they aren't opened again and again
+# Numbered pictures that turned out not to be one animation. Finding out means opening eight of them, so it is written down:
+# a start of File Mind used to spend five seconds on finding out the same again.
+_unlike: set | None = None
+
+
+def _not_one(info: dict, add: bool = False) -> bool:
+    global _unlike
+    key = hashlib.sha256(json.dumps([info[k] for k in ("dir", "prefix", "ext", "count", "last")]).encode()).hexdigest()[:20]
+    file = DATA_DIR / "not_sequences.txt"
+    if _unlike is None:
+        try:
+            _unlike = set(file.read_text("ascii").split()[-5000:])
+        except (OSError, ValueError):
+            _unlike = set()
+    if add and key not in _unlike:
+        _unlike.add(key)
+        with contextlib.suppress(OSError), open(file, "a", encoding="ascii") as f:
+            f.write(key + "\n")
+    return key in _unlike
 
 
 def frame_paths(info: dict) -> list[str]:
@@ -219,12 +238,11 @@ def verify(info: dict, known: bool = False) -> bool:
             return False
         if not info.get("check") or known:
             return True
-        key = (info["dir"], info["prefix"], info["ext"], info["count"], info["last"])
-        if key in _unlike:
+        if _not_one(info):
             return False
         if _look_alike(frames, info["check"]):
             return True
-        _unlike.add(key)
+        _not_one(info, add=True)
         return False
     except Exception:
         return False

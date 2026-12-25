@@ -183,10 +183,13 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
     private static readonly int[] Widths = [96, 144, 192, 240, 320, 400];
     private const int Whole = 480;
     private int _need = Whole, _have;
+    /// <summary>How wide the tile will be, 0 while that isn't known.</summary>
+    internal double Wide { get; private set; }
 
     /// <summary>The tile will be this large. Called by the layout before the tile is made, and again when the size changes.</summary>
     internal void Fit(double width, double height)
     {
+        Wide = width;
         var pixels = Math.Max(width, height * Aspect) * Scale;
         var need = Whole;
         foreach (var w in Widths) if (w >= pixels) { need = w; break; }

@@ -811,6 +811,7 @@ public sealed partial class MainWindow : Window
         ExportBar.Visibility = Visibility.Visible; ExportBar.IsIndeterminate = true;
         ExportAction.Content = "Cancel"; ExportAction.Visibility = Visibility.Visible; _exportDone = false;
         ExportTray.IsOpen = true;
+        _exportTimer.Interval = TimeSpan.FromMilliseconds(80);           // a picture is ready at once; a film is asked about twice a second
         _exportTimer.Start();
         _ = PollExportsAsync();
     }
@@ -819,6 +820,7 @@ public sealed partial class MainWindow : Window
     {
         if (_exportBusy || AppRuntime.Current.Api is not { } api) return;
         _exportBusy = true;
+        if (_exportTimer.Interval.TotalMilliseconds < 500) _exportTimer.Interval = TimeSpan.FromMilliseconds(Math.Min(500, _exportTimer.Interval.TotalMilliseconds * 1.5));
         try
         {
             var jobs = await api.GetExportJobsAsync();

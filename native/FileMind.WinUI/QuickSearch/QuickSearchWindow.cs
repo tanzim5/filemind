@@ -245,6 +245,39 @@ public sealed class QuickSearchWindow : Window
         _listening = false;
     }
 
+    /// <summary>What <see cref="ClickBench"/> does here, outside the screen.</summary>
+    internal IEnumerable<(string, Func<Task>)> DevSteps()
+    {
+        _rows.CollectionChanged += (_, _) => ClickBench.Changed();
+        async Task Type(string words) { foreach (var c in words) { _box.Text += c; await Task.Delay(110); } }
+        async Task Arrow(int by, int times)
+        {
+            for (var i = 0; i < times && _rows.Count > 0; i++)
+            {
+                _list.SelectedIndex = Math.Clamp(_list.SelectedIndex + by, 0, _rows.Count - 1);
+                _list.ScrollIntoView(_list.SelectedItem);
+                await Task.Delay(33);                                 // as fast as a held key repeats
+            }
+        }
+        yield return ("quick open", () =>
+        {
+            ApplyTheme();
+            var scale = GetDpiForWindow(Hwnd) / 96.0;
+            if (AppWindow.Presenter is OverlappedPresenter p) p.IsAlwaysOnTop = false;
+            AppWindow.MoveAndResize(new RectInt32(-6000, -6000, (int)(Width_ * scale), (int)(CollapsedHeight * scale)));
+            AppWindow.Show(activateWindow: false);
+            return Task.CompletedTask;
+        });
+        yield return ("first letter", () => Type("r"));
+        yield return ("type on", () => Type("ed car"));
+        yield return ("arrow down", () => Arrow(1, 30));
+        yield return ("arrow up", () => Arrow(-1, 30));
+        yield return ("other words", () => { _box.Text = ""; return Type("night street"); });
+        yield return ("one step", () => Arrow(1, 1));
+        yield return ("one step", () => Arrow(1, 1));
+        yield return ("cleared", () => { _box.Text = ""; return Task.CompletedTask; });
+    }
+
     private bool IsOurs(IntPtr h) => h == Hwnd || (h != IntPtr.Zero && GetAncestor(h, 2) == Hwnd);
 
     /// <summary>Takes the colours and surface of the app's theme: dark or light, the accent through the shared brushes, and

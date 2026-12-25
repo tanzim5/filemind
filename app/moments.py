@@ -52,7 +52,7 @@ def _clip(path, kind, start_at, duration, fid, index):
         command = ["ffmpeg", "-y", "-loglevel", "error", "-ss", str(start_at), "-i", str(path),
                    "-t", str(duration), "-ac", "1", "-ar", "16000", str(output)]
         try:
-            subprocess.run(command, capture_output=True, timeout=90, check=True)
+            subprocess.run(command, capture_output=True, timeout=90, check=True, creationflags=extract.QUIET)
             return embedder._norm(embedder._encode(embedder.get_model(),
                 {"text": "<|audio|>", "audio": str(output)}, normalize_embeddings=True))
         finally:
@@ -64,7 +64,7 @@ def _clip(path, kind, start_at, duration, fid, index):
             at = start_at + duration * offset
             subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{at:.2f}", "-i", str(path),
                             "-frames:v", "1", "-vf", "scale=-2:448", str(output)],
-                           capture_output=True, timeout=60, check=True)
+                           capture_output=True, timeout=60, check=True, creationflags=extract.QUIET)
             if output.is_file():
                 frames.append(output)
         if not frames:

@@ -22,6 +22,10 @@ MODEL_ID = str(_LOCAL)
 REPO = "google/embeddinggemma-2"
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+# After every little job PyTorch's helper threads keep spinning for 0.2 s in case another one comes. One always did, so reading
+# pictures kept five to ten cores at full speed for nothing: 64 pictures took 36 s of processor time, and take 6 s without the
+# spinning, in the same time and with the same results. It has to be said before PyTorch is loaded.
+os.environ.setdefault("KMP_BLOCKTIME", "0")
 _model = None
 DEVICE = ""            # what the model runs on, once loaded: shown in the app
 ON_CPU = False         # True once loaded without a usable GPU: lighter settings keep indexing practical
