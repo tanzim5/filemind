@@ -1,12 +1,13 @@
 """The last things that were done to files, and how to take each of them back. Kept while the app runs."""
 import itertools
 import threading
+import time
 
 from . import db
 
 MOST = 30
 _list: list[dict] = []
-_ids = itertools.count(1)
+_ids = itertools.count(int(time.time()) - 1577836800)        # always goes up, also when the engine starts again: the app can tell what is new
 _lock = threading.Lock()
 
 

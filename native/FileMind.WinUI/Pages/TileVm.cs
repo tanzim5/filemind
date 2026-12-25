@@ -53,6 +53,12 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
 
     public FileItem Item { get; } = item;
     public string Name => Item.Name;
+    /// <summary>What a screen reader says for the tile.</summary>
+    public string SpokenName => string.Join(", ", new[]
+    {
+        Name, Item.Kind switch { "image" => "picture", "video" => "video", "audio" => "sound", _ => "document" }, Dates.Day(Item.Mtime),
+        IsStack ? $"stack of {Item.Takes!.Count}" : "", HasMark ? MarkName : "", Item.IsFavourite ? "favourite" : "", Item.Label is { Length: > 0 } label ? label + " label" : "", HasWhy ? WhyText : "",
+    }.Where(t => t.Length > 0));
     /// <summary>Why a search found it ("9 minutes ago · Red"), in small print on the tile.</summary>
     public string WhyText => Item.WhyText;
     public bool HasWhy => Item.Why is { Count: > 0 } && Item.Kind != "audio";

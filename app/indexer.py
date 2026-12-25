@@ -299,7 +299,7 @@ def _yield_if_busy(c):
     _next_check = time.monotonic() + 2
 
 
-_FILE_LINKS = ("project_files", "proposed_names", "file_tags", "file_labels", "moments", "moment_runs", "space_dismissals")
+_FILE_LINKS = ("project_files", "proposed_names", "file_tags", "file_labels", "moments", "moment_runs", "space_dismissals", "file_keywords")
 
 
 removal_epoch = 0

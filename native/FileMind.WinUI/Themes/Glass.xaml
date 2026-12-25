@@ -196,7 +196,7 @@
 
   <Style x:Key="SectionLabel" TargetType="TextBlock">
     <Setter Property="Foreground" Value="{StaticResource GlassTextSecondaryBrush}"/>
-    <Setter Property="FontSize" Value="11.5"/>
+    <Setter Property="FontSize" Value="12"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
   </Style>
 

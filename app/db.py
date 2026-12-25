@@ -136,6 +136,12 @@ def init():
             PRIMARY KEY(file_id, tag)
         );
         CREATE INDEX IF NOT EXISTS idx_file_tags_tag ON file_tags(tag);
+        CREATE TABLE IF NOT EXISTS file_keywords (          -- tags written into the file itself: the last ones, and which of them File Mind put there
+            file_id INTEGER PRIMARY KEY,
+            tags TEXT NOT NULL,
+            mine TEXT NOT NULL,
+            skipped TEXT
+        );
         CREATE TABLE IF NOT EXISTS space_dismissals (
             project_id INTEGER NOT NULL,
             file_id INTEGER NOT NULL,
@@ -181,6 +187,8 @@ def init():
             conn().execute(f"ALTER TABLE files ADD COLUMN {name} {sql_type}")
     if "shown" not in {r["name"] for r in conn().execute("PRAGMA table_info(discover_cache)")}:
         conn().execute("ALTER TABLE discover_cache ADD COLUMN shown TEXT")       # the hide rules it was made under
+    if "person" not in {r["name"] for r in conn().execute("PRAGMA table_info(projects)")}:
+        conn().execute("ALTER TABLE projects ADD COLUMN person INTEGER NOT NULL DEFAULT 0")       # a space for the pictures of someone
     # What the user said about a project File Mind found by itself: another name, or not to show it.
     conn().execute("CREATE TABLE IF NOT EXISTS found_projects (key TEXT PRIMARY KEY, name TEXT, hidden INTEGER NOT NULL DEFAULT 0)")
     if "texture" not in cols:                       # 1 = a map of a 3D material, 0 = not, NULL = not looked at yet

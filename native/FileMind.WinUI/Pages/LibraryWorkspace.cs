@@ -101,7 +101,7 @@ public sealed partial class LibraryPage
 
     private Task QuickLookAsync()
     {
-        var target = _hovered ?? _focused ?? _tiles.FirstOrDefault(t => t.Checked);
+        var target = KeyTile ?? _hovered ?? _focused ?? _tiles.FirstOrDefault(t => t.Checked);
         if (target is not null && IsLoaded)
             App.Window?.OpenViewer(new ViewerRequest(target.Item, _tiles.Select(t => t.Item).ToList(), Quick: true));
         return Task.CompletedTask;

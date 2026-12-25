@@ -41,7 +41,7 @@
         <TextBlock x:Name="HeroBody" Style="{StaticResource SecondaryText}" FontSize="14" TextWrapping="Wrap" TextAlignment="Center"
                    Text="File Mind compares files byte for byte, and finds photos and videos that look the same at a different size. You choose what goes; removed files go to the Recycle Bin."/>
         <ProgressRing x:Name="Busy" IsActive="False" Width="28" Height="28" Visibility="Collapsed"/>
-        <Button x:Name="ScanBtn" Style="{StaticResource GlassAccentButton}" HorizontalAlignment="Center" Padding="28,11" Click="Scan_Click" Margin="0,6,0,0">
+        <Button x:Name="ScanBtn" AutomationProperties.Name="Scan for duplicates" Style="{StaticResource GlassAccentButton}" HorizontalAlignment="Center" Padding="28,11" Click="Scan_Click" Margin="0,6,0,0">
           <StackPanel Orientation="Horizontal" Spacing="9"><local:LineIcon Kind="scan" Size="16" Foreground="White"/><TextBlock Text="Scan" FontSize="14" FontWeight="SemiBold"/></StackPanel>
         </Button>
       </StackPanel>

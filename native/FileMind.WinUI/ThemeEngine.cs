@@ -2,6 +2,7 @@ using FileMind.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI;
+using Windows.UI.ViewManagement;
 
 namespace FileMind;
 
@@ -29,7 +30,7 @@ public static class ThemeEngine
     public static ElementTheme Element() => Find(AppRuntime.Current.Settings.Theme).Dark ? ElementTheme.Dark : ElementTheme.Light;
 
     // "system" follows Windows: Midnight when apps are set to dark, Light when they are set to light.
-    public static Palette Find(string key) => key == "system" ? (SystemDark() ? All[0] : All[1]) : All.FirstOrDefault(p => p.Key == key) ?? All[0];
+    public static Palette Find(string key) => HighContrast ? Contrast() : key == "system" ? (SystemDark() ? All[0] : All[1]) : All.FirstOrDefault(p => p.Key == key) ?? All[0];
 
     private static readonly Windows.UI.ViewManagement.UISettings Ui = new();
 
@@ -47,7 +48,7 @@ public static class ThemeEngine
     }
 
     /// <summary>The accent in use: a preset, or Windows' own when the setting is "system".</summary>
-    public static Color AccentColor(AppSettings st) => st.Accent == "system" ? SystemAccent() : C(st.Accent.Length == 7 ? st.Accent : "#D97757");
+    public static Color AccentColor(AppSettings st) => HighContrast ? Win(UIElementType.Highlight) : st.Accent == "system" ? SystemAccent() : C(st.Accent.Length == 7 ? st.Accent : "#D97757");
 
     private static void Set(string key, Color c)
     {
@@ -64,7 +65,54 @@ public static class ThemeEngine
     public static double PanelOpacity(AppSettings st) => !IsLiquid(st) ? 1 : 1 - 0.37 * Math.Clamp(st.Transparency, 0, 1);
 
     /// <summary>One look now: clear glass with a bright top edge. (The older frosted style is gone.)</summary>
-    public static bool IsLiquid(AppSettings st) => st.Glass;
+    public static bool IsLiquid(AppSettings st) => st.Glass && !HighContrast;
+
+    // ---- Windows' contrast themes: its colours instead of ours, solid surfaces and clear edges
+    private static readonly Windows.UI.ViewManagement.AccessibilitySettings Access = new();
+    /// <summary>Screenshot helper: "background,text,highlight" as if a contrast theme were on.</summary>
+    private static readonly Color[]? DevContrast = Environment.GetEnvironmentVariable("FILEMIND_DEV_CONTRAST") is { Length: 23 } v ? v.Split(',').Select(C).ToArray() : null;
+
+    public static bool HighContrast
+    {
+        get { try { return DevContrast is not null || Access.HighContrast; } catch (Exception) { return false; } }
+    }
+
+    private static Color Win(UIElementType what)
+    {
+        if (DevContrast is { } dev) return dev[what == UIElementType.Window ? 0 : what == UIElementType.WindowText ? 1 : 2];
+        try { var c = Ui.UIElementColor(what); return Windows.UI.Color.FromArgb(255, c.R, c.G, c.B); }
+        catch (Exception) { return what == UIElementType.Window ? C("#000000") : what == UIElementType.WindowText ? C("#FFFFFF") : C("#1AEBFF"); }
+    }
+
+    private static Palette Contrast()
+    {
+        var back = Win(UIElementType.Window);
+        return new("contrast", "Contrast theme", Luminance(back) < 0.35, back, back);
+    }
+
+    private static double Luminance(Color c)
+    {
+        static double Part(byte v) { var x = v / 255.0; return x <= 0.04045 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4); }
+        return 0.2126 * Part(c.R) + 0.7152 * Part(c.G) + 0.0722 * Part(c.B);
+    }
+
+    private static Color Between(Color a, Color b, double t) =>
+        Windows.UI.Color.FromArgb(255, (byte)(a.R + (b.R - a.R) * t), (byte)(a.G + (b.G - a.G) * t), (byte)(a.B + (b.B - a.B) * t));
+
+    private static void ApplyContrast()
+    {
+        Color back = Win(UIElementType.Window), text = Win(UIElementType.WindowText), strong = Win(UIElementType.Highlight);
+        foreach (var key in new[] { "GlassTextPrimaryBrush", "GlassTextSecondaryBrush", "GlassTextTertiaryBrush", "FieldBorderBrush", "DividerBrush" }) Set(key, text);
+        foreach (var key in new[] { "GlassFillBrush", "GlassFillStrongBrush", "FieldFillBrush", "SurfaceBrush", "OverlayBrush", "MenuBrush" }) Set(key, back);
+        foreach (var key in new[] { "GlassFillHoverBrush", "GlassHoverSoftBrush", "GlassHighlightBrush", "AccentTintBrush", "AccentOnFillBrush", "AccentTintStrongBrush" }) Set(key, Between(back, strong, 0.3));
+        Set("AccentBrush", strong); Set("AccentOnStrokeBrush", strong);
+        // What lies on a filled button is white: the fill goes as dark as that needs.
+        var fill = strong;
+        while (1.05 / (Luminance(fill) + 0.05) < 4.5) fill = Between(fill, C("#000000"), 0.08);
+        Set("AccentFillBrush", fill);
+        foreach (var key in new[] { "GlassStrokeBrush", "LiquidEdgeBrush" })
+            if (Application.Current.Resources.TryGetValue(key, out var v) && v is LinearGradientBrush edge) foreach (var stop in edge.GradientStops) stop.Color = text;
+    }
     /// <summary>True while the liquid-glass surface style is applied (set by <see cref="Apply"/>).</summary>
     public static bool Liquid { get; private set; }
 
@@ -224,5 +272,6 @@ public static class ThemeEngine
                 glass.TintLuminosityOpacity = 1 - transparency * (p.Dark ? 0.22 : 0.14);
             }
         }
+        if (HighContrast) ApplyContrast();
     }
 }

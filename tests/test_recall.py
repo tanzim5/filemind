@@ -102,6 +102,16 @@ class Commands(unittest.TestCase):
         for said, order in (("Start over.", "clear"), ("okay, scratch that", "back"), ("that's it", "done"), ("stop listening", "done"), ("বাদ দাও", "back")):
             self.assertEqual(U(said).get("command"), order, said)
 
+    def test_put_them_in_a_space(self):
+        for said, name in (("Put them in a space called farm.", "Farm"), ("okay, add these to the Farm space", "Farm"), ("put all of them in a new space called Old Dhaka", "Old Dhaka"),
+                           ("Save the selected photos to my collection named night shots, please", "Night shots"), ("make a space called Farm with these", "Farm"),
+                           ("এগুলো ফার্ম নামে একটা স্পেসে রাখো", "ফার্ম"), ("এগুলা Farm স্পেসে রাখো।", "Farm"), ("egula farm name ekta space e rakho", "Farm"),
+                           ("ফার্ম নামে একটা নতুন স্পেস বানাও", "ফার্ম")):
+            r = U(said)
+            self.assertEqual((r.get("command"), r.get("name")), ("space", name), said)
+        for said in ("a space ship", "an astronaut in space", "put the cup in a box", "a space called home, the poster", "red things in space", "these two in the living space"):
+            self.assertIsNone(U(said).get("command"), said)
+
     def test_corrections(self):
         for said in ("no, the blue one", "no the blue one", "actually it was blue", "না, নীল"):
             r = U(said)

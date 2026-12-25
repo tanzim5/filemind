@@ -23,8 +23,8 @@ public sealed class AudioCard : Grid
     private const int N = 36;
     private readonly List<Rectangle> _bars = [];
     private readonly Border _play = new();
-    private readonly TextBlock _meta = new() { FontSize = 11, Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(200, 255, 255, 255)) };
-    private readonly TextBlock _time = new() { FontSize = 11, HorizontalAlignment = HorizontalAlignment.Right, Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(200, 255, 255, 255)) };
+    private readonly TextBlock _meta = new() { FontSize = 12, Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(200, 255, 255, 255)) };
+    private readonly TextBlock _time = new() { FontSize = 12, HorizontalAlignment = HorizontalAlignment.Right, Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(200, 255, 255, 255)) };
     private readonly TextBlock _name = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1, Foreground = new SolidColorBrush(Colors.White) };
     private bool _loadedWave;
     private CancellationTokenSource? _wave;

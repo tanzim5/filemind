@@ -139,6 +139,9 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
     public async Task NoteOpenedAsync(int id) { try { await PostAsync<JsonElement>($"/api/opened/{id}", null, default); } catch (Exception) { /* only a hint for searching */ } }
     /// <summary>Whether the files Windows lists as recently opened help the search. The list stays on this PC.</summary>
     public Task UseWindowsRecentAsync(bool on, CancellationToken ct = default) => PostAsync<JsonElement>("/api/prefs", new { windows_recent = on }, ct);
+    /// <summary>Tags written into JPEG and PNG files, for other programs to find.</summary>
+    public Task<TagsInFiles> GetTagsInFilesAsync(CancellationToken ct = default) => GetAsync<TagsInFiles>("/api/tags/in-files", ct);
+    public Task<TagsInFiles> SetTagsInFilesAsync(bool on, CancellationToken ct = default) => PostAsync<TagsInFiles>("/api/tags/in-files", new { on }, ct);
     public Task<HideRules> GetHideRulesAsync(CancellationToken ct = default) => GetAsync<HideRules>("/api/prefs", ct);
     /// <summary>Changes what the gallery hides. Only what is given changes; nothing is ever deleted.</summary>
     public Task SetHideRulesAsync(bool? textures = null, IEnumerable<string>? types = null, bool? showHidden = null, CancellationToken ct = default)
@@ -224,19 +227,21 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
     public Task<DuplicatesResponse> GetDuplicatesAsync(bool rescan = false, bool cachedOnly = false, CancellationToken ct = default) =>
         GetAsync<DuplicatesResponse>(rescan ? "/api/duplicates?rescan=true" : cachedOnly ? "/api/duplicates?cached_only=true" : "/api/duplicates", ct);
 
-    public Task CreateProjectAsync(string name, IEnumerable<int> fileIds, CancellationToken ct = default) =>
-        DoAsync<JsonElement>("/api/projects", new { name, file_ids = fileIds.ToArray() }, ct);
+    /// <summary>Returns its number. person: the pictures of someone.</summary>
+    public async Task<int> CreateProjectAsync(string name, IEnumerable<int> fileIds, bool person = false, CancellationToken ct = default) =>
+        (await DoAsync<JsonElement>("/api/projects", new { name, file_ids = fileIds.ToArray(), person }, ct)).GetProperty("id").GetInt32();
     /// <summary>The engine's proposals for new spaces ("Auto-group"). Nothing is created until the caller keeps one.</summary>
     public Task<ClusterResponse> ProposeSpacesAsync(bool unassignedOnly = true, CancellationToken ct = default) =>
         PostAsync<ClusterResponse>("/api/cluster", new { unassigned = unassignedOnly }, ct);
     /// <summary>Which files fit these short descriptions ("cats", "dogs at the beach"). Read only.</summary>
     public Task<SpaceMatchResult> MatchSpacesAsync(IEnumerable<string> descriptions, CancellationToken ct = default) =>
         PostAsync<SpaceMatchResult>("/api/spaces/match", new { descriptions = descriptions.ToArray() }, ct);
-    public Task AddToProjectAsync(int project, IEnumerable<int> fileIds, CancellationToken ct = default) =>
-        DoAsync<JsonElement>($"/api/projects/{project}/add", new { file_ids = fileIds.ToArray() }, ct);
+    /// <summary>Returns how many were not in it yet.</summary>
+    public async Task<int> AddToProjectAsync(int project, IEnumerable<int> fileIds, CancellationToken ct = default) =>
+        (await DoAsync<JsonElement>($"/api/projects/{project}/add", new { file_ids = fileIds.ToArray() }, ct)).TryGetProperty("added", out var n) ? n.GetInt32() : 0;
     /// <summary>Files that probably belong in a space (nearest to what it holds, not members, not dismissed). Nothing is added.</summary>
     public async Task<List<FileItem>> GetSpaceSuggestionsAsync(int project, int limit = 12, CancellationToken ct = default) =>
-        (await GetAsync<SearchResult>($"/api/projects/{project}/suggestions?limit={limit}", ct)).Files;
+        (await GetAsync<SearchResult>($"/api/projects/{project}/suggestions?limit={limit}{(FileQuery.Stacks ? "&stacks=true" : "")}", ct)).Files;
     /// <summary>"Not this one": the files are not offered for this space again.</summary>
     public Task DismissSuggestionsAsync(int project, IEnumerable<int> fileIds, CancellationToken ct = default) =>
         PostAsync<JsonElement>($"/api/projects/{project}/suggestions/dismiss", new { file_ids = fileIds.ToArray() }, ct);

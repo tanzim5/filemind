@@ -69,7 +69,7 @@ public sealed partial class HidePanel : StackPanel
     private ToggleButton Chip(FileTypeCount t, bool on)
     {
         var text = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { new TextBlock { Text = t.Type.ToUpperInvariant(), FontSize = 12 } } };
-        if (t.Count > 0) text.Children.Add(new TextBlock { Text = $"{t.Count:N0}", FontSize = 11, Opacity = 0.65, VerticalAlignment = VerticalAlignment.Center });
+        if (t.Count > 0) text.Children.Add(new TextBlock { Text = $"{t.Count:N0}", FontSize = 12, Opacity = 0.65, VerticalAlignment = VerticalAlignment.Center });
         var chip = new ToggleButton { Style = Ui.Style("GlassChip"), Content = text, IsChecked = on, Tag = t.Type, Padding = new Thickness(10, 4, 10, 4), CornerRadius = new CornerRadius(6) };
         AutomationProperties.SetName(chip, $"Hide {t.Type.ToUpperInvariant()} files");
         chip.Click += async (_, _) => await SaveAsync(api => api.SetHideRulesAsync(types: _types.Children.OfType<ToggleButton>().Where(c => c.IsChecked == true).Select(c => (string)c.Tag)));

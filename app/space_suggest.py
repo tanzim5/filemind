@@ -40,3 +40,22 @@ def suggest(ids, mat, member_ids, dismissed=(), limit=40, min_similarity=MIN_SIM
             if len(out) >= limit:
                 break
     return out
+
+
+ALIKE = 0.95
+
+
+def questions(ids, mat, found, limit) -> list[tuple[int, float, list[int]]]:
+    """[(file, similarity, [it and the ones that look nearly the same])]: twelve versions of one picture are one question, not twelve."""
+    pos = {int(i): n for n, i in enumerate(ids)}
+    out = []
+    for fid, score in found:
+        v = mat[pos[fid]]
+        for _, _, group in out:
+            if float(mat[pos[group[0]]] @ v) >= ALIKE:
+                group.append(fid)
+                break
+        else:
+            if len(out) < limit:
+                out.append((fid, score, [fid]))
+    return out

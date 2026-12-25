@@ -93,6 +93,38 @@ def command(text: str) -> str | None:
     return None
 
 
+# "Put them in a space called Farm": what was found (or picked) goes together under a name.
+_THESE = (r"(?:(?:all|both)\s+(?:of\s+)?)?(?:them|these|those|this|it|everything)(?:\s+(?:all|files?|ones?|pictures?|photos?|images?|videos?|clips?))?"
+          r"|(?:the\s+)?(?:selected|chosen|picked)(?:\s+(?:files?|ones?|pictures?|photos?|images?|videos?|clips?))?")
+_SPACE = r"(?:space|collection|স্পেস|কালেকশন)"
+_NAMED = r"(?:called|named|name|with\s+the\s+name)"
+_THESE_BN = (r"(?:এগুলো|এগুলা|এইগুলো|এইগুলা|ওগুলো|ওগুলা|সবগুলো|সবগুলা|সব|এটা|এইটা|এটি|egulo|egula|eigulo|eigula|ogulo|ogula|sobgulo|sobgula|shobgulo|shobgula|"
+             r"sob|shob|eta|eita|them|these|this)(?:কে|ke)?")
+_PUT_BN = (r"(?:রাখো|রাখ|রাখেন|রাখুন|রেখে\s+দাও|দাও|দেও|যোগ\s+(?:করো|কর|করে\s+দাও)|অ্যাড\s+(?:করো|কর|করে\s+দাও)|বানাও|তৈরি\s+করো|"
+           r"rakho|rakh|rakhen|rekhe\s+dao|dao|deo|(?:add|jog)\s+(?:koro|kor|kore\s+dao)|banao|toiri\s+koro)")
+_ONE_BN = r"(?:(?:একটা|একটি|নতুন|ekta|ekti|notun|new|a|the)\s+)*"
+_TO_SPACE = [re.compile(bangla._n(p), re.I) for p in (
+    rf"(?:put|add|move|save|group|collect|drop|throw|place|keep)\s+(?:{_THESE})\s+(?:together\s+)?(?:in|into|to|as|inside|under)\s+(?:(?:a|an|another|one|the|my|new)\s+)*{_SPACE}\s+(?:{_NAMED}\s+)?(?P<name>.+)",
+    rf"(?:put|add|move|save|drop|throw|place|keep)\s+(?:{_THESE})\s+(?:in|into|to|inside|under)\s+(?:(?:the|my)\s+)?(?P<name>.+?)\s+{_SPACE}",
+    rf"(?:make|create|start)\s+(?:(?:a|an|another|one|new)\s+)*{_SPACE}\s+{_NAMED}\s+(?P<name>.+?)(?:\s+(?:with|from|out\s+of|for)\s+(?:{_THESE}))?",
+    rf"(?:{_THESE_BN}\s+)?(?P<name>.+?)\s+(?:নামে|নামের|নাম\s+দিয়ে|name|namer|nam\s+diye)\s+{_ONE_BN}{_SPACE}(?:\s*-?\s*(?:এ|ে|তে|e|te))?\s+(?:{_THESE_BN}\s+)?{_PUT_BN}",
+    rf"{_THESE_BN}\s+(?P<name>.+?)\s+{_SPACE}(?:\s*-?\s*(?:এ|ে|তে|e|te))?\s+{_PUT_BN}",
+)]
+
+
+def to_space(text: str) -> str | None:
+    """The name of the space that "put them in a space called Farm" asks for, as it was said."""
+    said = re.sub(r"[.,!?।\"“”]+", " ", bangla._n(text or "").replace("’", "'"))
+    said = re.sub(r"\s+", " ", said).strip()
+    said = re.sub(r"^(?:(?:ok|okay|yeah|well|now|please|and|so|then|can you|could you|তাহলে|এখন|এবার|আচ্ছা)\s+)+|\s+(?:please|now|প্লিজ)$", "", said, flags=re.I)
+    for rx in _TO_SPACE:
+        if m := rx.fullmatch(said):
+            name = m.group("name").strip(" '-")[:60].strip()
+            if name:
+                return name[0].upper() + name[1:] if name == name.lower() else name
+    return None
+
+
 _INSTEAD = re.compile(r"\s*(?:(?:no|nope|nah)(?:\s*[,.]|\s+(?:the|it|it's|its|i|that|wait|sorry|actually)\b)|(?:actually|sorry|wait|i mean)\b|না(?:\s*[,।]|\s+))", re.I)
 
 
@@ -292,6 +324,9 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
            "soft": {}, "chips": []}
     if (order := command(original)):
         out["command"] = order
+        return out
+    if (name := to_space(original)):
+        out["command"], out["name"] = "space", name
         return out
     if _INSTEAD.match(original):                       # "no, the blue one": takes the place of what was said before
         out["instead"] = True
