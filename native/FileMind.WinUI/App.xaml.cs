@@ -53,9 +53,8 @@ public partial class App : Application
         // (A copy with a home folder of its own is an app of its own: a test copy leaves the real one alone.)
         var own = Environment.GetEnvironmentVariable("FILEMIND_NATIVE_HOME") is { Length: > 0 } home
             ? "." + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(home).ToLowerInvariant())))[..12] : "";
-        _single = new Mutex(true, @"Local\FileMind.Native.Main" + own, out var first);
         _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FileMind.Native.Show" + own);
-        if (!first) { _showSignal.Set(); FocusRunningInstance(); Environment.Exit(0); return; }
+        if (!OneCopy.Claim(@"Local\FileMind.Native.Main" + own, _showSignal, Environment.GetCommandLineArgs().Contains("--hidden"))) { Environment.Exit(0); return; }
         try
         {
             AppRuntime.Current.StartEngineEarly();
@@ -143,31 +142,14 @@ public partial class App : Application
     public static void Quit(bool applyUpdate = true)
     {
         Quitting = true;
+        OneCopy.Leaving();
+        new Thread(() => { Thread.Sleep(8000); OneCopy.Leave(); }) { IsBackground = true }.Start();      // whatever happens below, it ends
         if (applyUpdate) Updater.ApplyOnQuit();
         try { _native?.Dispose(); } catch (Exception) { }
-        AppRuntime.Current.Shutdown();
-        Environment.Exit(0);
+        if (Environment.GetEnvironmentVariable("FILEMIND_DEV_STUCK") == "1") while (true) Thread.SpinWait(1000);       // test aid
+        try { AppRuntime.Current.Shutdown(); } catch (Exception ex) { Log("quit", ex, ex.Message); }
+        OneCopy.Leave();
     }
-
-    private static Mutex? _single;
-
-    private static void FocusRunningInstance()
-    {
-        try
-        {
-            foreach (var p in System.Diagnostics.Process.GetProcessesByName("FileMind"))
-                if (p.Id != Environment.ProcessId && p.MainWindowHandle != IntPtr.Zero)
-                {
-                    ShowWindow(p.MainWindowHandle, 9 /* SW_RESTORE */);
-                    SetForegroundWindow(p.MainWindowHandle);
-                    return;
-                }
-        }
-        catch { }
-    }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr h, int cmd);
-    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
 
     internal static void Trace(string message) => Log("trace", null, message);
 
