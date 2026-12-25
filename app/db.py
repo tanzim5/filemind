@@ -101,6 +101,8 @@ def init():
         conn().execute("ALTER TABLE files ADD COLUMN snippet TEXT")
     if "dom" not in cols:
         conn().execute("ALTER TABLE files ADD COLUMN dom TEXT")      # dominant colour '#rrggbb'
+    if "look" not in cols:
+        conn().execute("ALTER TABLE files ADD COLUMN look TEXT")     # JSON: how pastel, dark, vivid... the picture is
     if "pal" not in cols:
         conn().execute("ALTER TABLE files ADD COLUMN pal TEXT")      # JSON {swatch: share of picture}
     for name, sql_type in (("width", "INTEGER"), ("height", "INTEGER"), ("duration", "REAL"),
@@ -171,7 +173,7 @@ def init():
             BEGIN UPDATE meta SET value = value + 1 WHERE key = 'index_gen'; END;
     """)
     # Cached fingerprints, reused while the file is unchanged (hash_key = "size:mtime").
-    for name, sql_type in (("sha256", "BLOB"), ("hash_key", "TEXT"), ("dh", "TEXT"), ("seq_json", "TEXT"), ("camera", "TEXT"), ("camera_key", "TEXT"), ("sharp", "REAL"), ("sharp_key", "TEXT"), ("ocr", "TEXT"), ("ocr_key", "TEXT")):
+    for name, sql_type in (("sha256", "BLOB"), ("hash_key", "TEXT"), ("dh", "TEXT"), ("seq_json", "TEXT"), ("camera", "TEXT"), ("camera_key", "TEXT"), ("sharp", "REAL"), ("sharp_key", "TEXT"), ("ocr", "TEXT"), ("ocr_key", "TEXT"), ("prompt", "TEXT")):
         if name not in cols:
             conn().execute(f"ALTER TABLE files ADD COLUMN {name} {sql_type}")
     for name, sql_type in (("tw", "INTEGER"), ("th", "INTEGER"), ("parent", "TEXT")):
@@ -192,6 +194,7 @@ def init():
     conn().execute("CREATE INDEX IF NOT EXISTS idx_files_vec_present ON files(id) WHERE status='done' AND vec IS NOT NULL")
     # Avoid scanning every embedding-bearing row when few files have OCR text.
     conn().execute("CREATE INDEX IF NOT EXISTS idx_files_ocr_present ON files(id) WHERE status='done' AND ocr IS NOT NULL AND ocr != ''")
+    conn().execute("CREATE INDEX IF NOT EXISTS idx_files_prompt_present ON files(id) WHERE status='done' AND prompt IS NOT NULL AND prompt != ''")
     conn().commit()
 
 

@@ -98,6 +98,7 @@ public sealed class HideRules
 {
     [JsonPropertyName("min_side")] public int MinSide { get; set; }
     [JsonPropertyName("min_side_mode")] public string MinSideMode { get; set; } = "short";
+    [JsonPropertyName("windows_recent")] public bool WindowsRecent { get; set; } = true;
     [JsonPropertyName("textures")] public bool Textures { get; set; }
     [JsonPropertyName("types")] public List<string> Types { get; set; } = [];
     [JsonPropertyName("texture_count")] public int TextureCount { get; set; }
@@ -158,6 +159,20 @@ public sealed class FileDetails
     [JsonPropertyName("swatches")] public List<SwatchShare> Swatches { get; set; } = [];
     /// <summary>Text found inside the picture by OCR (empty when none or not read yet).</summary>
     [JsonPropertyName("ocr")] public string Ocr { get; set; } = "";
+    /// <summary>The words the picture was generated from, when its file says so.</summary>
+    [JsonPropertyName("prompt")] public PromptInfo? Prompt { get; set; }
+}
+
+public sealed class PromptInfo
+{
+    [JsonPropertyName("text")] public string Text { get; set; } = "";
+    [JsonPropertyName("negative")] public string Negative { get; set; } = "";
+    [JsonPropertyName("model")] public string Model { get; set; } = "";
+    [JsonPropertyName("seed")] public string Seed { get; set; } = "";
+    [JsonPropertyName("tool")] public string Tool { get; set; } = "";
+    /// <summary>How many files were made from this prompt or a small change of it, this one included.</summary>
+    [JsonPropertyName("files")] public int Files { get; set; }
+    [JsonIgnore] public string Facts => string.Join("  ·  ", new[] { Model, Seed.Length > 0 ? "Seed " + Seed : "" }.Where(x => x.Length > 0));
 }
 
 public sealed class OcrPending

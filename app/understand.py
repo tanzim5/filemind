@@ -1,14 +1,15 @@
 """Reads a typed or spoken question ("find me a file from 5th August, red colour") into exact filters plus the words left
 over for the meaning search. Pure: no database, no model, so it is instant and easy to test.
 
-understand(text, now, utc_offset_min, day_first) -> {text, without, filters, kinds, color, source, favourite, chips}
+understand(text, now, utc_offset_min, day_first) -> {text, phrase, without, filters, soft, kinds, color, source, favourite, chips}
+phrase is text with the colour words still in their places ("a woman in a green saree"), which is what the model should read.
 Filters use the engine's own names (after, before, min_size, max_size, min_pixels, min_duration, max_duration, min_fps, aspect, codec).
 """
 import calendar
 import re
 from datetime import datetime, timezone
 
-from . import colors, names
+from . import bangla, colors, looks, names, when
 
 MONTHS = {"january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3, "april": 4, "apr": 4, "may": 5, "june": 6, "jun": 6,
           "july": 7, "jul": 7, "august": 8, "aug": 8, "september": 9, "sept": 9, "sep": 9, "october": 10, "oct": 10,
@@ -29,7 +30,7 @@ _DAY = 86400
 FILLERS = [r"um+", r"uh+", r"er+m?", r"please", r"can you", r"could you", r"would you", r"will you", r"i'?m looking for", r"i am looking for",
            r"i need", r"i want", r"show me", r"find me", r"get me", r"search(?:ing)?(?: for)?", r"look(?:ing)?(?: for| up)?",
            r"find(?:ing)?", r"show(?:ing)?(?: me)?", r"trying to find", r"where (?:is|are)", r"do i have", r"open",
-           r"give me", r"pull up", r"get", r"all of the", r"all the", r"all", r"some", r"any", r"the", r"my", r"a file", r"files?", r"stuff"]
+           r"give me", r"pull up", r"get", r"only", r"just(?! now)", r"no(?=,)", r"actually", r"instead", r"rather", r"all of the", r"all the", r"all", r"some", r"any", r"the", r"my", r"a file", r"files?", r"stuff", r"things?"]
 GLUE_END = {"of", "with", "from", "a", "an", "the", "that", "file", "files", "and", "in", "on", "at", "for", "by", "to", "which", "taken",
             "made", "is", "are", "was", "were", "have", "has", "me", "my", "about", "showing", "where", "or", "than", "over", "under"}
 GLUE_START = {"of", "with", "from", "that", "file", "files", "and", "in", "on", "at", "for", "by", "to", "which", "taken", "made", "is", "are",
@@ -43,6 +44,7 @@ _KIND_LABEL = {"video": "Videos", "image": "Photos", "audio": "Sounds", "doc": "
 _COLOR_BARE = {"red": "red", "orange": "orange", "yellow": "yellow", "green": "green", "teal": "teal", "cyan": "cyan", "blue": "blue",
                "purple": "purple", "magenta": "magenta", "pink": "pink", "brown": "brown", "white": "white", "grey": "grey", "gray": "grey",
                "black": "black", "violet": "purple", "turquoise": "teal", "beige": "tan", "reddish": "red", "bluish": "blue",
+               "light blue": "sky", "sky blue": "sky", "dark blue": "navy", "navy blue": "navy", "light green": "lime", "lime green": "lime", "hot pink": "pink",
                "greenish": "green", "yellowish": "yellow", "pinkish": "pink", "purplish": "purple", "orangish": "orange", "brownish": "brown"}
 _COLOR_NEEDS_WORD = {k: k for k, _, _ in colors.SWATCHES if k not in _COLOR_BARE}
 _COLOR_NEEDS_WORD.update({"golden": "amber", "gold": "amber", "dark blue": "navy", "light blue": "sky", "sky blue": "sky", "dark green": "forest",
@@ -53,15 +55,49 @@ _AMBIGUOUS_SOURCES = {"camera", "screenshot", "creation", "flow", "downloads", "
 
 # How people say they half remember something. Taken out of the meaning text; real content words stay.
 MEMORY_FILLERS = [
+    r"what (?:was|were|did) (?:i|we)(?: (?:working(?: on)?|doing|making|editing|do|make|edit|open))?",
     r"if (?:i|we) (?:remember|recall)(?: (?:rightly|correctly))?", r"i'?m (?:pretty |fairly |almost )?sure",
     r"(?:i|we) (?:think|thought|remember|recall|believe|guess|reckon)(?: (?:it|that|there) (?:was|is|had|were))?",
     r"(?:i|we)(?:'ve| have| had)? (?:saw|seen|see|watched|took|taken|made|shot|filmed|recorded|downloaded|saved|created|edited|"
     r"got|received|sent|looked at|was looking at|was working on|worked on|used|had)(?: (?:it|them))?",
-    r"(?:that|this|the) one", r"(?:that|the|some) thing(?: with| about| of)?",
+    r"(?:that|this|the) one", r"(?:that|this|the|some|a) thing(?: with| about| of)?(?! in\b)",
     r"(?:something|anything|some ?thing)(?: (?:with|about|of|like|showing))?",
     r"there (?:was|is|were)", r"(?:it|that) (?:was|is|had)",
-    r"some (?:kind|sort) of", r"(?:kind|sort) of", r"probably", r"maybe", r"perhaps", r"possibly", r"somewhere"]
+    r"some (?:kind|sort) of", r"(?:kind|sort) of", r"probably", r"maybe", r"perhaps", r"possibly", r"somewhere",
+    r"(?:that )?(?:i|we) (?:was |were |had been |have been |am |'m )?(?:working on|editing|making|designing|rendering|using|looking at|opened|had open|worked with|worked in)(?: (?:it|them))?",
+    r"(?:worked on|working on|opened|downloaded|was working)(?: (?:it|them))?", r"had (?:it |them )?open", r"it (?:has|had|looked|looks|contains)",
+    r"or something(?: like (?:that|this))?", r"or whatever", r"and so on", r"et cetera", r"such and such", r"you know", r"i mean", r"i guess",
+    r"details?(?= ?$)", r"what was (?:it|that)"]
 _MEMORY = r"\b(?:" + "|".join(MEMORY_FILLERS) + r")\b"
+# Sounds and words people make while they look for the next one. They can sit anywhere in a spoken sentence.
+_HESITATION = (r"\b(?:u+m+|u+h+m*|e+rm+|h+m+|a+h+)\b[,.]*|(?<=[a-z]),?\s+(?:like|you know|i mean)\s*,|^\s*(?:(?:so|okay|ok|well|yeah|hey|hi|now|then|and|also|but)\b[\s,]*)+"
+               r"|(?<=,)\s*(?:so|and then|then|also|well|yeah)\b|(?<=\bwas)\s+like\b|(?<=\bi)\s+(?:was\s+)?like(?=\s+(?:working|editing|making|looking))")
+# What the person did with the file decides which of its dates counts.
+_WORKED = (r"\b(?:work(?:ed|ing)|edit(?:ed|ing)?|mak(?:e|ing)|made|open(?:ed)?|using|used|render(?:ed|ing)|export(?:ed|ing)|sav(?:ed|ing)|creat(?:ed|ing)|"
+           r"design(?:ed|ing)|download(?:ed|ing)?|chang(?:ed|ing)|animat(?:ed|ing)|had it)\b")
+_TOOK = r"\b(?:i|we)(?:'ve|'d)?\s+(?:have\s+|had\s+)?(?:took|taken|shot|filmed|photographed|captured|recorded)\b|\b(?:taken|shot|filmed) (?:on|in|at|by|last|this|yesterday)\b"
+# Said to File Mind, not about a file.
+_COMMANDS = [("clear", r"(?:start (?:over|again|from scratch)|clear(?: (?:it|that|all|everything|the search))?|new search|forget (?:it|that|everything)|reset)"),
+             ("back", r"(?:go back|undo(?: that)?|scratch that|take that back|remove (?:that|the last one)|not that)"),
+             ("done", r"(?:that'?s (?:it|all|the one)|stop(?: listening)?|i'?m done|done|thanks?(?: you)?|found it|that is it|got it)")]
+_COMMANDS_BN = {"clear": "আবার শুরু করো|নতুন করে|সব মুছো|বাদ দাও সব", "back": "এটা বাদ|এটা বাদ দাও|বাদ দাও|আগেরটা", "done": "হইছে|হয়েছে|ব্যাস|থামো|পাইছি|পেয়েছি|ধন্যবাদ"}
+
+
+def command(text: str) -> str | None:
+    """"start over", "scratch that", "that's it": what to do with the search, when the sentence is nothing else."""
+    said = re.sub(r"[.,!?।]+", " ", (text or "").lower().replace("’", "'")).strip()
+    said = re.sub(r"^(?:(?:ok|okay|no|yeah|well|now|please|and|so)\s+)+|\s+please$", "", said)
+    for name, pattern in _COMMANDS:
+        if re.fullmatch(pattern, said) or said in _COMMANDS_BN[name].split("|"):
+            return name
+    return None
+
+
+_INSTEAD = re.compile(r"\s*(?:(?:no|nope|nah)(?:\s*[,.]|\s+(?:the|it|it's|its|i|that|wait|sorry|actually)\b)|(?:actually|sorry|wait|i mean)\b|না(?:\s*[,।]|\s+))", re.I)
+
+
+_EMPTY = {"thing", "things", "one", "ones", "it", "was", "ago", "this", "that", "there", "something", "stuff", "item", "work", "project", "colour", "with", "i", "had", "just",
+          "and", "then", "so", "like", "no", "last", "only", "ones", "the", "some", "bit", "lot", "lots", "little", "of", "in", "too", "also", "were", "is", "much", "mostly"}
 
 _VAGUE = r"(?:about|around|roughly|approximately|approx|maybe|probably|perhaps|like|sometime|some time|give or take)"
 _VAGUE_MON = r"(?:about|around|roughly|approximately|sometime(?:\s+(?:in|around))?|some time in|probably in|maybe in)"
@@ -169,6 +205,9 @@ def _place(T):
 
 
 def _norm_numbers(t: str) -> str:
+    counts = "|".join(sorted(_ONES, key=len, reverse=True))
+    t = re.sub(rf"\b({counts})(?=\s*(?:or|to|-)\s*(?:{counts}|\d+)\s+(?:minute|hour|day|week|month|year)s?\b)", lambda m: str(_ONES[m.group(1)]), t)
+    t = re.sub(r"\b(?:an?|one)\s+(minute|hour|day|week|month|year)\s+or\s+(?:two|so)\b", lambda m: f"1 or 2 {m.group(1)}s" if m.group(0).endswith("two") else f"1 {m.group(1)}", t)
     # Dictation often separates units and spells out media terms.
     t = re.sub(r"\bframes? (?:per|a) second\b", "fps", t)
     t = re.sub(r"\bten eighty p\b", "1080p", t)
@@ -238,7 +277,10 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
     today0 = day_start(today_dt.year, today_dt.month, today_dt.day)
     original = (text or "").strip()
     low = original.lower().replace("’", "'")
+    low, spoken_bangla = bangla.to_english(low)
     low = re.sub(r"[?!;]+", " ", low)
+    for _ in range(2):
+        low = re.sub(r"\s+", " ", re.sub(_HESITATION, " ", low))
     low = re.sub(r"\bcolou?rs?\b", "colour", low)
     low = _norm_numbers(low)
     low = re.sub(r"\b([48])\s+k\b", r"\1k", low)
@@ -246,8 +288,14 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
     low = re.sub(r"\b(?:now |and )?(?:show me |give me )?(?:just |only )?(?:the |those |these )?"
                  r"(vertical|horizontal|square|4k|8k|1080p|720p) ones[., ]*$", r"\1", low)
     low = re.sub(r"\b(?:now |and )?(?:show me )?(?:only |just )?(?:the )?(nighttime|night|daytime|outdoor|indoor|sunset) ones\b", r"\1", low)
-    out = {"text": "", "without": None, "filters": {}, "kinds": [], "color": None, "source": None, "favourite": False,
+    out = {"text": "", "phrase": "", "without": None, "filters": {}, "kinds": [], "color": None, "source": None, "favourite": False,
            "soft": {}, "chips": []}
+    if (order := command(original)):
+        out["command"] = order
+        return out
+    if _INSTEAD.match(original):                       # "no, the blue one": takes the place of what was said before
+        out["instead"] = True
+        low = re.sub(r"^\s*(?:(?:no|nope|nah|actually|sorry|wait|i mean|rather)\b[\s,.]*)+", "", low)
     if not low.strip():
         return out
     T = _Text(" " + low + " ")
@@ -275,7 +323,8 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
         date_chip = label or _range_label(a, b, off)
 
     soft = out["soft"]
-    fuzzy = _fuzzy_date(T, today_dt, today0, off, day_start, add_months)
+    recent = when.read(T, now, today0)
+    fuzzy = (*recent, True) if recent else _fuzzy_date(T, today_dt, today0, off, day_start, add_months)
     m = None if fuzzy else T.take(rf"\b(?:{_PREP}\s+)?(?:the\s+)?(today)\b")
     if fuzzy:
         a, b, label, is_soft = fuzzy
@@ -340,6 +389,12 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
 
     if date_chip:
         chips.append(["date", "Date", date_chip, False])
+
+    # ---- "I was working on", "I took": which of a file's dates the time is about
+    if date_chip or "after" in soft:
+        touch = "taken" if re.search(_TOOK, low) else "worked" if re.search(_WORKED, low) or recent and now - recent[0] < 3 * _DAY else None
+        if touch:
+            soft["touch"] = touch
 
     # ---- a folder place ("probably on my desktop"): a soft hint, read before the kinds so "in my videos" is a place
     place = _place(T)
@@ -417,6 +472,9 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
         if T.take(pat):
             f["codec"] = codec; chips.append(("codec", "Codec", codec.upper())); break
 
+    if T.take(r"\bscreen\s*(?:recordings?|records?|captures?\s+videos?)\b"):
+        out["source"] = "screenrec"
+
     # ---- kinds
     kinds = []
     if T.take(r"\bmusic videos?\b"):
@@ -439,19 +497,43 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
         bare = "|".join(sorted(_COLOR_BARE, key=len, reverse=True))
         m = T.take(rf"\b(?:in\s+(?:a\s+)?)?(?:{needs})\s+(?:colou?r(?:ed|s)?|tones?|tinted|hues?|shades?)\b")
         key = None
+        found_colours, spot = [], None
         if m:
+            spot = m.start()
             word = re.sub(r"^(?:in\s+(?:a\s+)?)", "", m.group(0).strip())
             word = re.sub(r"\s+(?:colou?r(?:ed|s)?|tones?|tinted|hues?|shades?)$", "", word)
             key = _COLOR_NEEDS_WORD.get(word)
-        else:
-            m = T.take(rf"\b(?:in\s+(?:a\s+)?)?({bare})(?:\s+(?:colou?r(?:ed|s)?|tones?|tinted|hues?|shades?))?\b")
-            key = _COLOR_BARE[m.group(1)] if m else None
-        if key:
-            out["color"] = key
-            color_chip = ["color", "Colour", _COLOR_LABEL.get(key, key.title()), False]
+            if key:
+                found_colours.append(key)
+                T.s = T.s[:spot] + f" \u2039{word.replace(' ', '_')}\u203a " + T.s[spot + 1:]
+        # Every colour that was named counts; the word leaves a mark where it stood, so the model still reads it in place.
+        for _ in range(4):
+            m = re.search(rf"(?<!without )(?<!\bno )(?<!\bnot )\b(?:(?:in\s+(?:a\s+)?)?({bare})\s+(?:colou?r(?:ed|s)?|tones?|tinted|hues?|shades?)|({bare}))\b(?!\u203a)", T.s)
+            if not m:
+                break
+            word = m.group(1) or m.group(2)
+            T.s = f"{T.s[:m.start()]} \u2039{word.replace(' ', '_')}\u203a {T.s[m.end():]}"
+            if _COLOR_BARE[word] not in found_colours:
+                found_colours.append(_COLOR_BARE[word])
+        if found_colours:
+            out["color"] = key = found_colours[0]
+            color_chip = ["color", "Colour", ", ".join(_COLOR_LABEL.get(k, k.title()) for k in found_colours), False]
             chips.append(color_chip)
+    # ---- how the colours feel: pastel, dark, neon...
+    moods = []
+    for word in sorted(looks.WORDS, key=len, reverse=True):
+        m = re.search(rf"\b{re.escape(word)}(?:\s+(?:colou?r(?:ed|s)?|tones?|hues?|shades?|look|style))?(?!\w)", T.s)
+        if m and not (word in ("cool", "cold", "warm", "bright", "faded") and not re.search(r"colour|tone|hue|shade|look|light", m.group(0) + T.s[m.end():m.end() + 9])):
+            T.s = f"{T.s[:m.start()]} \u2039{word.replace(' ', '_')}\u203a {T.s[m.end():]}"
+            if looks.WORDS[word] not in moods:
+                moods.append(looks.WORDS[word])
+    if moods:
+        soft["moods"] = moods
+        chips.append(["mood", "Look", ", ".join(looks.LABEL[k] for k in moods), True])
     # ---- where it came from
-    if T.take(r"\b(?:exclude|excluding|without|no)\s+(?:ai[ -]?)?generated(?:\s+(?:images|content|ones|files))?\b"):
+    if out["source"]:
+        pass
+    elif T.take(r"\b(?:exclude|excluding|without|no)\s+(?:ai[ -]?)?generated(?:\s+(?:images|content|ones|files))?\b"):
         out["source"] = "non_generated"
     elif T.take(r"\bscreenshots?\b"):
         out["source"] = "screenshot"
@@ -463,7 +545,7 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
         for key, (label, _) in names.LABEL.items():
             if key in _AMBIGUOUS_SOURCES:
                 continue
-            words = {key, "hugging face" if key == "huggingface" else label.lower().split(" ")[0]} | ({"hf"} if key == "higgsfield" else set())
+            words = {key.replace("_", " "), label.lower() if key in ("huggingface", "screenrec") or label.lower().startswith("screen") else label.lower().split(" ")[0]} | ({"hf"} if key == "higgsfield" else set())
             alt = "|".join(map(re.escape, words))
             if T.take(rf"\b(?:from|by|made (?:with|in|by)|generated (?:with|by|in)|in|on|using|with)?\s*\b({alt})\b(?:\s+(?:images?|videos?|pics?|clips?|files?|generations?))?"):
                 out["source"] = key
@@ -481,8 +563,52 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
         rest = rest[:m.start()].strip()
 
     # ---- what is left is the search
-    words = [w.strip(".,;:!?") for w in re.split(r"\s+", rest.replace(",", " "))]
-    words = [w for w in words if w]
+    everything = [w.strip(".,;:!?") for w in re.split(r"\s+", rest.replace(",", " "))]
+    leftover = _tidy([w for w in everything if w and w[0] != "\u2039"])
+    leftover = _bare(leftover)
+    if all(w in _EMPTY or w in ("a", "an", "the") for w in leftover.split()):
+        leftover = ""                                 # "that thing", "the one": nothing to search by meaning
+    out["text"] = leftover
+    out["phrase"] = _bare(_tidy([w.strip("\u2039\u203a").replace("_", " ") for w in everything if w])) if leftover else ""
+    if spoken_bangla and leftover and (typed := bangla.typed(original)):
+        out["typed"] = typed                          # a file can carry the word as it was typed in its name
+    # A colour beside other content ("a red picture of a car") ranks red higher; a colour alone ("red photos") filters.
+    if out["color"] and leftover:
+        soft["color"] = out["color"]
+        out["color"] = None
+        color_chip[1], color_chip[3] = "Colour (preferred)", True
+    if out["color"] or soft.get("color"):
+        if len(found_colours) > 1:
+            soft["colors"] = found_colours
+        if leftover and (of := _things_coloured(everything)):
+            soft["colors_of"] = of
+    if leftover:
+        chips.append(("text", "Text", leftover))
+    if out["without"]:
+        chips.append(("without", "Without", out["without"]))
+    out["chips"] = [{"key": c[0], "label": c[1], "value": c[2], "soft": bool(c[3]) if len(c) > 3 else False} for c in chips]
+    return out
+
+
+def _things_coloured(words: list[str]) -> list[str]:
+    """The colours said about one thing in the picture ("a red car"), not about the picture ("a cartoon in red")."""
+    out = []
+    for word, after in zip(words, words[1:]):
+        if word.startswith("\u2039") and after[0] != "\u2039" and after not in _EMPTY and after not in GLUE_START:
+            key = _COLOR_BARE.get(word.strip("\u2039\u203a").replace("_", " "))
+            if key:
+                out.append(key)
+    return out
+
+
+def _bare(said: str) -> str:
+    """"the one with a truck too" -> "a truck"."""
+    said = re.sub(r" (?:too|also|as well)$", "", said)
+    return re.sub(r"^(?:the )?ones? (?:with|where|that has|that had|which had|which has) (?=\w)", "", said)
+
+
+def _tidy(words: list[str]) -> str:
+    """The words left to search for, without the lead-ins, loose articles and joining words around them."""
     # Lead-ins can end up in front only once the dates and kinds have been taken out ("from october, photos
     # i'm looking for"), so sweep them again here.
     for _ in range(4):
@@ -503,19 +629,7 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
                                                      (words[i + 1] in ("a", "an", "the") or words[i + 1] in GLUE_START))]
     if all(w in ("a", "an", "the") for w in words):
         words = []                                    # only an article is left: nothing to search by meaning
-    leftover = " ".join(words).strip(" .,")
-    out["text"] = leftover
-    # A colour beside other content ("a red picture of a car") ranks red higher; a colour alone ("red photos") filters.
-    if out["color"] and leftover:
-        soft["color"] = out["color"]
-        out["color"] = None
-        color_chip[1], color_chip[3] = "Colour (preferred)", True
-    if leftover:
-        chips.append(("text", "Text", leftover))
-    if out["without"]:
-        chips.append(("without", "Without", out["without"]))
-    out["chips"] = [{"key": c[0], "label": c[1], "value": c[2], "soft": bool(c[3]) if len(c) > 3 else False} for c in chips]
-    return out
+    return " ".join(words).strip(" .,")
 
 
 def _absolute_dates(T, f, today_dt, today0, off, day_first, day_start, add_months, range_label):

@@ -67,6 +67,30 @@ public class FileQueryTests
         Assert.Null(q.Soft);
     }
 
+    [Fact] public void AClueCanBeTakenBackWithoutTouchingTheRest()
+    {
+        var q = new FileQuery();
+        Assert.False(q.ToSearchBody(["a red car"], 10, 0).ContainsKey("ignore"));
+        var earlier = q.Clone();
+        q.TakeBack(new UnderstoodChip { Key = "color", Value = "Red" }, "a red car");
+        q.TakeBack(new UnderstoodChip { Key = "date", Value = "Last week" }, "from last week | maybe");
+        Assert.Empty(earlier.TakenBack);                                  // going back in history brings the clue back
+        Assert.Equal(["color|a red car", "date|from last week | maybe"], Assert.IsAssignableFrom<IReadOnlyList<string>>(q.ToSearchBody(["a red car"], 10, 0)["ignore"]));
+        q.KeepTakenBack(["from last week | maybe"]);                      // the first question is gone, and what was said about it
+        Assert.Equal(["date|from last week | maybe"], q.TakenBack);
+    }
+
+    [Fact] public void ResultsSayWhyTheyAreHere()
+    {
+        var r = JsonSerializer.Deserialize<SearchResult>("""
+            {"files":[{"id":1,"why":["9 minutes ago","Red"]},{"id":2}],"understood":[{"key":"color","label":"Colour","value":"Red","q":1}]}
+            """)!;
+        Assert.Equal("9 minutes ago  ·  Red", r.Files[0].WhyText);
+        Assert.Equal("", r.Files[1].WhyText);
+        Assert.Equal(1, r.Understood[0].Question);
+        Assert.Equal("clear", JsonSerializer.Deserialize<Understood>("""{"text":"","command":"clear"}""")!.Command);
+    }
+
     [Fact] public void EnginesWithoutSoftStillWork()
     {
         var u = JsonSerializer.Deserialize<Understood>("""{"text":"a cat","filters":{}}""")!;

@@ -6,7 +6,7 @@ namespace FileMind.Core;
 public sealed record TimelineMonth(int Year, int Month, int Start, int Count)
 {
     /// <summary>"Dec 2026" in the person's own language; files with no date end up in 1970.</summary>
-    public string Label => Year <= 1970 ? "No date" : new DateTime(Year, Month, 1).ToString("MMM yyyy", CultureInfo.CurrentCulture);
+    public string Label => Year <= 1970 ? "No date" : Dates.Month(new DateTime(Year, Month, 1));
 }
 
 /// <summary>A mark on the ruler beside the gallery, <paramref name="At"/> pixels from its top.</summary>

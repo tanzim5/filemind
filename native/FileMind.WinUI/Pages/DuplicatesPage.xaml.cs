@@ -191,7 +191,7 @@ public sealed partial class DuplicatesPage : Page
         var info = new StackPanel { Spacing = 1, Width = W };
         info.Children.Add(new TextBlock { Text = f.Name, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis });
         var folder = System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(f.Path) ?? "");
-        var when = DateTimeOffset.FromUnixTimeSeconds((long)f.Mtime).LocalDateTime.ToString("d MMM yyyy");
+        var when = Dates.Day(f.Mtime);
         var dims = f.Width is > 0 && f.Height is > 0 ? $" · {f.Width}×{f.Height}" : "";
         info.Children.Add(new TextBlock
         {

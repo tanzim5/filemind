@@ -935,7 +935,7 @@ public sealed partial class MainWindow : Window
                 _devPageDone = true;
                 _ = Pages.LibraryPage.Current?.DevWorkspaceAsync(dev);
             }
-            else if (!_devPageDone && dev is "timeline" or "timeline-jump" or "autoscroll")
+            else if (!_devPageDone && dev is "timeline" or "timeline-jump" or "timeline-drag" or "autoscroll")
             {
                 _devPageDone = true;
                 _ = Pages.LibraryPage.Current?.DevTimelineAsync(dev);
@@ -998,6 +998,13 @@ public sealed partial class MainWindow : Window
                 _devPageDone = true;
                 var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(9) };
                 t.Tick += (_, _) => { t.Stop(); if (dev == "settings") OpenSettings(); else Pages.LibraryPage.Current?.DevFirstRun(); };
+                t.Start();
+            }
+            else if (!_devPageDone && dev == "library-say")
+            {
+                _devPageDone = true;
+                var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+                t.Tick += (_, _) => { t.Stop(); _ = Pages.LibraryPage.Current?.DevSayAsync((Environment.GetEnvironmentVariable("FILEMIND_DEV_SAY") ?? "").Split('|')); };
                 t.Start();
             }
             else if (!_devPageDone && dev == "library-ref")

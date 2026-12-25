@@ -9,7 +9,9 @@
       <Grid CornerRadius="6" Background="{x:Bind Placeholder}" CanDrag="True" Tag="{x:Bind}"
             DragStarting="Tile_DragStarting" Tapped="Tile_Tapped" RightTapped="Tile_RightTapped"
             PointerMoved="Tile_Moved" PointerEntered="Tile_PointerEntered" PointerExited="Tile_PointerExited">
-        <Image Source="{x:Bind Thumb}" Stretch="UniformToFill" Visibility="{x:Bind ThumbVisible}"/>
+        <Image Source="{x:Bind Thumb, Mode=OneWay}" Opacity="{x:Bind ThumbOpacity, Mode=OneWay}" Stretch="UniformToFill" Visibility="{x:Bind ThumbVisible}">
+          <Image.OpacityTransition><ScalarTransition Duration="0:0:0.14"/></Image.OpacityTransition>
+        </Image>
         <Border x:Name="DocumentPreview" x:Load="{x:Bind IsWord}" Background="#FAFAF8" Padding="16">
           <TextBlock Text="{x:Bind DocumentText, Mode=OneWay}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
                      FontFamily="Segoe UI, Nirmala UI" FontSize="12" Foreground="#212121"/>
@@ -18,8 +20,10 @@
         <local:LineIcon Kind="{x:Bind IconKind}" Size="38" Opacity="0.5" Visibility="{x:Bind GlyphVisible}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         <local:AudioCard x:Name="SoundPreview" x:Load="{x:Bind IsAudio}" Vm="{x:Bind}"/>
         <Rectangle Fill="{StaticResource TileScrimBrush}" Height="70" VerticalAlignment="Bottom"
-                   Visibility="{x:Bind NameVisible, Mode=OneWay}"/>
-        <TextBlock Text="{x:Bind Name}" FontSize="12" Margin="12,0,12,10" VerticalAlignment="Bottom"
+                   Visibility="{x:Bind ScrimVisible, Mode=OneWay}"/>
+        <TextBlock x:Name="WhyLine" x:Load="{x:Bind HasWhy}" Text="{x:Bind WhyText}" FontSize="12" Margin="12,0,26,9" VerticalAlignment="Bottom"
+                   TextTrimming="CharacterEllipsis" MaxLines="1" Foreground="#E6FFFFFF" IsHitTestVisible="False"/>
+        <TextBlock Text="{x:Bind Name}" FontSize="12" Margin="{x:Bind NameMargin}" VerticalAlignment="Bottom"
                    TextTrimming="CharacterEllipsis" MaxLines="1" Foreground="White"
                    Visibility="{x:Bind NameVisible, Mode=OneWay}"/>
         <Border Width="11" Height="11" CornerRadius="6" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,10,13" BorderBrush="#CCFFFFFF" BorderThickness="1.5"
@@ -87,7 +91,7 @@
             <StackPanel x:Name="SecFolders" Spacing="8">
               <Grid>
                 <TextBlock Text="Folders" Style="{StaticResource SectionLabel}" VerticalAlignment="Center"/>
-                <Button Style="{StaticResource GlassButton}" HorizontalAlignment="Right" Padding="6,1" CornerRadius="4" Click="AddFolder_Click" ToolTipService.ToolTip="Add a folder">
+                <Button Style="{StaticResource GlassButton}" HorizontalAlignment="Right" Padding="6,1" CornerRadius="4" Click="AddFolder_Click" ToolTipService.ToolTip="Add a folder" AutomationProperties.Name="Add a folder">
                   <local:LineIcon Kind="plus" Size="11"/></Button>
               </Grid>
               <StackPanel x:Name="FolderList" Spacing="2"/>
@@ -202,7 +206,7 @@
             <Button Style="{StaticResource GlassButton}" Click="Delete_Click" Padding="9,5" Background="#FF9C2536" BorderBrush="#FFB74352">
               <StackPanel Orientation="Horizontal" Spacing="6"><local:LineIcon Kind="trash" Size="13" Foreground="White"/><TextBlock Text="Delete" FontSize="12.5" Foreground="White"/></StackPanel></Button>
             <Button Style="{StaticResource GlassButton}" Content="Select all" FontSize="12.5" Click="SelectAll_Click" Padding="9,5"/>
-            <Button Style="{StaticResource BarButton}" Click="SelectNone_Click" ToolTipService.ToolTip="Clear selection"><local:LineIcon Kind="close" Size="12"/></Button>
+            <Button Style="{StaticResource BarButton}" Click="SelectNone_Click" ToolTipService.ToolTip="Clear selection" AutomationProperties.Name="Clear selection"><local:LineIcon Kind="close" Size="12"/></Button>
           </StackPanel>
         </Grid>
 
@@ -220,7 +224,7 @@
                 <Image x:Name="Preview" Stretch="Uniform"/>
                 <local:LineIcon x:Name="PreviewGlyph" Size="52" Opacity="0.5"/>
                 <Button x:Name="PlayBtn" Style="{StaticResource GlassButton}" HorizontalAlignment="Center" VerticalAlignment="Center"
-                        CornerRadius="10" Padding="20,16" Click="Open_Click" Visibility="Collapsed" ToolTipService.ToolTip="Play in your default player">
+                        CornerRadius="10" Padding="20,16" Click="Open_Click" Visibility="Collapsed" ToolTipService.ToolTip="Play in your default player" AutomationProperties.Name="Play in your default player">
                   <local:LineIcon Kind="play" Size="22"/></Button>
               </Grid>
             </Border>

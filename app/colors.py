@@ -18,6 +18,10 @@ NEUTRAL = {"white", "grey", "charcoal", "black", "cream"}
 MIN_SHARE = 0.16          # a colour must cover this much of a picture to count as "a green picture"
 
 
+def label(key: str) -> str:
+    return next((name for k, name, _ in SWATCHES if k == key), key.title())
+
+
 def _rgb(hexcolor: str):
     h = hexcolor.lstrip("#")
     return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)

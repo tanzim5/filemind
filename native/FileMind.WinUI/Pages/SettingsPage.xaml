@@ -160,6 +160,11 @@
               <StackPanel Spacing="2"><TextBlock Text="Keep running in the tray"/><TextBlock Text="When the window is closed, so the shortcut keeps working." Style="{StaticResource Helper}"/></StackPanel>
               <ToggleSwitch x:Name="KeepSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Keep_Toggled"/>
             </Grid>
+            <Grid ColumnSpacing="16">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel Spacing="2"><TextBlock Text="Use Windows' recent files"/><TextBlock Text="Helps with “the one I had open an hour ago”. Windows already keeps this list; File Mind only reads it here on this PC." Style="{StaticResource Helper}" TextWrapping="Wrap"/></StackPanel>
+              <ToggleSwitch x:Name="RecentSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Recent_Toggled" AutomationProperties.Name="Use Windows' recent files"/>
+            </Grid>
             <RadioButtons x:Name="OcrChoice" Header="Find words inside pictures (OCR)" SelectionChanged="Ocr_Changed">
               <RadioButton Tag="screens" Content="Screenshots only"/>
               <RadioButton Tag="all" Content="Every picture (slower)"/>

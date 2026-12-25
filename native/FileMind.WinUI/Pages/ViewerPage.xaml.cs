@@ -568,7 +568,7 @@ public sealed partial class ViewerPage : Page
         var isVideo = _item.Kind == "video";
         CopyFrameBtn.Visibility = visual ? Visibility.Visible : Visibility.Collapsed;
         SaveFrameBtn.Visibility = isVideo ? Visibility.Visible : Visibility.Collapsed;
-        ToolTipService.SetToolTip(CopyFrameBtn, isVideo ? "Copy frame" : "Copy image");
+        Ui.Tip(CopyFrameBtn, isVideo ? "Copy frame" : "Copy image");
         FitPillRow();
         _copyFrameItem.Text = _item.Kind == "video" ? "Copy frame" : "Copy image";
         ExportBar.Visibility = ExportSpec.CanExport(_item.Kind) ? Visibility.Visible : Visibility.Collapsed;
@@ -580,6 +580,13 @@ public sealed partial class ViewerPage : Page
         try { BuildStage(); } catch (Exception ex) { App.Log("viewer-stage", ex, ex.Message); ShowStageMessage("This file can't be previewed here."); }
         BuildDetails();
         _ = RefreshInspectorAsync(_cts.Token);
+        _ = NoteLookedAtAsync(_item.Id, _cts.Token);
+    }
+
+    /// <summary>Looked at, not just passed on the way to another file.</summary>
+    private async Task NoteLookedAtAsync(int id, CancellationToken ct)
+    {
+        try { await Task.Delay(1500, ct); await Api.NoteOpenedAsync(id); } catch (OperationCanceledException) { }
     }
 
     private async Task RefreshInspectorAsync(CancellationToken ct)
@@ -1575,7 +1582,7 @@ public sealed partial class ViewerPage : Page
     private Button IconButton(string icon, string tip, RoutedEventHandler click)
     {
         var b = new Button { Style = Ui.Style("GlassButton"), Width = 34, Height = 34, Padding = new Thickness(0), CornerRadius = new CornerRadius(6), Content = new LineIcon { Kind = icon, Size = 14 } };
-        ToolTipService.SetToolTip(b, tip);
+        Ui.Tip(b, tip);
         b.Click += click;
         return b;
     }
@@ -1680,6 +1687,8 @@ public sealed partial class ViewerPage : Page
             _slot.Children.Add(wrap);
         }
 
+        if (info.Prompt is { Text.Length: > 0 } prompt) _slot.Children.Add(PromptSection(prompt));
+
         if (info.Ocr.Length > 0)
         {
             _slot.Children.Add(Header("text", "Text in the picture", "read on this PC"));
@@ -1744,12 +1753,12 @@ public sealed partial class ViewerPage : Page
         _slot.Children.Add(Header("text", "New name", "applied only when you commit"));
         var name = new TextBox { Text = info.Proposed ?? _item.Name, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
         var go = new Button { Style = Ui.Style("GlassAccentButton"), Width = 32, Height = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(6), Content = new LineIcon { Kind = "check", Size = 14 } };
-        ToolTipService.SetToolTip(go, "Save this as the proposed name");
+        Ui.Tip(go, "Save this as the proposed name");
         async void Save()
         {
             var text = name.Text.Trim();
             if (text.Length == 0 || text == _item.Name) return;
-            try { await Api.SetProposedNameAsync(_item.Id, text); ToolTipService.SetToolTip(go, "Saved"); }
+            try { await Api.SetProposedNameAsync(_item.Id, text); Ui.Tip(go, "Saved"); }
             catch (Exception ex) { App.Log("viewer-name", ex, ex.Message); }
         }
         go.Click += (_, _) => Save();
@@ -1829,6 +1838,41 @@ public sealed partial class ViewerPage : Page
     private static string Title(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
 
     // ------------------------------------------------------------------ transcript
+    /// <summary>The words a generated picture was made from, which its file carries but nothing else shows.</summary>
+    private UIElement PromptSection(PromptInfo prompt)
+    {
+        var box = new StackPanel { Spacing = 8 };
+        box.Children.Add(Header("sparkle", "Prompt", prompt.Tool));
+        var words = new TextBlock { Text = prompt.Text, FontSize = 12.5, TextWrapping = TextWrapping.Wrap, MaxLines = 8, TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true, Foreground = Ui.Brush("GlassTextSecondaryBrush") };
+        box.Children.Add(words);
+        if (prompt.Negative.Length > 0)
+            box.Children.Add(new TextBlock { Text = "Without: " + prompt.Negative, FontSize = 12, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true, Foreground = Ui.Brush("GlassTextTertiaryBrush") });
+        if (prompt.Facts.Length > 0) box.Children.Add(new TextBlock { Text = prompt.Facts, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Ui.Brush("GlassTextTertiaryBrush") });
+        var actions = new WrapPanel { Spacing = 6 };
+        Button Act(string text, Action<Button> run)
+        {
+            var b = new Button { Style = Ui.Style("GlassButton"), Content = new TextBlock { Text = text, FontSize = 12 }, Padding = new Thickness(10, 4, 10, 4), CornerRadius = new CornerRadius(6) };
+            b.Click += (_, _) => run(b);
+            actions.Children.Add(b);
+            return b;
+        }
+        Act("Copy prompt", b =>
+        {
+            var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            package.SetText(prompt.Text);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+            ((TextBlock)b.Content).Text = "Copied";
+        });
+        if (prompt.Files > 1)
+        {
+            var id = _item.Id;
+            Act($"{prompt.Files - 1:N0} more with this prompt", _ => { LibraryPage.Request = new LibraryRequest(new FileQuery { Discover = "prompt:" + id }, "Same prompt"); App.Window?.ShowLibrary(); });
+        }
+        words.IsTextTrimmedChanged += (_, _) => { if (words.IsTextTrimmed && actions.Children.Count < 3) Act("Show all of it", b => { words.MaxLines = 0; actions.Children.Remove(b); }); };
+        box.Children.Add(actions);
+        return box;
+    }
+
     private UIElement TranscriptSection()
     {
         var box = new StackPanel { Spacing = 8 };

@@ -244,6 +244,47 @@ class SessionFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent[-1]["text"], "4 seconds")
         self.assertFalse(voice_stream._active)
 
+    async def thoughts(self, said, incoming, **start):
+        """Runs a session. How loud a voice is says which of the sentences it speaks."""
+        import json
+        from app.understand import understand
+        orig = voice_stream.ready_partial, voice_stream.THINKING
+        voice_stream.ready_partial, voice_stream.THINKING = (lambda: True), 3.0
+        self.addCleanup(lambda: (setattr(voice_stream, "ready_partial", orig[0]), setattr(voice_stream, "THINKING", orig[1])))
+
+        class Fake:
+            language = None
+            def partial(self, audio): return said[round(float(np.abs(audio).max()) * 32768 / 4000) - 2]
+            final = partial
+
+        ws = FakeSocket([{"text": json.dumps({"type": "start", "now": 1795000000, "utc_offset_min": 0, "day_first": True, **start})}, *incoming])
+        await voice_stream.run(ws, lambda text, ctx: understand(text, **{k: ctx[k] for k in ("now", "utc_offset_min", "day_first")}), make_recogniser=Fake, vad_fn=energy_vad)
+        return [m for m in ws.sent if m["type"] == "final"]
+
+    @staticmethod
+    def spoken(n):
+        voice = (np.sin(np.arange(SR) / 20.0) * (8000 + 4000 * n)).astype("<i2").tobytes()
+        return [{"bytes": voice}, 0.25, {"bytes": pcm(1.0, False)}, 0.4]
+
+    async def test_a_pause_is_only_a_pause(self):
+        finals = await self.thoughts(["a red car", "it was last week"], [*self.spoken(0), *self.spoken(1), {"bytes": pcm(3.0, False)}], keep=True)
+        self.assertEqual([(m["text"], m.get("more", False)) for m in finals], [("a red car", True), ("it was last week", True), ("", False)])
+        self.assertIn("after", {**finals[1]["understood"]["filters"], **finals[1]["understood"]["soft"]})
+        self.assertFalse(voice_stream._active)
+
+    async def test_without_keep_one_question_is_all(self):
+        finals = await self.thoughts(["a red car", "it was last week"], [*self.spoken(0), *self.spoken(1)])
+        self.assertEqual([(m["text"], m.get("more", False)) for m in finals], [("a red car", False)])
+
+    async def test_half_a_sentence_waits_for_the_rest(self):
+        finals = await self.thoughts(["I was working on a", "red car"], [*self.spoken(0), {"bytes": pcm(1.2, False)}, 0.4, *self.spoken(1), {"bytes": pcm(3.0, False)}], keep=True)
+        self.assertEqual(finals[0]["text"], "I was working on a red car")
+        self.assertEqual(finals[0]["understood"]["text"], "a car")
+
+    async def test_thats_it_ends_it(self):
+        finals = await self.thoughts(["a red car", "that's it"], [*self.spoken(0), *self.spoken(1)], keep=True)
+        self.assertEqual((finals[-1]["understood"]["command"], finals[-1].get("more", False)), ("done", False))
+
     async def test_the_search_is_prepared_during_the_pause_and_cancel_sends_nothing_more(self):
         import threading
         ready, got = threading.Event(), []

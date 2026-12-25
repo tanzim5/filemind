@@ -53,6 +53,11 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
 
     public FileItem Item { get; } = item;
     public string Name => Item.Name;
+    /// <summary>Why a search found it ("9 minutes ago · Red"), in small print on the tile.</summary>
+    public string WhyText => Item.WhyText;
+    public bool HasWhy => Item.Why is { Count: > 0 } && Item.Kind != "audio";
+    public Thickness NameMargin => HasWhy ? new(12, 0, 12, 26) : new(12, 0, 12, 10);
+    public Visibility ScrimVisible => HasWhy ? Visibility.Visible : NameVisible;
     public bool HasThumb => Item.HasThumb;
     public bool IsWord => Item.Ext.Equals(".docx", StringComparison.OrdinalIgnoreCase);
 
@@ -108,9 +113,9 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
     }
 
     public bool Checked { get => _checked; set { if (_checked != value) { _checked = value; Raise(nameof(Checked), nameof(CheckVisible), nameof(CheckBrush), nameof(RingVisibleCheck), nameof(RingVisible)); } } }
-    public bool Hover { get => _hover; set { if (_hover != value) { _hover = value; Raise(nameof(CheckVisible), nameof(NameVisible)); } } }
+    public bool Hover { get => _hover; set { if (_hover != value) { _hover = value; Raise(nameof(CheckVisible), nameof(NameVisible), nameof(ScrimVisible)); } } }
     public bool Focused { get => _focused; set { if (_focused != value) { _focused = value; Raise(nameof(RingVisible)); } } }
-    public bool AlwaysName { get => _always; set { if (_always != value) { _always = value; Raise(nameof(NameVisible)); } } }
+    public bool AlwaysName { get => _always; set { if (_always != value) { _always = value; Raise(nameof(NameVisible), nameof(ScrimVisible)); } } }
     public bool AnyChecked { get => _anyChecked; set { if (_anyChecked != value) { _anyChecked = value; Raise(nameof(CheckVisible)); } } }
 
     public Visibility CheckVisible => _checked || _anyChecked || (_hover && Item.Kind != "audio") ? Visibility.Visible : Visibility.Collapsed;
@@ -131,6 +136,22 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
         item.ThumbFile is { Length: > 0 } f && DiskThumbs is { } dir && PreviewOnDisk(dir, f)
             ? new Uri(System.IO.Path.Combine(dir, f)) : api?.ThumbUri(item.Id);
 
+    /// <summary>While the month ruler is dragged across thousands of files, a tile is its picture's main colour and nothing is
+    /// read or decoded for it. The pictures follow where the drag comes to rest (<see cref="ShowPicture"/>).</summary>
+    public static bool ColoursOnly { get; set; }
+
+    private bool _pictureIn;
+    /// <summary>0 until the picture is decoded, so it fades in over its own colour instead of popping.</summary>
+    public double ThumbOpacity => _pictureIn ? 1 : 0;
+    public void ShowPicture() { if (!_pictureIn) Raise(nameof(Thumb), nameof(ThumbOpacity)); }
+
+    private BitmapImage FadeIn(BitmapImage image)
+    {
+        if (image.PixelWidth > 0) { if (!_pictureIn) { _pictureIn = true; Raise(nameof(ThumbOpacity)); } return image; }
+        image.ImageOpened += (_, _) => { if (!_pictureIn) { _pictureIn = true; Raise(nameof(ThumbOpacity)); } };
+        return image;
+    }
+
     public BitmapImage? Thumb
     {
         get
@@ -142,8 +163,9 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
             {
                 Recency.Remove(hit.Node);
                 Recency.AddFirst(hit.Node);
-                return hit.Image;
+                return FadeIn(hit.Image);
             }
+            if (ColoursOnly) return null;
             var uri = PreviewUri(Item, api);
             if (uri is null) return null;   // launch snapshot and no preview file on disk: the dominant colour stands in
             var image = new BitmapImage { DecodePixelWidth = width, UriSource = uri };
@@ -157,7 +179,7 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
                 Cache.Remove(last.Value);
                 Recency.RemoveLast();
             }
-            return image;
+            return FadeIn(image);
         }
     }
 }

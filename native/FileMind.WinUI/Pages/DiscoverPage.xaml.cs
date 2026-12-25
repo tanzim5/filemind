@@ -150,7 +150,7 @@ public sealed partial class DiscoverPage : Page
     {
         var day = DateTimeOffset.FromUnixTimeSeconds((long)unix).LocalDateTime.Date;
         var ago = (DateTime.Today - day).Days;
-        return ago <= 0 ? "Today" : ago == 1 ? "Yesterday" : ago < 7 ? $"{ago} days ago" : day.ToString(day.Year == DateTime.Today.Year ? "d MMM" : "MMM yyyy");
+        return ago <= 0 ? "Today" : ago == 1 ? "Yesterday" : ago < 7 ? $"{ago} days ago" : day.Year == DateTime.Today.Year ? Dates.DayOfYear(day) : Dates.Month(day);
     }
 
     /// <summary>One large picture and up to three small ones, then the name, how much and when, and its tags.</summary>

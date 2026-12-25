@@ -81,6 +81,20 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
     public Task<SearchResult> SearchWithChipsAsync(IEnumerable<string> texts, FileQuery query, int limit, int offset, CancellationToken ct = default) =>
         PostAsync<SearchResult>("/api/search", query.ToSearchBody(texts, limit, offset), ct);
 
+    /// <summary>The same, but right after the start, while the search model is still loading, <paramref name="early"/> gets what
+    /// names, dates and colours alone can say. The full answer is returned as always.</summary>
+    public async Task<SearchResult> SearchWithChipsAsync(IEnumerable<string> texts, FileQuery query, int limit, Action<SearchResult> early, CancellationToken ct = default)
+    {
+        var body = query.ToSearchBody(texts, limit, 0);
+        body["first"] = true;
+        var found = await PostAsync<SearchResult>("/api/search", body, ct);
+        if (!found.Waiting) return found;
+        ct.ThrowIfCancellationRequested();
+        early(found);
+        body.Remove("first");
+        return await PostAsync<SearchResult>("/api/search", body, ct);
+    }
+
     /// <summary>Reads a typed or spoken question into filters and the words left to search for.</summary>
     public Task<Understood> UnderstandAsync(string text, CancellationToken ct = default) =>
         PostAsync<Understood>("/api/understand", FileQuery.AskContext(text), ct);
@@ -120,6 +134,10 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
     {
         try { using var r = await _http.PostAsJsonAsync("/api/prefs", new { min_side = pixels, min_side_mode = mode }); } catch (Exception) { }
     }
+    /// <summary>Remembers that this file was looked at just now, so "the one I had open an hour ago" finds it.</summary>
+    public async Task NoteOpenedAsync(int id) { try { await PostAsync<JsonElement>($"/api/opened/{id}", null, default); } catch (Exception) { /* only a hint for searching */ } }
+    /// <summary>Whether the files Windows lists as recently opened help the search. The list stays on this PC.</summary>
+    public Task UseWindowsRecentAsync(bool on, CancellationToken ct = default) => PostAsync<JsonElement>("/api/prefs", new { windows_recent = on }, ct);
     public Task<HideRules> GetHideRulesAsync(CancellationToken ct = default) => GetAsync<HideRules>("/api/prefs", ct);
     /// <summary>Changes what the gallery hides. Only what is given changes; nothing is ever deleted.</summary>
     public Task SetHideRulesAsync(bool? textures = null, IEnumerable<string>? types = null, bool? showHidden = null, CancellationToken ct = default)

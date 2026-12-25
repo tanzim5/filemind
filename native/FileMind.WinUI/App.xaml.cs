@@ -10,6 +10,8 @@ internal static class BootClock
     private static bool _done;
     private static string _extra = "";
 
+    public static long Now => Watch.ElapsedMilliseconds;
+
     public static void Mark(string name)
     {
         if (_done) return;
@@ -106,7 +108,7 @@ public partial class App : Application
             if (Environment.GetEnvironmentVariable("FILEMIND_DEV_LAUNCHER") is { Length: > 0 } dev)
             {
                 var t = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
-                t.Tick += (_, _) => { t.Stop(); Launcher.Toggle(); Launcher.DevQuery(dev); };
+                t.Tick += (_, _) => { t.Stop(); _ = Launcher.DevSayAsync(dev.Split('|')); };
                 t.Start();
             }
             _native.ShowTrayIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "filemind.ico"),

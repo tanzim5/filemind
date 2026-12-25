@@ -25,7 +25,7 @@ public sealed record ViewerRequest(FileItem Item, IReadOnlyList<FileItem> Siblin
 
 public sealed record LibraryState(FileQuery Q, List<(string Label, string Query)> Tags, int Similar, string SimilarName, string? ImagePath, string Title)
 {
-    public string Key => Q.ToQueryString(1, 0) + "|" + string.Join("+", Tags.Select(t => t.Query)) + "|" + Similar + "|" + ImagePath + "|" + Title + "|" + string.Join(",", Q.SoftChips);
+    public string Key => Q.ToQueryString(1, 0) + "|" + string.Join("+", Tags.Select(t => t.Query)) + "|" + Similar + "|" + ImagePath + "|" + Title + "|" + string.Join(",", Q.SoftChips) + string.Join(",", Q.TakenBack);
     public static LibraryState Home(string sort) => new(new FileQuery { Sort = sort }, [], 0, "", null, "");
     public static LibraryState From(LibraryRequest r) => new(r.Query.Clone(), r.Tags is { } tags ? [.. tags] : [], r.Similar, r.SimilarName, null, r.Title);
 }
@@ -319,6 +319,8 @@ public sealed partial class LibraryPage : Page
     public LibraryPage()
     {
         InitializeComponent();
+        _rest.Tick += (_, _) => PicturesNow();
+        TileRepeater.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(120) };
         SortMenu.Inside(); LayoutMenu.Inside();
         foreach (var (sec, key) in new (StackPanel, string)[] { (SecLabels, "labels"), (SecSources, "sources"), (QuickColours, "palette"), (SecDetails, "refine"),
                                                                (SecColours, "colours"), (SecMoods, "moods"), (SecFolders, "folders") })
@@ -408,6 +410,7 @@ public sealed partial class LibraryPage : Page
             Busy.IsActive = false;
             StopScrub();
             CancelVoice();
+            PicturesNow();
         };
     }
 
@@ -523,6 +526,20 @@ public sealed partial class LibraryPage : Page
             }
             return;
         }
+        if (what == "timeline-drag")
+        {
+            // A drag down the whole ruler and half of the way back, one step per frame, then a rest.
+            FrameWatch.Mark("drag");
+            for (var i = 0; i <= 180; i++) { Rail.DevPoint(i <= 120 ? i / 120.0 : 1 - (i - 120) / 120.0, true); await Task.Delay(16); }
+            while (_jumping) await Task.Delay(10);
+            var built = Layout.Built.Where(i => i < _tiles.Count).ToList();
+            App.Log("timeline-drag", null, $"stopped with {built.Count} tiles, colours only {TileVm.ColoursOnly}, pictures in {built.Count(i => _tiles[i].ThumbOpacity > 0)}");
+            await Task.Delay(700);
+            FrameWatch.Mark("drag done");
+            built = Layout.Built.Where(i => i < _tiles.Count).ToList();
+            App.Log("timeline-drag", null, $"0.7 s later {built.Count} tiles, colours only {TileVm.ColoursOnly}, with a picture {built.Count(i => _tiles[i].Item.HasThumb && !_tiles[i].IsWord)}, faded in {built.Count(i => _tiles[i].ThumbOpacity > 0)}");
+            return;
+        }
         var auto = App.Window!.AutoScroll;
         if (AutoScroll.Under(TileRepeater.TryGetElement(0)) is not { } list) { App.Log("autoscroll", null, "no list under the pointer"); return; }
         auto.Start(list, new(700, 400));
@@ -591,7 +608,9 @@ public sealed partial class LibraryPage : Page
         _cts.Cancel();
         _cts = new CancellationTokenSource();
         _shownKey = Snapshot().Key;
-        if (!_fromSnapshot) _tiles.Clear();      // snapshot tiles stay until the live page replaces them
+        // What is on screen stays until its replacement is here, so changing a question or a filter never flashes an empty page.
+        _kept = !_fromSnapshot && _tiles.Count > 0;
+        if (_kept) _ = DimKeptAsync(_cts.Token);
         _offset = 0;
         _more = true;
         _loading = false;
@@ -603,6 +622,44 @@ public sealed partial class LibraryPage : Page
         _ = RefreshSuggestionsAsync(_cts.Token);
         _ = RefreshTimelineAsync(_cts.Token);
         await LoadMoreAsync(_cts.Token);
+    }
+
+    /// <summary>The search model is still loading: names, dates and colours have an answer already. The full one takes its place.</summary>
+    private void ShowEarly(SearchResult early)
+    {
+        ShowUnderstood(early.Understood);
+        if (early.Files.Count == 0) return;
+        Replace();
+        _tiles.AddRange(early.Files.Select(NewTile).ToList());
+        Busy.IsActive = false;
+        _kept = true; _keptRound++;                           // these stay until the full answer is here, however long it takes
+        UpdateTitle();
+        Summary.Text = "Matches by name, date and colour. Looking inside the files…";
+    }
+
+    private bool _kept;
+    private int _keptRound;
+
+    /// <summary>The replacement takes its time (the search model is still loading): the old files step back instead of leaving an empty page.</summary>
+    private async Task DimKeptAsync(CancellationToken ct)
+    {
+        var round = ++_keptRound;
+        try { await Task.Delay(300, ct); } catch (OperationCanceledException) { return; }
+        if (!_kept || round != _keptRound || ct.IsCancellationRequested) return;
+        TileRepeater.Opacity = 0.3;
+        TileRepeater.IsHitTestVisible = false;                // they are on their way out: nothing to open by accident
+        Busy.IsActive = _loading;
+    }
+
+    /// <summary>Takes the earlier tiles away in the same moment the new ones go in.</summary>
+    private void Replace()
+    {
+        if (!_fromSnapshot && !_kept) return;
+        _tiles.Clear();
+        TileRepeater.Opacity = 1;
+        TileRepeater.IsHitTestVisible = true;
+        if (_kept && _pendingScroll < 0) _pendingScroll = 0;
+        _fromSnapshot = _kept = false;
     }
 
     // ------------------------------------------------------------------ guide lines around the pointer
@@ -679,9 +736,28 @@ public sealed partial class LibraryPage : Page
     }
 
     /// <summary>Goes to a place in the list. Everything up to it is fetched first, in big pages; while that happens the newest wish wins.</summary>
+    private readonly DispatcherTimer _rest = new() { Interval = TimeSpan.FromMilliseconds(80) };
+
+    /// <summary>The ruler is moving far: colours only. Once it rests, the pictures of where it stopped fade in.</summary>
+    private void ColoursFirst()
+    {
+        TileVm.ColoursOnly = true;
+        _rest.Stop();
+        _rest.Start();
+    }
+
+    private void PicturesNow()
+    {
+        _rest.Stop();
+        if (!TileVm.ColoursOnly) return;
+        TileVm.ColoursOnly = false;
+        foreach (var i in Layout.Built.Where(i => i < _tiles.Count).ToList()) _tiles[i].ShowPicture();
+    }
+
     private async void Rail_Jump(int index)
     {
         _jumpTo = index;
+        ColoursFirst();
         if (_jumping) return;
         _jumping = true;
         try
@@ -818,6 +894,7 @@ public sealed partial class LibraryPage : Page
         try
         {
             List<FileItem> items;
+            List<UnderstoodChip>? understood = null;
             if (_imagePath is not null)
             {
                 items = await Api.SearchByImageAsync(_imagePath, _q, RefineWords(), null, ct);
@@ -832,8 +909,10 @@ public sealed partial class LibraryPage : Page
             }
             else if (_tags.Count > 0)
             {
-                items = await Api.SearchAsync(_tags.Select(t => t.Query), _q, PageSize, _offset, ct);
+                var found = _offset > 0 ? await Api.SearchWithChipsAsync(_tags.Select(t => t.Query), _q, PageSize, _offset, ct)
+                    : await Api.SearchWithChipsAsync(_tags.Select(t => t.Query), _q, PageSize, early => { if (!ct.IsCancellationRequested) ShowEarly(early); }, ct);
                 ct.ThrowIfCancellationRequested();
+                (items, understood) = (found.Files, found.Understood);
                 _more = items.Count == PageSize;
             }
             else
@@ -845,11 +924,12 @@ public sealed partial class LibraryPage : Page
                 _more = _offset + items.Count < page.Total;
             }
             if (ct.IsCancellationRequested) return;
-            if (_fromSnapshot) { _tiles.Clear(); _fromSnapshot = false; }
-            if (_offset == 0) SaveSnapshot(items);
+            Replace();
+            if (_offset == 0) { SaveSnapshot(items); ShowUnderstood(understood); }
             // The list can have moved by a file or two since the last page was read; nothing is shown twice.
             var shown = _tiles.Select(t => t.Item.Id).ToHashSet();
             _tiles.AddRange(items.Where(item => shown.Add(item.Id)).Select(NewTile).ToList());
+            if (_offset == 0 && !IsPlainBrowse) _ = FillRefineAsync();
             _offset += items.Count;
             UpdateTitle();
             ShowEmptyIfNeeded();
@@ -859,7 +939,7 @@ public sealed partial class LibraryPage : Page
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
             _more = false;
-            if (_fromSnapshot) { _tiles.Clear(); _fromSnapshot = false; }
+            Replace();
             ShowEmpty(e is EngineException ? "That didn't work" : "Can't reach the engine", e.Message, false);
         }
         finally
@@ -877,7 +957,7 @@ public sealed partial class LibraryPage : Page
     private async Task RefreshQuietlyAsync()
     {
         if (!IsPlainBrowse) return;
-        if (_loading || _fromSnapshot || _tiles.Count == 0) { await ReloadAsync(); return; }
+        if (_loading || _fromSnapshot || _kept || _tiles.Count == 0) { await ReloadAsync(); return; }
         // Further down the page nothing moves under the pointer; what is new is added on the way back up.
         if (TileScroll.VerticalOffset > TileScroll.ViewportHeight) { _behind = true; return; }
         _behind = false;
@@ -918,7 +998,7 @@ public sealed partial class LibraryPage : Page
         ShowHiddenNote();
         if (_imagePath is not null) { SetPageTitle("Looks (or sounds) like your file"); Summary.Text = $"{_tiles.Count:N0} closest matches" + RefineSuffix(); return; }
         if (_similarTo > 0) { SetPageTitle("Similar files"); Summary.Text = $"More like “{_similarName}”" + RefineSuffix(); return; }
-        if (_tags.Count > 0) { SetPageTitle("Results"); Summary.Text = "Best matches for " + string.Join(" + ", _tags.Select(t => $"“{t.Label}”")); return; }
+        if (_tags.Count > 0) { SetPageTitle("Results"); Summary.Text = _tiles.Count > 0 ? "Best matches first" : ""; return; }
         string title = _title;
         if (title.Length == 0)
         {
@@ -1251,6 +1331,7 @@ public sealed partial class LibraryPage : Page
     {
         change();
         if (_tags.Count == 0) _q.ClearSoft();
+        _q.KeepTakenBack(_tags.Select(t => t.Query));
         if (App.Window is { } window) window.GoLibrary(Snapshot());
         else await ReloadAsync();
     }
@@ -1296,7 +1377,7 @@ public sealed partial class LibraryPage : Page
 
     private bool _listening;
 
-    private void UpdateHint() => SearchHint.Text = _listening ? "Listening… say what you are looking for"
+    private void UpdateHint() => SearchHint.Text = _listening ? _thoughts > 0 ? "Still listening… anything else you remember?" : "Listening… say what you remember, pauses are fine"
         : _imagePath is not null || _similarTo > 0 ? "Add words to refine…" : _tags.Count > 0 ? "Add another clue…" : "Search your files…";
 
     /// <summary>The reference as a small chip at the left of the pill: its thumbnail, and × to drop it.</summary>
@@ -1370,40 +1451,72 @@ public sealed partial class LibraryPage : Page
     // ------------------------------------------------------------------ voice, and dropping files in
     private readonly SpeechInput _speech = new();
     private bool _voiceCancelled;
+    private int _thoughts;
+    private string _voiceDraft = "";
 
-    /// <summary>Tap to talk (or Alt+V). The words appear as you speak; when you pause, the question is understood (dates, colours,
-    /// sizes...) and searched. Tap again to finish early, Esc to cancel.</summary>
+    /// <summary>Tap to talk (or Alt+V). The words appear as you speak. Every pause searches with what was said so far, and what
+    /// comes after it adds to the search, because people remember things piece by piece. It ends when it stays quiet for a few
+    /// seconds, on another tap, on Esc, or with "that's it".</summary>
     public async void ToggleVoice()
     {
         if (_listening) { _speech.Stop(); return; }
-        _listening = true; _voiceCancelled = false;
+        _listening = true; _voiceCancelled = false; _thoughts = 0;
         VoiceIcon.Foreground = Ui.Brush("AccentFillBrush");
-        var draft = SearchBox.Text;
+        _voiceDraft = SearchBox.Text;
         SearchBox.Text = "";
         Anim.Voice(VoiceGlow, 0);
-        ToolTipService.SetToolTip(VoiceBtn, "Listening… tap to finish");
+        Ui.Tip(VoiceBtn, "Listening… tap to finish");
         UpdateHint();
         void Heard(string stable, string tentative) => DispatcherQueue.TryEnqueue(() => { if (_listening) SearchBox.Text = (stable + " " + tentative).Trim(); });
         void Loud(double level) => DispatcherQueue.TryEnqueue(() => { if (_listening) Anim.Voice(VoiceGlow, level); });
-        _speech.Partial += Heard; _speech.Level += Loud;
+        void Thought(SpeechResult r) => DispatcherQueue.TryEnqueue(async () => { if (_listening && !_voiceCancelled) await TakeThoughtAsync(r); });
+        _speech.Partial += Heard; _speech.Level += Loud; _speech.Thought += Thought;
         SpeechResult? result = null;
-        try { result = await _speech.ListenAsync(); }
+        try { result = await _speech.ListenAsync(keep: true); }
         catch (SpeechException ex) { await VoiceProblemAsync(ex); }
         catch (Exception ex) { App.Log("voice", ex, ex.Message); ShowToast("Voice search didn't work this time."); }
         finally
         {
-            _speech.Partial -= Heard; _speech.Level -= Loud;
+            _speech.Partial -= Heard; _speech.Level -= Loud; _speech.Thought -= Thought;
             _listening = false;
             VoiceIcon.ResetColor(); Anim.Voice(VoiceGlow, null);
-            ToolTipService.SetToolTip(VoiceBtn, "Search by voice (Alt+V)");
+            Ui.Tip(VoiceBtn, "Search by voice (Alt+V)");
             UpdateHint();
         }
-        if (result is null || _voiceCancelled || !IsLoaded) { SearchBox.Text = draft; return; }
-        var said = result.Text.Trim().TrimEnd('.', ' ');
-        if (said.Length == 0) { SearchBox.Text = draft; ShowToast("Didn't catch that. Try again (Alt+V)."); return; }
+        SearchBox.Text = _voiceDraft;
+        if (result is null || _voiceCancelled || !IsLoaded) return;
+        if (result.Text.Trim(' ', '.').Length > 0) await TakeThoughtAsync(result);
+        else if (_thoughts == 0) ShowToast("Didn't catch that. Try again (Alt+V).");
+    }
+
+    /// <summary>Development aid: thoughts as if they had been spoken, three seconds apart.</summary>
+    public async Task DevSayAsync(string[] thoughts)
+    {
+        foreach (var said in thoughts)
+        {
+            FrameWatch.Mark("said " + said);
+            await TakeThoughtAsync(new SpeechResult(said, await Api.UnderstandAsync(said)));
+            await Task.Delay(3000);
+        }
+    }
+
+    /// <summary>One finished thought: another clue for the search, or something said to File Mind ("start over").</summary>
+    private async Task TakeThoughtAsync(SpeechResult thought)
+    {
+        var said = thought.Text.Trim().TrimEnd('.', ' ');
+        if (said.Length == 0 || !IsLoaded) return;
+        _thoughts++;
+        if (_voiceDraft.Trim() is { Length: > 0 } typed && thought.Understood?.Command is null) said = $"{typed} {said}";
+        _voiceDraft = "";
         SearchBox.Text = "";
-        if (string.IsNullOrWhiteSpace(draft)) await ApplySmartAsync(said);
-        else await ApplySmartAsync($"{draft.Trim()} {said}");
+        UpdateHint();
+        switch (thought.Understood?.Command)
+        {
+            case "clear": await ClearAllAsync(); break;
+            case "back": if (_tags.Count > 0) await GoAsync(() => _tags.RemoveAt(_tags.Count - 1)); break;
+            case "done": break;
+            default: await ApplySmartAsync(said); break;
+        }
     }
 
     private void Voice_Click(object sender, RoutedEventArgs e) => ToggleVoice();
@@ -1765,6 +1878,19 @@ public sealed partial class LibraryPage : Page
         }
     }
 
+    private readonly Dictionary<string, object> _drawn = [];
+    private bool _sidebarChanged = true;
+
+    /// <summary>Whether this part of the sidebar already shows these facts. Every search and filter comes through here, and
+    /// building the parts anew each time costs a few frames.</summary>
+    private bool Drawn(string part, object facts)
+    {
+        if (_drawn.TryGetValue(part, out var shown) && shown.Equals(facts)) return true;
+        _drawn[part] = facts;
+        _sidebarChanged = true;
+        return false;
+    }
+
     private void RebuildPanels()
     {
         _syncing = true;
@@ -1776,56 +1902,66 @@ public sealed partial class LibraryPage : Page
             UpdateTypes();
 
             // colours: three rows of swatches (the last is a free colour picker). Hover changes nothing in size or layout.
-            var shown = _colors.Where(c => c.Count > 0 || _q.Color == c.Key).ToList();
-            var swatches = shown.Select(ColourButton).ToList();
-            swatches.Add(CustomColourSwatch());
-            ColorDots.ItemsSource = swatches;
+            if (!Drawn("colours", (_colors, _q.Color, _q.Near)))
+            {
+                var shown = _colors.Where(c => c.Count > 0 || _q.Color == c.Key).ToList();
+                var swatches = shown.Select(ColourButton).ToList();
+                swatches.Add(CustomColourSwatch());
+                ColorDots.ItemsSource = swatches;
+            }
 
             BuildQuickColours();
 
-            MoodChips.ItemsSource = _moods.Select(m => MoodChip(m, _tags.Any(t => t.Query == m.Query))).ToList();
+            if (!Drawn("moods", (_moods, string.Join('|', _moods.Where(m => _tags.Any(t => t.Query == m.Query)).Select(m => m.Query)))))
+                MoodChips.ItemsSource = _moods.Select(m => MoodChip(m, _tags.Any(t => t.Query == m.Query))).ToList();
 
             BuildSourceChips();
 
 
-            DispatcherQueue.TryEnqueue(() => FitSidebar(false));
 
             // spaces picker in the action bar
-            var picked = (SpacePick.SelectedItem as ComboBoxItem)?.Tag;
-            SpacePick.Items.Clear();
-            foreach (var p in _projects.Where(p => !p.Smart))
+            if (!Drawn("spaces", _projects))
             {
-                var item = new ComboBoxItem { Content = p.Name, Tag = p.Id };
-                SpacePick.Items.Add(item);
-                if (picked is int id && id == p.Id) SpacePick.SelectedItem = item;
+                var picked = (SpacePick.SelectedItem as ComboBoxItem)?.Tag;
+                SpacePick.Items.Clear();
+                foreach (var p in _projects.Where(p => !p.Smart))
+                {
+                    var item = new ComboBoxItem { Content = p.Name, Tag = p.Id };
+                    SpacePick.Items.Add(item);
+                    if (picked is int id && id == p.Id) SpacePick.SelectedItem = item;
+                }
             }
 
             // folders
-            FolderList.Children.Clear();
-            foreach (var r in _roots)
+            if (!Drawn("folders", (_roots, _q.Root)))
             {
-                var root = r;
-                var name = Path.GetFileName(r.Path.TrimEnd('\\', '/'));
-                if (string.IsNullOrEmpty(name)) name = r.Path;
-                var chip = Chip(name, _q.Root == r.Id, () => GoAsync(() => { _q.DirectoryPath = null; _q.Root = _q.Root == root.Id ? null : root.Id; _title = ""; }), null, r.Files, r.Path, true);
-                var reindex = new Button { Style = Ui.Style("GlassButton"), Padding = new Thickness(7, 3, 7, 3), CornerRadius = new CornerRadius(4), Content = new LineIcon { Kind = "refresh", Size = 12 } };
-                ToolTipService.SetToolTip(reindex, "Read this folder again");
-                reindex.Click += async (_, _) => { try { await Api.ReindexAsync(root.Id); _wasIndexing = true; ShowToast("Reading again…"); } catch (Exception ex) { ShowToast(ex.Message); } };
-                var forget = new Button { Style = Ui.Style("GlassButton"), Padding = new Thickness(7, 3, 7, 3), CornerRadius = new CornerRadius(4), Content = new LineIcon { Kind = "close", Size = 12 } };
-                ToolTipService.SetToolTip(forget, "Forget this folder (your files are not touched)");
-                forget.Click += async (_, _) => await ForgetFolderAsync(root);
-                var line = new Grid { ColumnSpacing = 4 };
-                line.ColumnDefinitions.Add(new ColumnDefinition());
-                line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                chip.HorizontalAlignment = HorizontalAlignment.Stretch;
-                Grid.SetColumn(reindex, 1); Grid.SetColumn(forget, 2);
-                line.Children.Add(chip); line.Children.Add(reindex); line.Children.Add(forget);
-                FolderList.Children.Add(line);
+                FolderList.Children.Clear();
+                foreach (var r in _roots)
+                {
+                    var root = r;
+                    var name = Path.GetFileName(r.Path.TrimEnd('\\', '/'));
+                    if (string.IsNullOrEmpty(name)) name = r.Path;
+                    var chip = Chip(name, _q.Root == r.Id, () => GoAsync(() => { _q.DirectoryPath = null; _q.Root = _q.Root == root.Id ? null : root.Id; _title = ""; }), null, r.Files, r.Path, true);
+                    var reindex = new Button { Style = Ui.Style("GlassButton"), Padding = new Thickness(7, 3, 7, 3), CornerRadius = new CornerRadius(4), Content = new LineIcon { Kind = "refresh", Size = 12 } };
+                    Ui.Tip(reindex, $"Read {name} again");
+                    reindex.Click += async (_, _) => { try { await Api.ReindexAsync(root.Id); _wasIndexing = true; ShowToast("Reading again…"); } catch (Exception ex) { ShowToast(ex.Message); } };
+                    var forget = new Button { Style = Ui.Style("GlassButton"), Padding = new Thickness(7, 3, 7, 3), CornerRadius = new CornerRadius(4), Content = new LineIcon { Kind = "close", Size = 12 } };
+                    Ui.Tip(forget, $"Forget {name} (your files are not touched)");
+                    forget.Click += async (_, _) => await ForgetFolderAsync(root);
+                    var line = new Grid { ColumnSpacing = 4 };
+                    line.ColumnDefinitions.Add(new ColumnDefinition());
+                    line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    chip.HorizontalAlignment = HorizontalAlignment.Stretch;
+                    Grid.SetColumn(reindex, 1); Grid.SetColumn(forget, 2);
+                    line.Children.Add(chip); line.Children.Add(reindex); line.Children.Add(forget);
+                    FolderList.Children.Add(line);
+                }
             }
 
-            BuildLabelChips();
-            _ = FillRefineAsync();
+            if (!Drawn("labels", (_tagList, _labelList, _q.Tag, _q.Label))) BuildLabelChips();
+            if (IsPlainBrowse) _ = FillRefineAsync();        // a search counts its own results, once they are here
+            if (_sidebarChanged) { _sidebarChanged = false; DispatcherQueue.TryEnqueue(() => FitSidebar(false)); }
 
             RebuildActiveChips();
         }
@@ -1916,6 +2052,18 @@ public sealed partial class LibraryPage : Page
     private static readonly string[] RingColours = ["#F2552C", "#3B82F6", "#22A559", "#8B5CF6", "#F59E0B", "#EC4899", "#14B8A6", "#64748B"];
     internal static string SpaceRing(int id) => RingColours[Math.Abs(id) % RingColours.Length];
 
+    private List<UnderstoodChip> _understood = [];
+    private string[] _understoodIn = [];
+
+    /// <summary>Shows what was read out of the words, each with a way to take it back.</summary>
+    private void ShowUnderstood(List<UnderstoodChip>? chips)
+    {
+        if (chips is not { Count: > 0 } && _understood.Count == 0) return;
+        _understood = chips?.Where(c => c.Key != "text" && c.Question < _tags.Count).ToList() ?? [];
+        _understoodIn = [.. _tags.Select(t => t.Query)];
+        RebuildActiveChips();
+    }
+
     private void RebuildActiveChips()
     {
         var chips = new List<FrameworkElement>();
@@ -1939,6 +2087,18 @@ public sealed partial class LibraryPage : Page
         if (_q.Pattern is { } pat) Active("Names like “" + pat + "”", () => _q.Pattern = null);
         if (_q.Discover is not null) Active(_title.Length > 0 ? _title : "Discover group", () => { _q.Discover = null; _title = ""; });
         foreach (var (k, v) in _q.DetailFilters()) Active(DetailLabel(k, v), () => ClearDetail(k));
+        if (_tags.Count == 0) _understood = [];
+        foreach (var clue in _understood)
+        {
+            var (said, question) = (clue, _understoodIn[clue.Question]);
+            if (!_tags.Any(t => t.Query == question)) continue;
+            Active(ClueText(said), () => _q.TakeBack(said, question));
+            var chip = (Button)chips[^1];
+            // An outline: it only moves the files that fit to the front. A filled one leaves out everything else.
+            if (said.Soft || said.Key is "date" or "color" or "mood" or "place") { chip.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent); ToolTipService.SetToolTip(chip, "Files that fit this come first. Click to leave it out."); }
+            else ToolTipService.SetToolTip(chip, "Only files that fit this. Click to leave it out.");
+            AutomationProperties.SetName(chip, ClueText(said) + ". Leave this out");
+        }
         if (string.Equals(_q.Tag, TagInfo.Favourite, StringComparison.OrdinalIgnoreCase)) Active("\u2605 Favourites", () => _q.Tag = null);
         foreach (var label in ActiveLabels())
         {
@@ -1958,10 +2118,12 @@ public sealed partial class LibraryPage : Page
         FilterBadgeText.Text = count.ToString();
     }
 
+    private static string ClueText(UnderstoodChip c) => c.Key switch { "without" => "Without " + c.Value, "place" => "In " + c.Value, "favourite" => "\u2605 Favourites", _ => c.Value };
+
     private static string DetailLabel(string key, object v) => key switch
     {
-        "after" => "From " + DateTimeOffset.FromUnixTimeSeconds((long)(double)v).LocalDateTime.ToString("d MMM yyyy"),
-        "before" => "Until " + DateTimeOffset.FromUnixTimeSeconds((long)(double)v).LocalDateTime.ToString("d MMM yyyy"),
+        "after" => "From " + Dates.Day((double)v),
+        "before" => "Until " + Dates.Day((double)v),
         "min_size" => $"Over {(long)v / 1e6:0.#} MB",
         "max_size" => $"Under {(long)v / 1e6:0.#} MB",
         "min_width" => $"Width ≥ {v}px",
@@ -2524,7 +2686,7 @@ public sealed partial class LibraryPage : Page
         DName.Text = f.Name;
         DPath.Text = f.Path;
         DMeta.Text = string.Join(" · ", new[] { f.Kind switch { "image" => "Photo", "video" => "Video", "audio" => "Sound", _ => f.Kind },
-                                                f.DimensionsText, f.DurationText, f.Fps is > 0 ? $"{f.Fps:0.#} fps" : "", f.Codec?.ToUpperInvariant() ?? "", f.SizeText, f.Modified.ToString("d MMM yyyy") }
+                                                f.DimensionsText, f.DurationText, f.Fps is > 0 ? $"{f.Fps:0.#} fps" : "", f.Codec?.ToUpperInvariant() ?? "", f.SizeText, Dates.Day(f.Modified) }
                                        .Where(s => !string.IsNullOrEmpty(s)));
         PreviewGlyph.Kind = tile.IconKind;
         PreviewGlyph.Visibility = f.HasThumb ? Visibility.Collapsed : Visibility.Visible;
@@ -2617,7 +2779,7 @@ public sealed partial class LibraryPage : Page
 
     private void Open_Click(object sender, RoutedEventArgs e)
     {
-        if (_focused is not null) OpenOriginal(_focused.Item.Path);
+        if (_focused is { } tile && OpenOriginal(tile.Item.Path)) _ = Api.NoteOpenedAsync(tile.Item.Id);
     }
 
     private void Reveal_Click(object sender, RoutedEventArgs e)

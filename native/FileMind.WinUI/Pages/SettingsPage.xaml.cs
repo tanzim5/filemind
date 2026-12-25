@@ -37,6 +37,7 @@ public sealed partial class SettingsPage : Page
         VoiceEngineBox.SelectedIndex = St.VoiceEngine == "windows" ? 1 : 0; ShowVoiceNote();
         BuildOrder();
         _ = BuildStorageAsync();
+        _ = ShowRecentAsync();
         ShowHotkey(); KeepSwitch.IsOn = St.KeepRunning;
         SimilarChoice.SelectedIndex = St.SimilarFiles == "side" ? 1 : 0;
         SizeSlider.Value = St.TileSize;
@@ -363,7 +364,7 @@ public sealed partial class SettingsPage : Page
             var selected = string.Equals(hex, St.Accent, StringComparison.OrdinalIgnoreCase);
             var b = new Button { Width = 28, Height = 28, Padding = new Thickness(0), CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(c),
                 BorderBrush = new SolidColorBrush(selected ? (ThemeEngine.Find(St.Theme).Dark ? Colors.White : Windows.UI.Color.FromArgb(255, 24, 24, 28)) : Colors.Transparent), BorderThickness = new Thickness(2.5) };
-            ToolTipService.SetToolTip(b, hex == "system" ? "Windows accent colour" : hex);
+            Ui.Tip(b, hex == "system" ? "Windows accent colour" : "Accent colour " + hex);
             b.Click += (_, _) => { St.Accent = hex; Save(); App.Window?.ApplyGlass(); BuildThemes(); BuildAccents(); };
             AccentRow.Children.Add(b);
         }
@@ -391,6 +392,19 @@ public sealed partial class SettingsPage : Page
         if (!_ready) return;
         St.IconMotion = IconMotionSwitch.IsOn;
         Save();
+    }
+
+    private async Task ShowRecentAsync()
+    {
+        try { if (AppRuntime.Current.Api is { } api) RecentSwitch.IsOn = (await api.GetHideRulesAsync()).WindowsRecent; }
+        catch (Exception ex) { App.Log("settings-recent", ex, ex.Message); }
+        RecentSwitch.Tag = true;                              // from here on a change is the person's
+    }
+
+    private async void Recent_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (RecentSwitch.Tag is null || AppRuntime.Current.Api is not { } api) return;
+        try { await api.UseWindowsRecentAsync(RecentSwitch.IsOn); } catch (Exception ex) { App.Log("settings-recent", ex, ex.Message); }
     }
 
     private void ShowVoiceNote() => VoiceEngineNote.Text = St.VoiceEngine == "windows"
