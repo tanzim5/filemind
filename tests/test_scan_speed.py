@@ -49,6 +49,15 @@ class ScanTests(unittest.TestCase):
         found = {Path(p).name for p in self.paths()}
         self.assertEqual(found, {"holiday.jpg", "clip.mp4", "frame.png"})
 
+    def test_the_previews_of_another_copy_of_file_mind_are_not_pictures(self):
+        write(self.root / "tool" / "data" / "index.db")
+        write(self.root / "tool" / "data" / "thumbs" / "abc.jpg")
+        write(self.root / "tool" / "shot.jpg")
+        write(self.root / "thumbs" / "mine.jpg")                 # a folder of that name alone is a person's own
+        indexer.scan(self.rid, str(self.root))
+        indexer.scan(self.rid, str(self.root), {str(self.root / "tool" / "data" / "thumbs"): True})
+        self.assertEqual({Path(p).name for p in self.paths()}, {"shot.jpg", "mine.jpg"})
+
     def test_parent_folder_is_stored_for_the_folder_filter(self):
         write(self.root / "trip" / "clip.mp4")
         indexer.scan(self.rid, str(self.root))

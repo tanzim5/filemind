@@ -1067,9 +1067,25 @@ def _load_search_model():
         embedder.embed_query("a photo")    # the first question sets up the graphics card (half a second)
         indexer.matrix()
         _recall_library()                  # dates and colours too, so "the red one from yesterday" answers at once
-        memory.trim_soon()
+        _practise()
+        time.sleep(4)                      # the first screen has been answered by now
+        memory.fetch_back = _fetch_back
+        memory.after_work()
     except Exception:
         import traceback; traceback.print_exc()
+
+
+def _practise():
+    """Two searches nobody asked for: the words of all file names, the rules for dates and colours and the lists are read by them,
+    not by the first real one, which used to take three times as long as the next."""
+    search({"qs": ["a red photo from yesterday"], "limit": 20})
+    search({"qs": ["a house by the sea"], "limit": 20})
+
+
+def _fetch_back():
+    """Touches what a search and the lists use, after the memory of the start was given back."""
+    _practise()
+    db.conn().execute("SELECT COUNT(*), MAX(mtime), MAX(size) FROM files").fetchone()
 
 
 def _warm_ideas():

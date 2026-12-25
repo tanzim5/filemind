@@ -1232,8 +1232,12 @@ public sealed partial class LibraryPage : Page
     private long _cameAt;
     private bool _readingNew;
 
+    /// <summary>File Mind's own folder may lie in a folder that is watched. The previews it writes there are no new pictures.</summary>
+    private static bool IsOurs(string path) => TileVm.DiskThumbs is { } thumbs && Path.GetDirectoryName(thumbs) is { Length: > 0 } data && IsWithin(path, data);
+
     private void Came(string path)
     {
+        if (IsOurs(path)) return;
         var ext = Path.GetExtension(path);
         if (!MediaExt.Contains(ext) && (HasEnding(ext) || !Directory.Exists(path))) return;
         lock (_came)
@@ -1328,6 +1332,7 @@ public sealed partial class LibraryPage : Page
 
     private void Went(string path)
     {
+        if (IsOurs(path)) return;
         // A file of a kind that is never indexed: a build or a browser deletes these all day. (A folder has no such ending.)
         var ext = Path.GetExtension(path);
         if (!MediaExt.Contains(ext) && HasEnding(ext)) return;

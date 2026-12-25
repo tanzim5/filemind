@@ -408,6 +408,8 @@ def _walk(root: str, excluded: set, skipped: list, only: dict | None = None):
         except OSError:
             skipped.append(os.path.normcase(here))
             continue
+        if {"index.db", "thumbs"} <= {e.name for e in entries}:        # what another copy of File Mind keeps: thousands of previews
+            continue
         files = []
         for e in entries:
             try:
@@ -442,6 +444,8 @@ def _reachable(root: str, folder: str, excluded: set) -> bool:
         here = os.path.join(here, name)
         low = name.casefold()
         if name in SKIP_DIRS or low.endswith(SKIP_SUFFIXES) or low in excluded or os.path.normcase(here) == data_dir:
+            return False
+        if os.path.isdir(os.path.join(here, "thumbs")) and os.path.isfile(os.path.join(here, "index.db")):
             return False
         if leftout.is_out(here) and not leftout.stays_below(here):
             return False
@@ -722,6 +726,7 @@ def _afterwards() -> None:
     tiny.backfill()
     _stack(lambda: time.sleep(0.05))
     freshen_pages()
+    memory.after_work(5)
 
 
 _soon: threading.Timer | None = None
