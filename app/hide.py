@@ -117,7 +117,7 @@ def rules() -> dict:
         more = json.loads(_meta(c, "hide", "{}"))
     except ValueError:
         more = {}
-    return {"min_side": int(_meta(c, "min_side", "0") or 0), "min_side_mode": _meta(c, "min_side_mode", "short"),
+    return {"windows_recent": _meta(c, "windows_recent", "1") != "0", "min_side": int(_meta(c, "min_side", "0") or 0), "min_side_mode": _meta(c, "min_side_mode", "short"),
             "textures": bool(more.get("textures")), "types": [str(t) for t in more.get("types", [])]}
 
 

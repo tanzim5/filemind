@@ -1000,6 +1000,13 @@ public sealed partial class MainWindow : Window
                 t.Tick += (_, _) => { t.Stop(); if (dev == "settings") OpenSettings(); else Pages.LibraryPage.Current?.DevFirstRun(); };
                 t.Start();
             }
+            else if (!_devPageDone && dev == "library-say")
+            {
+                _devPageDone = true;
+                var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+                t.Tick += (_, _) => { t.Stop(); _ = Pages.LibraryPage.Current?.DevSayAsync((Environment.GetEnvironmentVariable("FILEMIND_DEV_SAY") ?? "").Split('|')); };
+                t.Start();
+            }
             else if (!_devPageDone && dev == "library-ref")
             {
                 // Screenshot helper: shows a reference-picture search with words added to it.

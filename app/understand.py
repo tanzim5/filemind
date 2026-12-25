@@ -93,8 +93,11 @@ def command(text: str) -> str | None:
     return None
 
 
+_INSTEAD = re.compile(r"\s*(?:(?:no|nope|nah)(?:\s*[,.]|\s+(?:the|it|it's|its|i|that|wait|sorry|actually)\b)|(?:actually|sorry|wait|i mean)\b|না(?:\s*[,।]|\s+))", re.I)
+
+
 _EMPTY = {"thing", "things", "one", "ones", "it", "was", "ago", "this", "that", "there", "something", "stuff", "item", "work", "project", "colour", "with", "i", "had", "just",
-          "and", "then", "so", "like", "no", "last", "only", "ones", "the"}
+          "and", "then", "so", "like", "no", "last", "only", "ones", "the", "some", "bit", "lot", "lots", "little", "of", "in", "too", "also", "were", "is", "much", "mostly"}
 
 _VAGUE = r"(?:about|around|roughly|approximately|approx|maybe|probably|perhaps|like|sometime|some time|give or take)"
 _VAGUE_MON = r"(?:about|around|roughly|approximately|sometime(?:\s+(?:in|around))?|some time in|probably in|maybe in)"
@@ -290,6 +293,9 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
     if (order := command(original)):
         out["command"] = order
         return out
+    if _INSTEAD.match(original):                       # "no, the blue one": takes the place of what was said before
+        out["instead"] = True
+        low = re.sub(r"^\s*(?:(?:no|nope|nah|actually|sorry|wait|i mean|rather)\b[\s,.]*)+", "", low)
     if not low.strip():
         return out
     T = _Text(" " + low + " ")
@@ -559,10 +565,11 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
     # ---- what is left is the search
     everything = [w.strip(".,;:!?") for w in re.split(r"\s+", rest.replace(",", " "))]
     leftover = _tidy([w for w in everything if w and w[0] != "\u2039"])
+    leftover = _bare(leftover)
     if all(w in _EMPTY or w in ("a", "an", "the") for w in leftover.split()):
         leftover = ""                                 # "that thing", "the one": nothing to search by meaning
     out["text"] = leftover
-    out["phrase"] = _tidy([w.strip("\u2039\u203a").replace("_", " ") for w in everything if w]) if leftover else ""
+    out["phrase"] = _bare(_tidy([w.strip("\u2039\u203a").replace("_", " ") for w in everything if w])) if leftover else ""
     if spoken_bangla and re.search(r"[\u0980-\u09ff]", leftover):
         out["original"] = original                    # some words are not in the list: the model may know them
     # A colour beside other content ("a red picture of a car") ranks red higher; a colour alone ("red photos") filters.
@@ -573,12 +580,31 @@ def understand(text: str, now: float, utc_offset_min: int = 0, day_first: bool =
     if out["color"] or soft.get("color"):
         if len(found_colours) > 1:
             soft["colors"] = found_colours
+        if leftover and (of := _things_coloured(everything)):
+            soft["colors_of"] = of
     if leftover:
         chips.append(("text", "Text", leftover))
     if out["without"]:
         chips.append(("without", "Without", out["without"]))
     out["chips"] = [{"key": c[0], "label": c[1], "value": c[2], "soft": bool(c[3]) if len(c) > 3 else False} for c in chips]
     return out
+
+
+def _things_coloured(words: list[str]) -> list[str]:
+    """The colours said about one thing in the picture ("a red car"), not about the picture ("a cartoon in red")."""
+    out = []
+    for word, after in zip(words, words[1:]):
+        if word.startswith("\u2039") and after[0] != "\u2039" and after not in _EMPTY and after not in GLUE_START:
+            key = _COLOR_BARE.get(word.strip("\u2039\u203a").replace("_", " "))
+            if key:
+                out.append(key)
+    return out
+
+
+def _bare(said: str) -> str:
+    """"the one with a truck too" -> "a truck"."""
+    said = re.sub(r" (?:too|also|as well)$", "", said)
+    return re.sub(r"^(?:the )?ones? (?:with|where|that has|that had|which had|which has) (?=\w)", "", said)
 
 
 def _tidy(words: list[str]) -> str:

@@ -18,7 +18,7 @@ _ids: dict[str, int | None] = {}                       # path as it is spelled i
 _ids_for = None
 _result: dict[int, float] = {}
 _looked = 0.0
-use_windows = True
+use_windows: bool | None = None                        # None: not read from the library's preferences yet
 
 
 def _table():
@@ -33,6 +33,22 @@ def note(fid: int) -> None:
     c.execute("INSERT INTO opened(file_id, at) VALUES(?, ?) ON CONFLICT(file_id) DO UPDATE SET at=excluded.at", (int(fid), time.time()))
     c.commit()
     _looked = 0.0
+
+
+def allow_windows(on: bool) -> None:
+    global use_windows, _looked
+    c = db.conn()
+    c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('windows_recent', ?)", ("1" if on else "0",))
+    c.commit()
+    use_windows, _looked = on, 0.0
+
+
+def _windows_allowed() -> bool:
+    global use_windows
+    if use_windows is None:
+        row = db.conn().execute("SELECT value FROM meta WHERE key='windows_recent'").fetchone()
+        use_windows = row is None or row[0] != "0"
+    return use_windows
 
 
 def recent_folder() -> Path | None:
@@ -110,7 +126,7 @@ def times() -> dict[int, float]:
         c = db.conn()
         _table()
         found = {r[0]: r[1] for r in c.execute("SELECT file_id, at FROM opened")}
-        if use_windows:
+        if _windows_allowed():
             recent = _windows()
             generation = c.execute("SELECT value FROM meta WHERE key='index_gen'").fetchone()
             if _ids_for != (db.DB_PATH, generation and generation[0]):

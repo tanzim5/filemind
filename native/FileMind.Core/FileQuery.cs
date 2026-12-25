@@ -47,6 +47,20 @@ public sealed class FileQuery
     /// <summary>What the soft hints are called on screen ("Around March").</summary>
     public List<string> SoftChips { get; set; } = [];
 
+    /// <summary>Things the engine read in a question that the person took back ("color|the red car from last week"). Always replaced, never edited in place.</summary>
+    public IReadOnlyList<string> TakenBack { get; private set; } = [];
+
+    /// <summary>Forgets one clue of a question and keeps the rest of it.</summary>
+    public void TakeBack(UnderstoodChip clue, string question) => TakenBack = [.. TakenBack, $"{clue.Key}|{question}"];
+
+    /// <summary>Drops what was taken back from questions that are no longer asked.</summary>
+    public void KeepTakenBack(IEnumerable<string> questions)
+    {
+        if (TakenBack.Count == 0) return;
+        var asked = questions.ToHashSet();
+        TakenBack = TakenBack.Where(t => asked.Contains(t[(t.IndexOf('|') + 1)..])).ToList();
+    }
+
     public FileQuery Clone() => (FileQuery)MemberwiseClone();
 
     /// <summary>The person's clock and date order, so "yesterday" and "5/8" mean what they mean to them.</summary>
@@ -176,6 +190,7 @@ public sealed class FileQuery
         var f = DetailFilters();
         if (f.Count > 0) body["filters"] = f;
         if (Soft is { Count: > 0 }) body["soft"] = Soft;
+        if (TakenBack.Count > 0) body["ignore"] = TakenBack;
         return body;
     }
 }

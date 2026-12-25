@@ -18,8 +18,10 @@
         <local:LineIcon Kind="{x:Bind IconKind}" Size="38" Opacity="0.5" Visibility="{x:Bind GlyphVisible}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         <local:AudioCard x:Name="SoundPreview" x:Load="{x:Bind IsAudio}" Vm="{x:Bind}"/>
         <Rectangle Fill="{StaticResource TileScrimBrush}" Height="70" VerticalAlignment="Bottom"
-                   Visibility="{x:Bind NameVisible, Mode=OneWay}"/>
-        <TextBlock Text="{x:Bind Name}" FontSize="12" Margin="12,0,12,10" VerticalAlignment="Bottom"
+                   Visibility="{x:Bind ScrimVisible, Mode=OneWay}"/>
+        <TextBlock x:Name="WhyLine" x:Load="{x:Bind HasWhy}" Text="{x:Bind WhyText}" FontSize="12" Margin="12,0,26,9" VerticalAlignment="Bottom"
+                   TextTrimming="CharacterEllipsis" MaxLines="1" Foreground="#E6FFFFFF" IsHitTestVisible="False"/>
+        <TextBlock Text="{x:Bind Name}" FontSize="12" Margin="{x:Bind NameMargin}" VerticalAlignment="Bottom"
                    TextTrimming="CharacterEllipsis" MaxLines="1" Foreground="White"
                    Visibility="{x:Bind NameVisible, Mode=OneWay}"/>
         <Border Width="11" Height="11" CornerRadius="6" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,10,13" BorderBrush="#CCFFFFFF" BorderThickness="1.5"

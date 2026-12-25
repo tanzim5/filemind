@@ -26,6 +26,9 @@ public sealed class FileItem
     [JsonPropertyName("codec")] public string? Codec { get; set; }
     [JsonPropertyName("proposed")] public string? Proposed { get; set; }
     [JsonPropertyName("snippet")] public string? Snippet { get; set; }
+    /// <summary>In a search: why this file is here ("9 minutes ago", "Red", "In the name").</summary>
+    [JsonPropertyName("why")] public List<string>? Why { get; set; }
+    [JsonIgnore] public string WhyText => Why is { Count: > 0 } w ? string.Join("  ·  ", w) : "";
     [JsonPropertyName("tags")] public List<string> Tags { get; set; } = [];
     /// <summary>The Finder-style colour label (red, orange, ...), or null.</summary>
     [JsonPropertyName("label")] public string? Label { get; set; }
@@ -60,6 +63,8 @@ public sealed class SearchResult
     [JsonPropertyName("files")] public List<FileItem> Files { get; set; } = [];
     /// <summary>What the engine understood in the question ("Date: 5 Aug 2026", "Colour: Red", ...).</summary>
     [JsonPropertyName("understood")] public List<UnderstoodChip> Understood { get; set; } = [];
+    /// <summary>A first answer from names, dates and colours while the search model is still loading: ask again for the full one.</summary>
+    [JsonPropertyName("waiting")] public bool Waiting { get; set; }
 }
 
 public sealed class UnderstoodChip
@@ -69,6 +74,8 @@ public sealed class UnderstoodChip
     [JsonPropertyName("value")] public string Value { get; set; } = "";
     /// <summary>A hint that ranks matches higher but never leaves anything out ("Around March"). Older engines do not send it.</summary>
     [JsonPropertyName("soft")] public bool Soft { get; set; }
+    /// <summary>Which of the questions it was said in.</summary>
+    [JsonPropertyName("q")] public int Question { get; set; }
     public override string ToString() => Key == "text" ? $"“{Value}”" : $"{Label}: {Value}";
 }
 
@@ -77,6 +84,8 @@ public sealed class Understood
 {
     [JsonPropertyName("text")] public string Text { get; set; } = "";
     [JsonPropertyName("without")] public string? Without { get; set; }
+    /// <summary>Said to File Mind instead of about a file: "clear" (start over), "back" (scratch that) or "done" (that's it).</summary>
+    [JsonPropertyName("command")] public string? Command { get; set; }
     [JsonPropertyName("filters")] public Dictionary<string, JsonElement> Filters { get; set; } = [];
     [JsonPropertyName("kinds")] public List<string> Kinds { get; set; } = [];
     [JsonPropertyName("color")] public string? Color { get; set; }

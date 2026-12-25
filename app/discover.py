@@ -9,7 +9,7 @@ import time
 import numpy as np
 from PIL import Image
 
-from . import autoprojects, db, embedder, hide, names
+from . import autoprojects, db, embedder, hide, names, prompts
 
 
 CATEGORIES = (
@@ -311,6 +311,8 @@ def groups():
 
 
 def file_ids(key: str) -> set[int]:
+    if key.startswith("prompt:"):                       # everything made from the prompt of this picture
+        return prompts.same(int(key[7:])) if key[7:].isdigit() else set()
     if not _cache["ids"] and (saved := _saved()):       # after a restart the sets come from the index
         _cache["ids"] = saved["ids"]
     if key in _cache["ids"]:

@@ -27,6 +27,8 @@ public sealed class QuickSearchWindow : Window
     private readonly LineIcon _micIcon;
     private readonly ComboBox _kind;
     private readonly TextBlock _status;
+    private readonly StackPanel _clues = new() { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+    private FileQuery _takenBack = new();
     private readonly ListView _list;
     private readonly ObservableCollection<FileItem> _rows = [];
     private readonly Grid _body, _footer;
@@ -170,6 +172,7 @@ public sealed class QuickSearchWindow : Window
         var brand = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         brand.Children.Add(new Image { Width = 16, Height = 16, Source = new BitmapImage(new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.png"))) });
         brand.Children.Add(_status);
+        brand.Children.Add(_clues);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         actions.Children.Add(Key("Enter")); actions.Children.Add(Label("Open"));
         actions.Children.Add(Bar());
@@ -200,10 +203,11 @@ public sealed class QuickSearchWindow : Window
         _speech.Partial += (stable, tentative) => DispatcherQueue.TryEnqueue(() =>
         {
             if (!_listening) return;
-            _box.Text = (stable + " " + tentative).Trim();
+            _box.Text = Joined([.. _said, (stable + " " + tentative).Trim()]);
             _box.SelectionStart = _box.Text.Length;
             SearchWhileSpeaking(stable);
         });
+        _speech.Thought += thought => DispatcherQueue.TryEnqueue(async () => { if (_listening && !_voiceCancelled) await TakeThoughtAsync(thought); });
         _speech.Level += level => DispatcherQueue.TryEnqueue(() => { if (_listening) Anim.Voice(_micGlow, level); });
         _status.Tapped += (_, _) => _statusAction?.Invoke();
         // It closes on Esc, on opening a result, on the hotkey again, or when you really click away. A deactivation right after it
@@ -294,6 +298,7 @@ public sealed class QuickSearchWindow : Window
         if (text == _lastQuery && _rows.Count > 0) return;
         _lastQuery = text;
         _searchCts?.Cancel();
+        ShowClues([], []);
         if (text.Length == 0) { _rows.Clear(); ShowPreview(null); Resize(false); return; }
         var api = AppRuntime.Current.Api;
         if (api is null) { Resize(true); _status.Text = "File Mind is still starting…"; return; }
@@ -306,9 +311,19 @@ public sealed class QuickSearchWindow : Window
             // be on screen while the meaning search is still thinking, or still loading the model the first
             // time. Whatever the names found stays at the top when the meaning results arrive underneath.
             var byName = api.GetFilesAsync(new FileQuery { Kind = KindFilter, NameContains = text, Sort = "mtime" }, NameLimit, 0, cts.Token);
-            var byMeaning = api.SearchWithChipsAsync([text], new FileQuery { Kind = KindFilter }, Limit, 0, cts.Token);
-
+            var parts = PartsOf(text);
+            _takenBack.KeepTakenBack(parts);
+            _takenBack.Kind = KindFilter;
             List<FileItem> names = [];
+            var byMeaning = api.SearchWithChipsAsync(parts, _takenBack.Clone(), Limit, early =>
+            {
+                if (cts.IsCancellationRequested) return;
+                Show(names, early.Files, first);
+                first = false;
+                ShowClues(early.Understood, parts);
+                _status.Text = "Looking deeper…";
+            }, cts.Token);
+
             try { names = (await byName).Files; }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex) { App.Log("quick search names", ex, text); }
@@ -323,10 +338,8 @@ public sealed class QuickSearchWindow : Window
             var result = await byMeaning;
             if (cts.IsCancellationRequested) return;
             Show(names, result.Files, first);
-            var understood = result.Understood.Count > 0 ? string.Join("  ·  ", result.Understood) : "";
-            _status.Text = _rows.Count == 0
-                ? "Nothing matches. Try describing it differently." + (understood.Length > 0 ? "  (" + understood + ")" : "")
-                : understood;
+            _status.Text = _rows.Count == 0 ? "Nothing matches. Try describing it differently." : "";
+            ShowClues(result.Understood, parts);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -349,13 +362,70 @@ public sealed class QuickSearchWindow : Window
             if (seen.Add(f.Id)) all.Add(f);
 
         var keep = fromTheTop ? null : Selected?.Id;
-        ListSync.Apply(_rows, all, f => (f.Id, f.Path, f.Mtime));
+        ListSync.Apply(_rows, all, f => (f.Id, f.Path, f.Mtime, f.WhyText));
         Resize(true);
         if (all.Count == 0) { ShowPreview(null); return; }
         var at = keep is { } id ? all.FindIndex(f => f.Id == id) : 0;
         _list.SelectedIndex = Math.Max(0, at);
         if (at <= 0) _list.ScrollIntoView(_rows[0]);
         ShowPreview(Selected);
+    }
+
+    /// <summary>What was read out of the words ("10 minutes ago", "Red"), each with a way to take it back.</summary>
+    private void ShowClues(List<UnderstoodChip> clues, string[] parts)
+    {
+        _clues.Children.Clear();
+        foreach (var clue in clues.Where(c => c.Key != "text" && c.Question < parts.Length).Take(5))
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            row.Children.Add(new TextBlock { Text = clue.Key == "without" ? "Without " + clue.Value : clue.Value, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new LineIcon { Kind = "close", Size = 9, VerticalAlignment = VerticalAlignment.Center });
+            var b = new Button
+            {
+                Content = row, Style = Ui.Style("GlassButton"), Padding = new Thickness(8, 0, 8, 0), Height = 22, CornerRadius = new CornerRadius(5),
+                Background = Res("AccentTintBrush"), IsTabStop = false,
+            };
+            ToolTipService.SetToolTip(b, "Leave this out");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, clue.Value + ". Leave this out");
+            var question = parts[clue.Question];
+            b.Click += async (_, _) => { _takenBack.TakeBack(clue, question); _lastQuery = ""; await SearchAsync(_box.Text); _box.Focus(FocusState.Programmatic); };
+            _clues.Children.Add(b);
+        }
+    }
+
+    // A spoken question can come in several thoughts; the box shows them in a row, the engine gets them one by one.
+    private readonly List<string> _said = [];
+    private string? _saying;
+
+    private static string Joined(IEnumerable<string> parts) => string.Join(", ", parts.Where(p => p.Length > 0));
+
+    private string[] PartsOf(string text)
+    {
+        if (_said.Count > 0 && text == Joined(_said)) return [.. _said];
+        if (_saying is { } s && text == Joined([.. _said, s])) return [.. _said, s];
+        return [text];
+    }
+
+    /// <summary>One finished thought: another clue for the search, or something said to File Mind ("start over").</summary>
+    private async Task TakeThoughtAsync(SpeechResult thought)
+    {
+        var said = thought.Text.Trim().TrimEnd('.', ' ');
+        if (said.Length == 0) return;
+        switch (thought.Understood?.Command)
+        {
+            case "clear": _said.Clear(); _beforeVoice = ""; break;
+            case "back": if (_said.Count > 0) _said.RemoveAt(_said.Count - 1); break;
+            case "done": break;
+            default:
+                if (_said.Count == 0 && Refines(said, thought.Understood)) _said.Add(_beforeVoice.Trim());
+                _said.Add(said);
+                break;
+        }
+        _saying = null; _sayingNow = null;
+        _box.Text = Joined(_said);
+        _box.SelectionStart = _box.Text.Length;
+        await SearchAsync(_box.Text);
+        if (_listening && _rows.Count > 0 && _clues.Children.Count == 0) _status.Text = "Still listening. Anything else you remember?";
     }
 
     private string? _sayingNow;
@@ -365,8 +435,12 @@ public sealed class QuickSearchWindow : Window
     /// search at a time, always for the newest words, so a slower PC simply updates less often.</summary>
     private async void SearchWhileSpeaking(string settled)
     {
-        settled = Refined(settled.Trim());
-        if (settled.Length < 3 || settled == _lastQuery) return;
+        settled = settled.Trim();
+        if (settled.Length < 3) return;
+        if (_said.Count == 0 && Refines(settled)) _said.Add(_beforeVoice.Trim());
+        _saying = settled;
+        settled = Joined([.. _said, settled]);
+        if (settled == _lastQuery) return;
         _sayingNow = settled;
         if (_searchingLive) return;
         _searchingLive = true;
@@ -378,10 +452,9 @@ public sealed class QuickSearchWindow : Window
     }
 
     /// <summary>A spoken filter such as "just the vertical ones" refines the visible search; anything else is a new one.</summary>
-    private string Refined(string said, Understood? understood = null) =>
+    private bool Refines(string said, Understood? understood = null) =>
         !string.IsNullOrWhiteSpace(_beforeVoice) && (understood is { Text.Length: 0, Chips.Count: > 0 }
-            || System.Text.RegularExpressions.Regex.IsMatch(said, @"(?i)^(?:now |and )?(?:only |just |exclude |without )"))
-            ? $"{_beforeVoice.Trim()} {said}" : said;
+            || System.Text.RegularExpressions.Regex.IsMatch(said, @"(?i)^(?:now |and |no,? )?(?:only |just |exclude |without )"));
 
     private FileItem? _previewed;
 
@@ -416,7 +489,7 @@ public sealed class QuickSearchWindow : Window
         Row("Length", f.Kind is "video" or "audio" ? f.DurationText : "");
         Row("Frame rate", f.Fps is > 0 ? $"{f.Fps:0.##} fps" : "");
         Row("Size", f.SizeText);
-        Row("Modified", f.Modified.ToString("d MMM yyyy, HH:mm"));
+        Row("Modified", Dates.DayAndTime(f.Modified));
     }
 
     private static string KindIcon(FileItem f) => f.Kind switch { "image" => "photo", "video" => "video", "audio" => "audio", "text" => "text", _ => "file" };
@@ -425,7 +498,8 @@ public sealed class QuickSearchWindow : Window
     private string _beforeVoice = "";
     private Action? _statusAction;
 
-    /// <summary>Starts (or finishes) listening. The words appear in the box as they are spoken; when you pause, the question is searched.</summary>
+    /// <summary>Starts (or finishes) listening. The words appear in the box as they are spoken; every pause searches, and what comes
+    /// after it adds to the question. It ends after a few quiet seconds, on the shortcut or on "that's it".</summary>
     public async Task ToggleListenAsync()
     {
         if (_listening) { _speech.Stop(); return; }
@@ -433,12 +507,13 @@ public sealed class QuickSearchWindow : Window
         _beforeVoice = _box.Text;
         _mic.Background = Res("AccentFillBrush");
         Anim.Voice(_micGlow, 0);
-        _sayingNow = null;
-        _box.Text = ""; _box.PlaceholderText = "Listening… ask for a file";
-        _status.Text = "Say what you are looking for. Esc cancels.";
+        _sayingNow = _saying = null; _said.Clear();
+        ShowClues([], []);
+        _box.Text = ""; _box.PlaceholderText = "Listening… what do you remember?";
+        _status.Text = "Say it as it comes to you. Pauses are fine, Esc stops.";
         Resize(true);
         SpeechResult? result = null;
-        try { result = await _speech.ListenAsync(); }
+        try { result = await _speech.ListenAsync(keep: true); }
         catch (SpeechException ex) { VoiceProblem(ex); }
         catch (Exception ex)
         {
@@ -454,14 +529,13 @@ public sealed class QuickSearchWindow : Window
             _box.PlaceholderText = "Search files, or describe one…";
             _box.Focus(FocusState.Programmatic);
         }
-        if (result is null) { _box.Text = _beforeVoice; return; }
-        if (_voiceCancelled) { _box.Text = _beforeVoice; _status.Text = ""; return; }
-        var said = result.Text.Trim().TrimEnd('.', ' ');
-        if (said.Length == 0) { _box.Text = _beforeVoice; Resize(true); _status.Text = "Didn't catch that. Try again (Alt+V)."; return; }
-        said = Refined(said, result.Understood);
-        _box.Text = said;
-        _box.SelectionStart = said.Length;
-        await SearchAsync(said);
+        _saying = null;
+        if (result is not null && !_voiceCancelled && result.Text.Trim(' ', '.').Length > 0) { await TakeThoughtAsync(result); return; }
+        // Nothing (more) was said: what was understood so far stays, or the question from before comes back.
+        _box.Text = _said.Count > 0 ? Joined(_said) : _beforeVoice;
+        _box.SelectionStart = _box.Text.Length;
+        if (_voiceCancelled || _said.Count > 0) { if (_clues.Children.Count > 0 || _voiceCancelled) _status.Text = ""; return; }
+        if (result is not null) { Resize(true); _status.Text = "Didn't catch that. Try again (Alt+V)."; }
     }
 
     private void VoiceProblem(SpeechException ex)
@@ -605,6 +679,7 @@ public sealed class QuickSearchWindow : Window
             if (reveal) Process.Start(new ProcessStartInfo("explorer.exe") { Arguments = $"/select,\"{item.Path}\"", UseShellExecute = false });
             else Process.Start(new ProcessStartInfo(item.Path) { UseShellExecute = true });
             HideLauncher();
+            if (!reveal && AppRuntime.Current.Api is { } api) _ = api.NoteOpenedAsync(item.Id);
         }
         catch (Exception ex)
         {
@@ -652,7 +727,7 @@ public sealed class QuickSearchWindow : Window
         var lines = (StackPanel)row.Children[1];
         ((TextBlock)lines.Children[0]).Text = f.Name;
         var where = (TextBlock)lines.Children[1];
-        where.Text = Where(f);
+        where.Text = f.WhyText.Length > 0 ? $"{f.WhyText}  ·  {Where(f)}".TrimEnd(' ', '·') : Where(f);
         where.Visibility = where.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ToolTipService.SetToolTip(where, f.Path);
         ((TextBlock)row.Children[2]).Text = f.Kind is "video" or "audio" ? f.DurationText : f.DimensionsText;

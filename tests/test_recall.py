@@ -102,6 +102,13 @@ class Commands(unittest.TestCase):
         for said, order in (("Start over.", "clear"), ("okay, scratch that", "back"), ("that's it", "done"), ("stop listening", "done"), ("বাদ দাও", "back")):
             self.assertEqual(U(said).get("command"), order, said)
 
+    def test_corrections(self):
+        for said in ("no, the blue one", "no the blue one", "actually it was blue", "না, নীল"):
+            r = U(said)
+            self.assertTrue(r.get("instead"), said)
+            self.assertEqual((r["soft"].get("color") or r["color"], r["without"]), ("blue", None), said)
+        self.assertNotIn("instead", U("no people, a beach"))
+
     def test_said_about_a_file(self):
         for said in ("a stop sign", "a clear sky", "the back of a car", "a done deal poster"):
             self.assertIsNone(U(said).get("command"), said)
@@ -226,6 +233,41 @@ class Search(unittest.TestCase):
         r = self.ask("the red one from 14 months ago", ignore=["color|the red one from 14 months ago", "date|some other question"])
         self.assertEqual([c["key"] for c in r["understood"]], ["date"])
         self.assertEqual(r["files"][0]["id"], 5)
+
+    def test_an_answer_while_the_model_is_loading(self):
+        db.conn().execute("UPDATE files SET name='harbour cat.jpg', path='C:\\lib\\harbour cat.jpg' WHERE id IN (4)"); db.conn().commit()
+        with patch.object(main.embedder, "loaded", lambda: False), patch.object(main.embedder, "embed_query", lambda text: self.fail("the model is not there yet")):
+            r = self.ask("the cats at the harbour, 2 months ago", first=True)
+            self.assertTrue(r["waiting"])
+            self.assertEqual((r["files"][0]["id"], r["files"][0]["why"]), (4, ["2 months ago", "In the name"]))
+            self.assertEqual([f["id"] for f in self.ask("a cat", first=True)["files"]], [4])
+            self.assertEqual(self.ask("100% giraffe_", first=True)["files"], [])
+            self.assertNotIn("waiting", self.ask("the red one from 10 minutes ago", first=True))          # needs no model at all
+        self.assertNotIn("waiting", self.ask("a cat 2 months ago", first=True) if main.embedder.loaded() else {})
+
+    def test_thoughts_add_up(self):
+        r = self.ask("2 months ago", qs=["2 months ago", "it was pastel", "with some pink"])
+        self.assertEqual(r["files"][0]["id"], 3)
+        self.assertEqual([(c["key"], c["q"]) for c in r["understood"]], [("date", 0), ("mood", 1), ("color", 2)])
+
+    def test_a_correction_takes_the_place_of_the_first_guess(self):
+        r = self.ask("", qs=["10 minutes ago, a red one", "no, the blue one"])
+        self.assertEqual([c["value"] for c in r["understood"]], ["10 minutes ago", "Blue"])
+        self.assertEqual(r["files"][0]["id"], 2)
+        r = self.ask("", qs=["2 months ago", "pastel", "no wait, it was dark"])
+        self.assertEqual([c["value"] for c in r["understood"]], ["About 2 months ago", "Dark"])
+        r = self.ask("", qs=["the red one from today", "maybe 2 months ago"])
+        self.assertEqual([c["value"] for c in r["understood"]], ["Red", "About 2 months ago"])
+
+    def test_the_narrower_time_is_kept(self):
+        r = self.ask("", qs=["10 minutes ago", "it was today"])
+        self.assertEqual([c["value"] for c in r["understood"]], ["10 minutes ago"])
+
+    def test_the_windows_list_can_be_left_out(self):
+        self.addCleanup(main.set_prefs, {"windows_recent": True})
+        self.assertFalse(main.set_prefs({"windows_recent": False})["windows_recent"])
+        opened.use_windows = None                                 # as after a restart
+        self.assertFalse(opened._windows_allowed())
 
     def test_an_opened_file_counts_as_worked_on(self):
         with patch.object(opened.time, "time", lambda: NOW - 12 * MIN):

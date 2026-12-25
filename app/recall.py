@@ -146,7 +146,9 @@ class Clues:
             self.stamp = None
         named = soft.get("colors") or ([soft["color"]] if soft.get("color") else [])
         for key in named:
-            self.fits.append(("color", key, np.clip((lib.color(key) - 0.02) / 0.33, 0, 1) ** 0.7))
+            # A red car is red in a tenth of the picture, a red picture in most of it.
+            low, span = (0.01, 0.10) if key in (soft.get("colors_of") or ()) else (0.02, 0.33)
+            self.fits.append(("color", key, np.clip((lib.color(key) - low) / span, 0, 1) ** 0.7))
         for key in soft.get("moods") or []:
             self.fits.append(("mood", key, lib.mood(key)))
         if soft.get("place"):

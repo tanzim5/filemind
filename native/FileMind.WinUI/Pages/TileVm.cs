@@ -53,6 +53,11 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
 
     public FileItem Item { get; } = item;
     public string Name => Item.Name;
+    /// <summary>Why a search found it ("9 minutes ago · Red"), in small print on the tile.</summary>
+    public string WhyText => Item.WhyText;
+    public bool HasWhy => Item.Why is { Count: > 0 } && Item.Kind != "audio";
+    public Thickness NameMargin => HasWhy ? new(12, 0, 12, 26) : new(12, 0, 12, 10);
+    public Visibility ScrimVisible => HasWhy ? Visibility.Visible : NameVisible;
     public bool HasThumb => Item.HasThumb;
     public bool IsWord => Item.Ext.Equals(".docx", StringComparison.OrdinalIgnoreCase);
 
@@ -108,9 +113,9 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
     }
 
     public bool Checked { get => _checked; set { if (_checked != value) { _checked = value; Raise(nameof(Checked), nameof(CheckVisible), nameof(CheckBrush), nameof(RingVisibleCheck), nameof(RingVisible)); } } }
-    public bool Hover { get => _hover; set { if (_hover != value) { _hover = value; Raise(nameof(CheckVisible), nameof(NameVisible)); } } }
+    public bool Hover { get => _hover; set { if (_hover != value) { _hover = value; Raise(nameof(CheckVisible), nameof(NameVisible), nameof(ScrimVisible)); } } }
     public bool Focused { get => _focused; set { if (_focused != value) { _focused = value; Raise(nameof(RingVisible)); } } }
-    public bool AlwaysName { get => _always; set { if (_always != value) { _always = value; Raise(nameof(NameVisible)); } } }
+    public bool AlwaysName { get => _always; set { if (_always != value) { _always = value; Raise(nameof(NameVisible), nameof(ScrimVisible)); } } }
     public bool AnyChecked { get => _anyChecked; set { if (_anyChecked != value) { _anyChecked = value; Raise(nameof(CheckVisible)); } } }
 
     public Visibility CheckVisible => _checked || _anyChecked || (_hover && Item.Kind != "audio") ? Visibility.Visible : Visibility.Collapsed;

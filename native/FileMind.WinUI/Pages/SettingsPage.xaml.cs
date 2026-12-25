@@ -37,6 +37,7 @@ public sealed partial class SettingsPage : Page
         VoiceEngineBox.SelectedIndex = St.VoiceEngine == "windows" ? 1 : 0; ShowVoiceNote();
         BuildOrder();
         _ = BuildStorageAsync();
+        _ = ShowRecentAsync();
         ShowHotkey(); KeepSwitch.IsOn = St.KeepRunning;
         SimilarChoice.SelectedIndex = St.SimilarFiles == "side" ? 1 : 0;
         SizeSlider.Value = St.TileSize;
@@ -391,6 +392,19 @@ public sealed partial class SettingsPage : Page
         if (!_ready) return;
         St.IconMotion = IconMotionSwitch.IsOn;
         Save();
+    }
+
+    private async Task ShowRecentAsync()
+    {
+        try { if (AppRuntime.Current.Api is { } api) RecentSwitch.IsOn = (await api.GetHideRulesAsync()).WindowsRecent; }
+        catch (Exception ex) { App.Log("settings-recent", ex, ex.Message); }
+        RecentSwitch.Tag = true;                              // from here on a change is the person's
+    }
+
+    private async void Recent_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (RecentSwitch.Tag is null || AppRuntime.Current.Api is not { } api) return;
+        try { await api.UseWindowsRecentAsync(RecentSwitch.IsOn); } catch (Exception ex) { App.Log("settings-recent", ex, ex.Message); }
     }
 
     private void ShowVoiceNote() => VoiceEngineNote.Text = St.VoiceEngine == "windows"

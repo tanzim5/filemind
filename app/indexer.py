@@ -12,7 +12,7 @@ import numpy as np
 
 import json
 
-from . import colors, embedder, extract, hide, looks, media_meta, memory, runtime, sequences
+from . import colors, embedder, extract, hide, looks, media_meta, memory, prompts, runtime, sequences
 from .db import DATA_DIR, conn
 
 # Caches and package folders, which hold a program's own files and never a person's pictures.
@@ -620,8 +620,8 @@ def _run(root_id: int, root: str):
                         dom = extract.dominant_color(thumb) if thumb and vis else None
                         pal = _pal(thumb) if vis else None
                         tw, th = extract.thumb_size(thumb) or (None, None)
-                        c.execute("UPDATE files SET vec=?, embed_mode=?, thumb=?, dom=?, pal=?, look=?, tw=?, th=?, status='done', error=NULL WHERE id=?",
-                                  (vec.astype(np.float32).tobytes(), mode, thumb, dom, pal, _look(thumb) if vis else None, tw, th, r["id"]))
+                        c.execute("UPDATE files SET vec=?, embed_mode=?, thumb=?, dom=?, pal=?, look=?, prompt=?, tw=?, th=?, status='done', error=NULL WHERE id=?",
+                                  (vec.astype(np.float32).tobytes(), mode, thumb, dom, pal, _look(thumb) if vis else None, prompts.stored(r["path"], r["kind"]), tw, th, r["id"]))
                         if facts := prep.get("facts"):
                             media_meta.store(c, r["id"], facts)
                     state["done"] += 1

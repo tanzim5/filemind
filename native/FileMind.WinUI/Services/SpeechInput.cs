@@ -29,6 +29,8 @@ public sealed class SpeechInput : IDisposable
     public event Action<string, string>? Partial;
     /// <summary>True while a voice is heard.</summary>
     public event Action<bool>? Speech;
+    /// <summary>One thought is finished and there may be more to come (only when listening with keep).</summary>
+    public event Action<SpeechResult>? Thought;
     /// <summary>Microphone loudness 0 to 1, about 30 times a second, for the pulse around the microphone.</summary>
     public event Action<double>? Level;
 
@@ -42,28 +44,31 @@ public sealed class SpeechInput : IDisposable
         _ = Task.Run(async () => { try { await api.WarmVoiceAsync(); } catch (Exception) { /* it loads when needed instead */ } });
     }
 
-    /// <summary>Listens for one spoken question. Returns when the person pauses (or <see cref="Stop"/>); empty text when cancelled.</summary>
-    public async Task<SpeechResult> ListenAsync()
+    /// <summary>Listens for one spoken question. Returns when the person pauses (or <see cref="Stop"/>); empty text when cancelled.
+    /// With <paramref name="keep"/> a pause is only a pause: every thought is raised as <see cref="Thought"/> and listening goes on
+    /// until it stays quiet for a while.</summary>
+    public async Task<SpeechResult> ListenAsync(bool keep = false)
     {
         if (IsListening) throw new SpeechException("busy", "Already listening.");
         _usedBefore = true;
-        if (AppRuntime.Current.Settings.VoiceEngine == "windows") return await ListenWindowsAsync();
+        if (AppRuntime.Current.Settings.VoiceEngine == "windows") return await ListenWindowsAsync(keep);
         var api = AppRuntime.Current.Api ?? throw new SpeechException("starting", "File Mind is still starting.");
         IsListening = true; _cancelled = false;
         // Everything below runs off the UI thread; only the events reach it.
-        try { return await Task.Run(() => ListenEngineAsync(api)); }
+        try { return await Task.Run(() => ListenEngineAsync(api, keep)); }
         finally { IsListening = false; }
     }
 
-    private async Task<SpeechResult> ListenEngineAsync(ApiClient api)
+    private async Task<SpeechResult> ListenEngineAsync(ApiClient api, bool keep)
     {
-        using var timeout = _cancel = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var patience = TimeSpan.FromSeconds(40);              // for one thought: the engine ends it after 15 seconds itself
+        using var timeout = _cancel = new CancellationTokenSource(patience);
         using var ws = new ClientWebSocket();
         using var mic = _mic = new MicStream();
         // The microphone opens at the same moment as the connection. What is said before the engine answers waits here, so
         // not a syllable is lost.
         var outgoing = _outgoing = Channel.CreateUnbounded<(byte[] Data, bool IsText)>(new() { SingleReader = true });
-        outgoing.Writer.TryWrite((Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new Dictionary<string, object>(FileQuery.Clock()) { ["type"] = "start" })), true));
+        outgoing.Writer.TryWrite((Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new Dictionary<string, object>(FileQuery.Clock()) { ["type"] = "start", ["keep"] = keep })), true));
         mic.Level += l => Level?.Invoke(l);
         mic.Chunk += pcm => outgoing.Writer.TryWrite((pcm, false));
         try
@@ -99,7 +104,10 @@ public sealed class SpeechInput : IDisposable
                     case "final":
                         var text = root.GetProperty("text").GetString() ?? "";
                         Understood? u = root.TryGetProperty("understood", out var uv) && uv.ValueKind == JsonValueKind.Object ? uv.Deserialize<Understood>() : null;
-                        return new SpeechResult(text, u);
+                        if (!root.TryGetProperty("more", out var more) || !more.GetBoolean()) return new SpeechResult(text, u);
+                        timeout.CancelAfter(patience);
+                        Thought?.Invoke(new SpeechResult(text, u));
+                        break;
                 }
             }
             return new SpeechResult("", null);
@@ -138,7 +146,7 @@ public sealed class SpeechInput : IDisposable
     private Windows.Media.SpeechRecognition.SpeechRecognizer? _win;
 
     /// <summary>Windows' own dictation: no download, words appear as you speak. Windows may send the audio to Microsoft to read it.</summary>
-    private async Task<SpeechResult> ListenWindowsAsync()
+    private async Task<SpeechResult> ListenWindowsAsync(bool keep)
     {
         var api = AppRuntime.Current.Api ?? throw new SpeechException("starting", "File Mind is still starting.");
         IsListening = true; _cancelled = false;
@@ -151,12 +159,15 @@ public sealed class SpeechInput : IDisposable
             rec.Constraints.Add(new Windows.Media.SpeechRecognition.SpeechRecognitionTopicConstraint(Windows.Media.SpeechRecognition.SpeechRecognitionScenario.Dictation, "dictation"));
             var compiled = await rec.CompileConstraintsAsync();
             if (compiled.Status != Windows.Media.SpeechRecognition.SpeechRecognitionResultStatus.Success) throw new SpeechException("internal", "Windows speech could not start.");
-            rec.ContinuousRecognitionSession.AutoStopSilenceTimeout = TimeSpan.FromSeconds(1.5);
+            rec.ContinuousRecognitionSession.AutoStopSilenceTimeout = TimeSpan.FromSeconds(keep ? 6 : 1.5);
             rec.HypothesisGenerated += (_, a) => Partial?.Invoke(text.ToString().Trim(), a.Hypothesis.Text);
-            rec.ContinuousRecognitionSession.ResultGenerated += (_, a) =>
+            rec.ContinuousRecognitionSession.ResultGenerated += (session, a) =>
             {
                 if (a.Result.Status == Windows.Media.SpeechRecognition.SpeechRecognitionResultStatus.Success && !string.IsNullOrWhiteSpace(a.Result.Text))
-                { text.Append(' ').Append(a.Result.Text); Partial?.Invoke(text.ToString().Trim(), ""); }
+                {
+                    if (keep) _ = RaiseAsync(a.Result.Text.Trim());
+                    else { text.Append(' ').Append(a.Result.Text); Partial?.Invoke(text.ToString().Trim(), ""); }
+                }
             };
             rec.ContinuousRecognitionSession.Completed += (_, a) => done.TrySetResult(a.Status switch
             {
@@ -165,7 +176,15 @@ public sealed class SpeechInput : IDisposable
                 _ => null
             });
             await rec.ContinuousRecognitionSession.StartAsync();
-            var first = await Task.WhenAny(done.Task, Task.Delay(TimeSpan.FromSeconds(30)));
+            async Task RaiseAsync(string thought)
+            {
+                Understood? read = null;
+                try { read = await api.UnderstandAsync(thought); } catch (Exception) { }
+                if (_cancelled) return;
+                Thought?.Invoke(new SpeechResult(thought, read));
+                if (read?.Command == "done") Stop();
+            }
+            var first = await Task.WhenAny(done.Task, Task.Delay(TimeSpan.FromSeconds(keep ? 300 : 30)));
             if (first != done.Task) { try { await rec.ContinuousRecognitionSession.StopAsync(); } catch (Exception) { } }
             else if (done.Task.Result is { } bad)
                 throw bad == Windows.Media.SpeechRecognition.SpeechRecognitionResultStatus.MicrophoneUnavailable ? new SpeechException("no_mic", "No microphone.") : new SpeechException("speech_privacy", "Windows speech is off.");
