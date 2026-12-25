@@ -60,6 +60,8 @@ public sealed class AppSettings
     public string SidebarStyle { get; set; } = "slim";
     /// <summary>The plain All page shows only pictures and videos (text, PDFs and sounds stay one tap away in the type tiles).</summary>
     public bool OnlyPicturesVideos { get; set; } = true;
+    /// <summary>Takes of one picture (nearly the same, made within minutes) show as one tile that opens.</summary>
+    public bool StackTakes { get; set; } = true;
     /// <summary>Read the text in pictures with Windows OCR: "off", "screens" (screenshots) or "all".</summary>
     public string OcrMode { get; set; } = "screens";
     /// <summary>The welcome tour: "" (not decided yet), "due" or "done".</summary>

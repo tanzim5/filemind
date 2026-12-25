@@ -29,11 +29,14 @@ public sealed class FileItem
     /// <summary>In a search: why this file is here ("9 minutes ago", "Red", "In the name").</summary>
     [JsonPropertyName("why")] public List<string>? Why { get; set; }
     [JsonIgnore] public string WhyText => Why is { Count: > 0 } w ? string.Join("  ·  ", w) : "";
+    /// <summary>It stands for a stack of takes: all of them, this one first. Null when it is alone.</summary>
+    [JsonPropertyName("takes")] public List<int>? Takes { get; set; }
     [JsonPropertyName("tags")] public List<string> Tags { get; set; } = [];
     /// <summary>The Finder-style colour label (red, orange, ...), or null.</summary>
     [JsonPropertyName("label")] public string? Label { get; set; }
     /// <summary>Set when this item is a numbered image sequence (render_0001.png ...) shown as one clip.</summary>
     [JsonPropertyName("seq")] public SequenceInfo? Seq { get; set; }
+    public bool Has(string tag) => Tags.Contains(tag, StringComparer.OrdinalIgnoreCase);
     public bool IsFavourite => Tags.Contains(TagInfo.Favourite, StringComparer.OrdinalIgnoreCase);
 
     public string SizeText => Size switch
@@ -54,7 +57,10 @@ public sealed class FileItem
 
 public sealed class FilesPage
 {
+    /// <summary>How many there are to page through: a stack of takes counts once.</summary>
     [JsonPropertyName("total")] public int Total { get; set; }
+    /// <summary>How many files those stand for; null when nothing is stacked.</summary>
+    [JsonPropertyName("every")] public int? Every { get; set; }
     [JsonPropertyName("files")] public List<FileItem> Files { get; set; } = [];
 }
 
@@ -160,6 +166,8 @@ public sealed class LabelList
 public sealed class TagInfo
 {
     public const string Favourite = "Favourites";
+    /// <summary>The two marks of going through takes one by one in the viewer.</summary>
+    public const string Kept = "Kept", Rejected = "Rejected";
     [JsonPropertyName("name")] public string Name { get; set; } = "";
     [JsonPropertyName("color")] public string Color { get; set; } = "#8B5CF6";
     [JsonPropertyName("count")] public int Count { get; set; }
@@ -214,6 +222,23 @@ public sealed class IndexState
 }
 
 /// <summary>What the engine forgot because it is gone from the disk. Busy means it is reading files and didn't look: ask again.</summary>
+/// <summary>What was done to files and can be taken back, or what has just been taken back.</summary>
+public sealed class UndoStep
+{
+    [JsonPropertyName("id")] public int Id { get; set; }
+    /// <summary>"Moved 3 files to the Recycle Bin".</summary>
+    [JsonPropertyName("text")] public string Text { get; set; } = "";
+    /// <summary>How many files came back, of how many.</summary>
+    [JsonPropertyName("done")] public int Done { get; set; }
+    [JsonPropertyName("of")] public int Of { get; set; }
+    /// <summary>Only labels or tags changed: no file came or went.</summary>
+    [JsonPropertyName("marks")] public bool Marks { get; set; }
+    [JsonPropertyName("ids")] public List<int> Ids { get; set; } = [];
+
+    /// <summary>What to say once it has been taken back.</summary>
+    [JsonIgnore] public string Outcome => Done >= Of ? $"Undone: {Text}" : Done > 0 ? $"Undone for {Done:N0} of {Of:N0}: {Text}" : $"Couldn't undo: {Text}";
+}
+
 public sealed class Reconciled
 {
     [JsonPropertyName("busy")] public bool Busy { get; set; }

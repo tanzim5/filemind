@@ -101,10 +101,11 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
 
     /// <summary>Files like this one. With <paramref name="words"/> the engine mixes the file's vector with the words
     /// ("like this, but at night"); <paramref name="textWeight"/> (0 to 1, engine default 0.5) says how much the words count.</summary>
-    public async Task<List<FileItem>> SimilarAsync(int id, FileQuery query, int limit = 100, string? words = null, double? textWeight = null, CancellationToken ct = default)
+    public async Task<List<FileItem>> SimilarAsync(int id, FileQuery query, int limit = 100, string? words = null, double? textWeight = null, bool stacks = true, CancellationToken ct = default)
     {
         var body = query.ToSearchBody([], limit, 0);
         body.Remove("qs");
+        if (!stacks) body.Remove("stacks");
         body["similar_to"] = id;
         if (!string.IsNullOrWhiteSpace(words)) { body["text"] = words; if (textWeight is { } w) body["text_weight"] = w; }
         return (await PostAsync<SearchResult>("/api/search", body, ct)).Files;
@@ -128,7 +129,7 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
     public Task<LabelList> GetLabelsAsync(CancellationToken ct = default) => GetAsync<LabelList>("/api/labels", ct);
     /// <summary>Gives files a colour label, or clears it with null.</summary>
     public Task<LabelList> SetLabelAsync(IEnumerable<int> ids, string? label, CancellationToken ct = default) =>
-        PostAsync<LabelList>("/api/labels", new { ids = ids.ToArray(), label }, ct);
+        DoAsync<LabelList>("/api/labels", new { ids = ids.ToArray(), label }, ct);
     /// <summary>Hides pictures and clips below this size (0 = show all). Nothing is deleted.</summary>
     public async Task SetMinSideAsync(int pixels, string mode)
     {
@@ -157,8 +158,12 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
         return PostAsync<JsonElement>("/api/discover/project", body, ct);
     }
     public Task<TagList> GetTagsAsync(CancellationToken ct = default) => GetAsync<TagList>("/api/tags", ct);
-    public Task<TagList> TagFilesAsync(IEnumerable<int> ids, IEnumerable<string>? add, IEnumerable<string>? remove, CancellationToken ct = default) =>
-        PostAsync<TagList>("/api/tags", new { ids = ids.ToList(), add = add?.ToList() ?? [], remove = remove?.ToList() ?? [] }, ct);
+    /// <summary>quiet: it can be taken back like anything else, but nobody has to be told.</summary>
+    public Task<TagList> TagFilesAsync(IEnumerable<int> ids, IEnumerable<string>? add, IEnumerable<string>? remove, bool quiet = false, CancellationToken ct = default)
+    {
+        var body = new { ids = ids.ToList(), add = add?.ToList() ?? [], remove = remove?.ToList() ?? [] };
+        return quiet ? PostAsync<TagList>("/api/tags", body, ct) : DoAsync<TagList>("/api/tags", body, ct);
+    }
     /// <summary>Counts for the Refine options: over a browsed scope (kind, root, source, ...) or the given result ids.</summary>
     public Task<FacetResult> GetFacetsAsync(Dictionary<string, object?> scope, IEnumerable<int>? ids, CancellationToken ct = default)
     {
@@ -220,7 +225,7 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
         GetAsync<DuplicatesResponse>(rescan ? "/api/duplicates?rescan=true" : cachedOnly ? "/api/duplicates?cached_only=true" : "/api/duplicates", ct);
 
     public Task CreateProjectAsync(string name, IEnumerable<int> fileIds, CancellationToken ct = default) =>
-        PostAsync<JsonElement>("/api/projects", new { name, file_ids = fileIds.ToArray() }, ct);
+        DoAsync<JsonElement>("/api/projects", new { name, file_ids = fileIds.ToArray() }, ct);
     /// <summary>The engine's proposals for new spaces ("Auto-group"). Nothing is created until the caller keeps one.</summary>
     public Task<ClusterResponse> ProposeSpacesAsync(bool unassignedOnly = true, CancellationToken ct = default) =>
         PostAsync<ClusterResponse>("/api/cluster", new { unassigned = unassignedOnly }, ct);
@@ -228,7 +233,7 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
     public Task<SpaceMatchResult> MatchSpacesAsync(IEnumerable<string> descriptions, CancellationToken ct = default) =>
         PostAsync<SpaceMatchResult>("/api/spaces/match", new { descriptions = descriptions.ToArray() }, ct);
     public Task AddToProjectAsync(int project, IEnumerable<int> fileIds, CancellationToken ct = default) =>
-        PostAsync<JsonElement>($"/api/projects/{project}/add", new { file_ids = fileIds.ToArray() }, ct);
+        DoAsync<JsonElement>($"/api/projects/{project}/add", new { file_ids = fileIds.ToArray() }, ct);
     /// <summary>Files that probably belong in a space (nearest to what it holds, not members, not dismissed). Nothing is added.</summary>
     public async Task<List<FileItem>> GetSpaceSuggestionsAsync(int project, int limit = 12, CancellationToken ct = default) =>
         (await GetAsync<SearchResult>($"/api/projects/{project}/suggestions?limit={limit}", ct)).Files;
@@ -236,14 +241,29 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
     public Task DismissSuggestionsAsync(int project, IEnumerable<int> fileIds, CancellationToken ct = default) =>
         PostAsync<JsonElement>($"/api/projects/{project}/suggestions/dismiss", new { file_ids = fileIds.ToArray() }, ct);
     public Task RemoveFromProjectAsync(int project, IEnumerable<int> fileIds, CancellationToken ct = default) =>
-        PostAsync<JsonElement>($"/api/projects/{project}/remove", new { file_ids = fileIds.ToArray() }, ct);
+        DoAsync<JsonElement>($"/api/projects/{project}/remove", new { file_ids = fileIds.ToArray() }, ct);
 
-    /// <summary>"copy", "move" or "delete" (to the Recycle Bin) on indexed originals. The engine never overwrites.</summary>
-    /// <summary>Moves files to the Recycle Bin and says which ones went.</summary>
-    public Task<Reconciled> DeleteFilesAsync(IEnumerable<int> fileIds, CancellationToken ct = default) =>
-        PostAsync<Reconciled>("/api/file_actions", new { action = "delete", file_ids = fileIds.ToArray() }, ct);
+    /// <summary>Moves files to the Recycle Bin and says which ones went. Many go in steps, and come back as one.</summary>
+    public async Task<Reconciled> DeleteFilesAsync(IEnumerable<int> fileIds, CancellationToken ct = default)
+    {
+        var went = new Reconciled { Since = -1 };
+        var group = Guid.NewGuid().ToString("N");
+        try
+        {
+            foreach (var chunk in fileIds.Distinct().Chunk(500))
+            {
+                var r = await PostAsync<Reconciled>("/api/file_actions", new { action = "delete", file_ids = chunk, group }, ct);
+                if (went.Since < 0) went.Since = r.Since;
+                went.Epoch = r.Epoch; went.Ids.AddRange(r.Ids);
+            }
+            return went;
+        }
+        finally { Undoable?.Invoke(); }                  // also when only some of them went
+    }
+
+    /// <summary>"copy" or "move" on indexed originals. The engine never overwrites.</summary>
     public Task FileActionAsync(string action, IEnumerable<int> fileIds, string? destination = null, CancellationToken ct = default) =>
-        PostAsync<JsonElement>("/api/file_actions", new { action, file_ids = fileIds.ToArray(), destination }, ct);
+        DoAsync<JsonElement>("/api/file_actions", new { action, file_ids = fileIds.ToArray(), destination }, ct);
 
     /// <summary>Queues one export per file. The engine writes new files and never touches the originals.</summary>
     public async Task<List<ExportJob>> StartExportAsync(IEnumerable<int> fileIds, ExportSpec spec, string? destination, CancellationToken ct = default) =>
@@ -257,6 +277,19 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
     {
         using var response = await _http.GetAsync(url, ct);
         return await ReadAsync<T>(response, ct);
+    }
+
+    /// <summary>Something was done to files that can be taken back: <see cref="LatestUndoAsync"/> says what.</summary>
+    public event Action? Undoable;
+    public Task<UndoStep> LatestUndoAsync(CancellationToken ct = default) => GetAsync<UndoStep>("/api/undo", ct);
+    /// <summary>Takes back the latest thing, or this one. Id 0: there was nothing to take back.</summary>
+    public Task<UndoStep> UndoAsync(int? id = null, CancellationToken ct = default) => PostAsync<UndoStep>("/api/undo", new { id }, ct);
+
+    private async Task<T> DoAsync<T>(string url, object body, CancellationToken ct)
+    {
+        var r = await PostAsync<T>(url, body, ct);
+        Undoable?.Invoke();
+        return r;
     }
 
     private async Task<T> PostAsync<T>(string url, object? body, CancellationToken ct)

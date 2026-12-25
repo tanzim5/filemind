@@ -56,7 +56,7 @@ public sealed partial class DuplicatesPage : Page
              : span.TotalDays < 1 ? $"{(int)span.TotalHours} h ago" : $"{(int)span.TotalDays} d ago";
     }
 
-    private async Task ScanAsync()
+    public async Task ScanAsync()
     {
         Scroll.Visibility = Visibility.Collapsed; Bar.Visibility = Visibility.Collapsed; RescanBtn.Visibility = Visibility.Collapsed;
         Hero.Visibility = Visibility.Visible; ScanBtn.Visibility = Visibility.Collapsed;
@@ -259,11 +259,8 @@ public sealed partial class DuplicatesPage : Page
         if (!await Dialog($"Move {_sel.Count:N0} files to the Recycle Bin?", $"That frees {Size(bytes)}. You can restore them from the Recycle Bin.", "Move to Recycle Bin")) return;
         try
         {
-            foreach (var chunk in _sel.ToList().Chunk(500))
-            {
-                var went = await Api.DeleteFilesAsync(chunk);
-                if (LibraryPage.Current is { } library) _ = library.TakeAsync(went);
-            }
+            var went = await Api.DeleteFilesAsync(_sel);
+            if (LibraryPage.Current is { } library) _ = library.TakeAsync(went);
             _sel.Clear();
             await ScanAsync();
         }

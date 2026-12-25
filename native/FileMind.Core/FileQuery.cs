@@ -10,6 +10,9 @@ public sealed class FileQuery
 
     /// <summary>Set by the app from its settings: the plain All page leaves out text, PDFs and sounds.</summary>
     public static bool DefaultMediaOnly { get; set; } = true;
+    /// <summary>Lists and searches show takes of one picture as one (a setting).</summary>
+    public static bool Stacks { get; set; } = true;
+    private bool Stacked => Stacks && Tag != TagInfo.Rejected;       // what is about to go is looked at one by one
 
     /// <summary>True on the plain All page (no type, folder, tag, space or other scope), where only pictures and videos are shown.</summary>
     public bool MediaOnlyActive => DefaultMediaOnly && Kind == "all" && Root is null && DirectoryPath is null && Project is null && !Unassigned && Color is null
@@ -163,6 +166,7 @@ public sealed class FileQuery
         }
         if (Kind != "all") Add("kind", Kind);
         if (MediaOnlyActive) Add("media", "true");
+        if (Stacked) Add("stacks", "true");
         Add("directory", DirectoryPath); Add("root", Root); Add("project", Project);
         if (Unassigned) Add("unassigned", "true");
         Add("color", Color); Add("near", Near); Add("source", Source); Add("discover", Discover); Add("pattern", Pattern); Add("tag", Tag); Add("label", Label);
@@ -178,6 +182,7 @@ public sealed class FileQuery
         foreach (var (k, v) in Clock()) body[k] = v;
         if (Kind != "all") body["kinds"] = new[] { Kind };
         body["contextual"] = true;
+        if (Stacked) body["stacks"] = true;
         if (Pattern is not null) body["pattern"] = Pattern;
         if (DirectoryPath is not null) body["directory"] = DirectoryPath;
         if (Root is not null) body["root"] = Root;

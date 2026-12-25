@@ -21,6 +21,8 @@ public sealed partial class MainWindow : Window
         Shell.PointerCanceled += (_, _) => HideGuides();
         Activated += (_, args) => { if (args.WindowActivationState == WindowActivationState.Deactivated) { HideGuides(); AutoScroll?.Stop(); } };
         AutoScroll = Pages.AutoScroll.Attach(Root);
+        _undoTimer.Tick += (_, _) => { _undoTimer.Stop(); UndoTray.IsOpen = false; };
+        AppRuntime.Current.Undoable += () => DispatcherQueue.TryEnqueue(() => _ = OfferUndoAsync());
         SystemBackdrop = Backdrop(ThemeEngine.Find(AppRuntime.Current.Settings.Theme));
 
         ExtendsContentIntoTitleBar = true;
@@ -390,6 +392,14 @@ public sealed partial class MainWindow : Window
         Add(Windows.System.VirtualKey.Number4, "duplicates");
         Add(Windows.System.VirtualKey.K, "quick");
         Add((Windows.System.VirtualKey)188, "settings"); // Ctrl+,
+        var undo = new KeyboardAccelerator { Key = Windows.System.VirtualKey.Z, Modifiers = Windows.System.VirtualKeyModifiers.Control };
+        undo.Invoked += (sender, e) =>
+        {
+            if (FocusManager.GetFocusedElement(Root.XamlRoot) is TextBox or RichEditBox or PasswordBox) return;      // there it takes back typing
+            e.Handled = true;
+            _ = UndoAsync(null);
+        };
+        Root.KeyboardAccelerators.Add(undo);
         void Nav(Windows.System.VirtualKey key, Func<Task> go)
         {
             var a = new KeyboardAccelerator { Key = key, Modifiers = Windows.System.VirtualKeyModifiers.Menu };
@@ -676,6 +686,77 @@ public sealed partial class MainWindow : Window
         await BootAsync();
     }
 
+    // ---- Undo: whatever a page does to files, the engine keeps the way back and this bar offers it ----
+    private readonly DispatcherTimer _undoTimer = new() { Interval = TimeSpan.FromSeconds(7) };
+    private int _undoId;
+    private bool _undoing;
+
+    private async Task OfferUndoAsync()
+    {
+        try
+        {
+            if (AppRuntime.Current.Api is not { } api) return;
+            var step = await api.LatestUndoAsync();
+            if (step.Id == 0 || step.Id == _undoId && UndoTray.IsOpen && UndoTray.Message == step.Text) return;       // nothing changed
+            _undoId = step.Id;
+            SayUndo(step.Text, true);
+        }
+        catch (Exception ex) { App.Log("undo-offer", ex, null); }
+    }
+
+    private Action? _offered;
+
+    private void SayUndo(string text, bool offer) => Say(text, offer ? "Undo" : null, () => _ = UndoAsync(_undoId));
+
+    /// <summary>A line in the corner with one thing that can be done about it.</summary>
+    public void Offer(string text, string button, Action act) => Say(text, button, act);
+
+    private void Say(string text, string? button, Action act)
+    {
+        UndoTray.Message = text;
+        _offered = act;
+        UndoButton.Visibility = button is null ? Visibility.Collapsed : Visibility.Visible;
+        UndoButton.Content = button;
+        Pages.Ui.Tip(UndoButton, button == "Undo" ? "Undo (Ctrl+Z)" : button ?? "");
+        UndoTray.IsOpen = true;
+        _undoTimer.Stop(); _undoTimer.Start();
+    }
+
+    /// <summary>All files that were rejected, selected.</summary>
+    public void ReviewRejected()
+    {
+        UndoTray.IsOpen = false;
+        Pages.ViewerPage.RejectedNow.Clear();
+        Pages.LibraryPage.Request = new Pages.LibraryRequest(new Core.FileQuery { Tag = Core.TagInfo.Rejected }, "Rejected");
+        ShowLibrary();
+        _ = Pages.LibraryPage.Current?.SelectOnArrivalAsync(Core.TagInfo.Rejected);
+    }
+
+    private void Undo_PointerEntered(object sender, PointerRoutedEventArgs e) => _undoTimer.Stop();
+    private void Undo_PointerExited(object sender, PointerRoutedEventArgs e) => _undoTimer.Start();
+    private void Undo_Click(object sender, RoutedEventArgs e) => _offered?.Invoke();
+
+    /// <summary>Takes back the latest thing that was done to files, or this one, and lets the page on screen show it.</summary>
+    private async Task UndoAsync(int? id)
+    {
+        if (_undoing || _tour is not null || AppRuntime.Current.Api is not { } api) return;
+        _undoing = true;
+        try
+        {
+            var began = System.Diagnostics.Stopwatch.GetTimestamp();
+            var step = await api.UndoAsync(id);
+            if (step.Id == 0) { SayUndo("Nothing to undo.", false); return; }
+            SayUndo(step.Outcome, false);
+            if (ContentFrame.Content is Pages.ViewerPage viewer) await viewer.AfterUndoAsync(step);          // what is on screen first
+            FrameWatch.Note($"undone after {System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds:0} ms: {step.Text}");
+            if (Pages.LibraryPage.Current is { } library) await library.AfterUndoAsync(step);
+            if (ContentFrame.Content is Pages.DuplicatesPage duplicates && !step.Marks) await duplicates.ScanAsync();
+            FrameWatch.Note($"everything up to date after {System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds:0} ms");
+        }
+        catch (Exception ex) { App.Log("undo", ex, ex.Message); SayUndo("Couldn't undo that.", false); }
+        finally { _undoing = false; }
+    }
+
     // ---- Exports: a corner card that follows the engine's export queue until it is empty ----
     private readonly DispatcherTimer _exportTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private bool _exportHooked, _exportBusy;
@@ -940,6 +1021,11 @@ public sealed partial class MainWindow : Window
                 _devPageDone = true;
                 _ = Pages.LibraryPage.Current?.DevTimelineAsync(dev);
             }
+            else if (!_devPageDone && dev is "stack" or "undo" or "bin" or "marks")
+            {
+                _devPageDone = true;
+                _ = DevTakesAsync(dev);
+            }
             else if (!_devPageDone && dev is "menu-layout" or "menu-sort" or "menu-filters" or "menu-project")
             {
                 _devPageDone = true;
@@ -1067,6 +1153,36 @@ public sealed partial class MainWindow : Window
             }
         }
         catch (Exception ex) { App.Log("nav-cycle", ex, ex.Message); }
+    }
+
+    /// <summary>Screenshot helper: opens a stack, or marks a few files and takes it back.</summary>
+    private async Task DevTakesAsync(string what)
+    {
+        try
+        {
+            await Task.Delay(int.TryParse(Environment.GetEnvironmentVariable("FILEMIND_DEV_WAIT"), out var wait) ? wait : 3000);
+            if (ContentFrame.Content is not Pages.LibraryPage library) return;
+            if (what == "stack") { await library.DevStackAsync(int.TryParse(Environment.GetEnvironmentVariable("FILEMIND_DEV_LEAST"), out var n) ? n : 3); return; }
+            if (what == "marks")
+            {
+                library.DevOpenFirst();
+                await Task.Delay(2500);
+                if (ContentFrame.Content is not Pages.ViewerPage viewer) return;
+                await viewer.DevMarksAsync(() => UndoAsync(null));
+                await Task.Delay(1500);
+                await GoBackAnyAsync();
+                await Task.Delay(2500);
+                ReviewRejected();
+                return;
+            }
+            if (what == "bin") { await library.DevBinAsync(() => UndoAsync(null)); return; }
+            await library.DevMarkAsync();
+            await Task.Delay(4000);
+            FrameWatch.Mark("undo");
+            await UndoAsync(null);
+            FrameWatch.Mark("undone");
+        }
+        catch (Exception ex) { App.Log("dev-takes", ex, ex.Message); }
     }
 
     private async Task CheckViewerReturnAsync()

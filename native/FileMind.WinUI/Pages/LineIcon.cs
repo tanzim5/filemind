@@ -38,7 +38,7 @@ public sealed class LineIcon : UserControl
     private static readonly Dictionary<string, string> Glyphs = new()
     {
         ["back"] = "", ["fwd"] = "", ["search"] = "", ["plus"] = "", ["minus"] = "", ["close"] = "",
-        ["trash"] = "", ["copy"] = "", ["duplicates"] = "", ["f-duplicates"] = "", ["export"] = "", ["download"] = "",
+        ["trash"] = "", ["copy"] = "", ["stack"] = "\uE81E", ["duplicates"] = "", ["f-duplicates"] = "", ["export"] = "", ["download"] = "",
         ["folderplus"] = "", ["folder"] = "", ["spaces"] = "", ["f-spaces"] = "", ["settings"] = "", ["f-settings"] = "",
         ["filter"] = "", ["sort"] = "", ["refresh"] = "", ["mic"] = "", ["play"] = "", ["pause"] = "",
         ["info"] = "", ["star"] = "", ["tag"] = "", ["photo"] = "", ["f-photo"] = "", ["video"] = "", ["f-video"] = "",

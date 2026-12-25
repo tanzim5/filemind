@@ -135,6 +135,9 @@ public sealed partial class ViewerPage : Page
             noLabel.Click += async (_, _) => { try { await Api.SetLabelAsync([_item.Id], null); _item.Label = null; } catch (Exception ex) { App.Log("viewer-label", ex, ex.Message); } };
             label.Items.Add(noLabel); ctx.Items.Add(label);
             ctx.Items.Add(new MenuFlyoutSeparator());
+            Entry(_item.Has(TagInfo.Kept) ? "Take off “Kept”" : "Keep", "\uE73E", () => Mark(TagInfo.Kept), "P");
+            Entry(_item.Has(TagInfo.Rejected) ? "Take off “Rejected”" : "Reject", "\uE711", () => Mark(TagInfo.Rejected), "X");
+            ctx.Items.Add(new MenuFlyoutSeparator());
             Entry("Previous file", "", () => Prev_Click(this, new RoutedEventArgs()), "Ctrl+←");
             Entry("Next file", "", () => Next_Click(this, new RoutedEventArgs()), "Ctrl+→");
             ctx.Closed += (_, _) => Focus(FocusState.Programmatic);
@@ -188,6 +191,7 @@ public sealed partial class ViewerPage : Page
         if (_full) SetFull(false);
         Teardown();
         DropAhead();
+        if (RejectedNow.Count is > 0 and var n) App.Window?.Offer($"{n:N0} rejected file{(n == 1 ? "" : "s")}", "Review", () => App.Window?.ReviewRejected());
         _cts.Cancel();
     }
 
@@ -205,7 +209,7 @@ public sealed partial class ViewerPage : Page
     private static bool Down(Windows.System.VirtualKey k) =>
         Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(k).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
-    /// <summary>Space plays or pauses, the arrows skip or step between files, M mutes, F fills the screen.</summary>
+    /// <summary>Space plays or pauses, the arrows skip or step between files, M mutes, F fills the screen, P keeps and X rejects.</summary>
     private void Keys_Down(object sender, KeyRoutedEventArgs e)
     {
         if (FocusManager.GetFocusedElement(XamlRoot) is TextBox or PasswordBox or AutoSuggestBox or NumberBox or RichEditBox) return;
@@ -241,6 +245,8 @@ public sealed partial class ViewerPage : Page
             case Windows.System.VirtualKey.Down when media: VolumeSlider.Value = Math.Max(0, VolumeSlider.Value - 5); break;
             case Windows.System.VirtualKey.M when media && !ctrl: Mute_Tapped(this, new TappedRoutedEventArgs()); break;
             case Windows.System.VirtualKey.F when !ctrl: SetFull(!_full); break;
+            case Windows.System.VirtualKey.P when !ctrl && !e.KeyStatus.WasKeyDown: Mark(TagInfo.Kept); break;
+            case Windows.System.VirtualKey.X when !ctrl && !e.KeyStatus.WasKeyDown: Mark(TagInfo.Rejected); break;
             case Windows.System.VirtualKey.I when media && !ctrl: MarkIn(); break;
             case Windows.System.VirtualKey.O when media && !ctrl: MarkOut(); break;
             case Windows.System.VirtualKey.E when !ctrl && ExportSpec.CanExport(_item.Kind): _ = ExportAsync(); break;
@@ -547,6 +553,7 @@ public sealed partial class ViewerPage : Page
         _item = _siblings[index];
         App.Window?.ViewerMoved(new ViewerRequest(_item, _siblings));
         _info = null;
+        ShowMark();
         _zoom = 1; ZoomText.Text = "100%"; ZoomTransform.ScaleX = ZoomTransform.ScaleY = 1;
         if (SimilarScroll.VerticalOffset > 0) SimilarScroll.ChangeView(null, 0, null, true);
         if (Scroll.VerticalOffset > 0) Scroll.ChangeView(null, 0, null, true);
@@ -587,6 +594,23 @@ public sealed partial class ViewerPage : Page
     private async Task NoteLookedAtAsync(int id, CancellationToken ct)
     {
         try { await Task.Delay(1500, ct); await Api.NoteOpenedAsync(id); } catch (OperationCanceledException) { }
+    }
+
+    /// <summary>Something was taken back: the file on screen and those beside it show it.</summary>
+    public async Task AfterUndoAsync(UndoStep step)
+    {
+        // A mark that was taken back: the file it was on is the one to look at again.
+        var shownNow = false;
+        if (step.Marks && step.Ids is [var one] && one != _item.Id)
+            for (var i = 0; i < _siblings.Count; i++) if (_siblings[i].Id == one) { Show(i); shownNow = true; break; }
+        if (step.Marks && step.Ids.Contains(_item.Id) && (await Api.ResolveAsync([_item.Id])).Files.FirstOrDefault() is { } now)
+        {
+            _item.Label = now.Label;
+            _item.Tags.Clear(); _item.Tags.AddRange(now.Tags);
+            SetMark(_item, now.Has(TagInfo.Kept) ? TagInfo.Kept : now.Has(TagInfo.Rejected) ? TagInfo.Rejected : null);
+            ShowMark();
+        }
+        if (!shownNow) _ = RefreshInspectorAsync(_cts.Token);
     }
 
     private async Task RefreshInspectorAsync(CancellationToken ct)
@@ -2011,7 +2035,7 @@ public sealed partial class ViewerPage : Page
         }
         try
         {
-            var list = await Api.SimilarAsync(_item.Id, new FileQuery(), 240, ct: ct);
+            var list = await Api.SimilarAsync(_item.Id, new FileQuery(), 240, stacks: false, ct: ct);
             if (ct.IsCancellationRequested) return;
             ResetSimilar();
             _similar = list.Where(f => f.Id != _item.Id).ToList();
@@ -2164,7 +2188,6 @@ public sealed partial class ViewerPage : Page
             {
                 await Api.TagFilesAsync(ids, fav ? null : [TagInfo.Favourite], fav ? [TagInfo.Favourite] : null);
                 foreach (var x in picked) { x.Tags.RemoveAll(t => string.Equals(t, TagInfo.Favourite, StringComparison.OrdinalIgnoreCase)); if (!fav) x.Tags.Add(TagInfo.Favourite); }
-                await Toast(fav ? "Removed from Favourites" : "Added to Favourites");
             }
             catch (Exception ex) { App.Log("viewer-fav", ex, ex.Message); await Toast("Couldn't change that."); }
         });
@@ -2177,7 +2200,7 @@ public sealed partial class ViewerPage : Page
                 var s = new MenuFlyoutItem { Text = name };
                 s.Click += async (_, _) =>
                 {
-                    try { await Api.AddToProjectAsync(pid, ids); await Toast($"Added to “{name}”"); }
+                    try { await Api.AddToProjectAsync(pid, ids); }
                     catch (Exception ex) { App.Log("viewer-space", ex, ex.Message); await Toast("Couldn't add that."); }
                 };
                 sub.Items.Add(s);
@@ -2198,7 +2221,6 @@ public sealed partial class ViewerPage : Page
                     _moreRing.Remove(id); _moreSel.Remove(id);
                 }
                 _similar.RemoveAll(x => ids.Contains(x.Id));
-                await Toast("Moved to the Recycle Bin");
             }
             catch (Exception ex) { App.Log("viewer-delete", ex, ex.Message); await Toast("Couldn't delete that."); }
         }, "Del");

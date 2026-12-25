@@ -92,6 +92,11 @@
   <SolidColorBrush x:Key="OverlayBrush" Color="#F01D1D22"/>
   <!-- Menus and small panels. Windows only frosts the ones that open as windows of their own; ours stay inside, so they are solid. -->
   <SolidColorBrush x:Key="MenuBrush" Color="#FF1D1D22"/>
+  <!-- Message bars float over pictures: Windows' own colour for them is see-through. The icon still says how serious it is. -->
+  <StaticResource x:Key="InfoBarInformationalSeverityBackgroundBrush" ResourceKey="MenuBrush"/>
+  <StaticResource x:Key="InfoBarSuccessSeverityBackgroundBrush" ResourceKey="MenuBrush"/>
+  <StaticResource x:Key="InfoBarWarningSeverityBackgroundBrush" ResourceKey="MenuBrush"/>
+  <StaticResource x:Key="InfoBarErrorSeverityBackgroundBrush" ResourceKey="MenuBrush"/>
   <SolidColorBrush x:Key="DividerBrush" Color="#1FFFFFFF"/>
   <SolidColorBrush x:Key="ScrimBrush" Color="#66000000"/>
   <!-- A soft glow of the accent colour in the top corner of the page panel (recoloured by ThemeEngine). -->

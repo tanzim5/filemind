@@ -96,8 +96,38 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
     }
     public Microsoft.UI.Xaml.Media.Brush LabelBrush => HexBrush(LabelInfo.Hex(Item.Label));
     /// <summary>The tile's colour until its picture arrives: the picture's dominant colour, darkened a little.</summary>
-    public Microsoft.UI.Xaml.Media.Brush Placeholder => Item.Dominant is { Length: 7 } d && d[0] == '#' ? HexBrush(d) : (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["GlassFillBrush"];
+    public Microsoft.UI.Xaml.Media.Brush Placeholder => Item.Has(TagInfo.Rejected) ? HexBrush("#101012") : Item.Dominant is { Length: 7 } d && d[0] == '#' ? HexBrush(d) : (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["GlassFillBrush"];
     public void SetLabel(string? label) { Item.Label = label; Raise(nameof(LabelVisible), nameof(LabelBrush)); }
+    // ---- Kept or rejected in the viewer
+    internal static readonly Microsoft.UI.Xaml.Media.SolidColorBrush KeptBrush = new(Windows.UI.Color.FromArgb(255, 0x22, 0xC5, 0x5E)), RejectedBrush = new(Windows.UI.Color.FromArgb(255, 0xEF, 0x44, 0x44));
+    public bool HasMark => Item.Has(TagInfo.Kept) || Item.Has(TagInfo.Rejected);
+    public string MarkKind => Item.Has(TagInfo.Kept) ? "check" : "close";
+    public string MarkName => Item.Has(TagInfo.Kept) ? TagInfo.Kept : TagInfo.Rejected;
+    public Microsoft.UI.Xaml.Media.Brush MarkBrush => Item.Has(TagInfo.Kept) ? KeptBrush : RejectedBrush;
+    public void MarksChanged() => Raise(nameof(HasMark), nameof(MarkKind), nameof(MarkName), nameof(MarkBrush), nameof(ThumbOpacity), nameof(Placeholder));
+
+    // ---- A stack of takes: this one stands for all of them until it is opened.
+    private bool _open, _loose;
+    public bool IsStack => Item.Takes is { Count: > 1 };
+    /// <summary>The badge comes with the picture: while tiles fly by as plain colours nobody can read it.</summary>
+    public bool StackShown => IsStack && (_pictureIn || !ColoursOnly);
+    public string StackText => $"{Item.Takes?.Count ?? 0:N0}";
+    public string StackName => Open ? $"Close this stack of {StackText} takes" : $"Show all {StackText} takes";
+    public Thickness StackMargin => new(0, BadgeVisible == Visibility.Visible ? 38 : 10, 10, 0);
+    public Microsoft.UI.Xaml.Media.Brush StackBrush => _open ? Accent : Dark;
+    /// <summary>Its other takes are shown beside it.</summary>
+    public bool Open { get => _open; set { if (_open != value) { _open = value; Raise(nameof(Open), nameof(StackBrush), nameof(StackName), nameof(Together)); } } }
+    /// <summary>Shown beside the one on top because that stack is open.</summary>
+    public bool Loose { get => _loose; set { if (_loose != value) { _loose = value; Raise(nameof(Loose), nameof(Together)); } } }
+    /// <summary>Part of an open stack: a thin line marks what belongs together.</summary>
+    public bool Together => _open || _loose;
+    public void SetTakes(List<int> takes)
+    {
+        Item.Takes = takes.Count > 1 ? takes : null;
+        if (!IsStack) Open = false;
+        Raise(nameof(StackShown), nameof(StackText), nameof(StackName));
+    }
+
     public Visibility BadgeVisible => Item.DurationText.Length > 0 && Item.Kind != "audio" ? Visibility.Visible : Visibility.Collapsed;
     public string Badge => Item.DurationText;
 
@@ -123,6 +153,7 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
     public Visibility RingVisible => _focused || _checked ? Visibility.Visible : Visibility.Collapsed;
     public Visibility RingVisibleCheck => _checked ? Visibility.Visible : Visibility.Collapsed;
     private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush Accent = new(Windows.UI.Color.FromArgb(255, 217, 119, 87));
+    private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush Dark = new(Windows.UI.Color.FromArgb(0x99, 0, 0, 0));
     private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush Clear = new(Windows.UI.Color.FromArgb(0, 0, 0, 0));
     public Microsoft.UI.Xaml.Media.Brush CheckBrush => _checked ? Accent : Clear;
 
@@ -142,8 +173,8 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
 
     private bool _pictureIn;
     /// <summary>0 until the picture is decoded, so it fades in over its own colour instead of popping.</summary>
-    public double ThumbOpacity => _pictureIn ? 1 : 0;
-    public void ShowPicture() { if (!_pictureIn) Raise(nameof(Thumb), nameof(ThumbOpacity)); }
+    public double ThumbOpacity => !_pictureIn ? 0 : Item.Has(TagInfo.Rejected) ? 0.35 : 1;
+    public void ShowPicture() { if (!_pictureIn) Raise(nameof(Thumb), nameof(ThumbOpacity), nameof(StackShown)); }
 
     private BitmapImage FadeIn(BitmapImage image)
     {

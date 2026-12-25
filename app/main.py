@@ -27,6 +27,9 @@ from . import commit as commit_mod
 from . import db, embedder, extract, hide, indexer, media_meta, memory, named, prompts
 from . import understand as understand_mod
 from . import workspace
+from . import recycle
+from . import stacks as stacks_mod
+from . import undo as undo_mod
 from . import voice_stream
 from . import suggest as suggest_mod
 from . import tags as tags_mod
@@ -119,6 +122,7 @@ def _settle():
         indexer.backfill_thumb_sizes()
         _backfill_parents(c)
         media_meta.backfill()
+        stacks_mod.refresh(wait=lambda: time.sleep(0.05))
         prompts.backfill(wait=lambda: time.sleep(0.3 if indexer.state["running"] else 0.08))
         time.sleep(20)
         _sweep_thumbs(c)
@@ -439,7 +443,7 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
           min_fps: float | None = None, aspect: str | None = None,
           codec: str | None = None, ids_only: bool = False, tag: str | None = None, label: str | None = None,
           media: bool = False, directory: str | None = None, name: str | None = None,
-          months: bool = False):
+          months: bool = False, stacks: bool = False):
     where, args = ["f.status='done'"], []      # only fully read files; never half-processed cards
     if media:                                   # the All page can show just pictures and videos
         where.append("f.kind IN ('image','video')")
@@ -511,6 +515,12 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
         ordered = scope + " ORDER BY " + order + ", f.id"
         if ids_only:
             return {"ids": [r[0] for r in c.execute("SELECT f.id" + ordered, args)]}
+        if stacks:
+            plain = not (tag or label or project or unassigned or name or sort == "label")
+            shown, takes, made = _folded(ordered, tuple(args), plain)
+            if months:
+                return {"months": _months([made[i] for i in shown]) if order == "f.mtime DESC" else []}
+            return {"total": len(shown), "every": len(made), "files": _rows_of(shown[max(0, offset):max(0, offset) + limit], takes)}
         if months:
             return {"months": _months([r[0] for r in c.execute("SELECT f.mtime" + scope, args)]) if order == "f.mtime DESC" else []}
         total = c.execute("SELECT COUNT(*)" + scope, args).fetchone()[0]
@@ -542,23 +552,62 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
         ids.sort(key=lambda i: colors_mod.rainbow_key(meta[i]["dom"]))
     if ids_only:
         return {"ids": ids}
+    every, takes = len(ids), {}
+    if stacks:
+        ids, takes = stacks_mod.fold(ids, _take_rank)
     if months:                                      # a list ranked by colour is not in date order
         dated = order == "f.mtime DESC" and not (color or near or sort == "color")
         return {"months": _months([meta[i]["mtime"] for i in ids]) if dated else []}
     # A negative limit means "all of them"; ids[a:a-1] would quietly drop the last file.
-    total, page = len(ids), ids[offset:] if limit < 0 else ids[offset:offset + limit]
-    rows = {}
-    if page:
-        rows = {r["id"]: r for r in c.execute(f"SELECT * FROM files WHERE id IN ({','.join(str(int(i)) for i in page)})")}
-    pn = {r["file_id"]: r["new_name"] for r in c.execute("SELECT * FROM proposed_names")}
+    page = ids[offset:] if limit < 0 else ids[offset:offset + limit]
+    return {"total": len(ids), "every": every, "files": _rows_of(page, takes)}
+
+
+_folds: dict[tuple, tuple] = {}
+
+
+def _folded(ordered: str, args: tuple, keep: bool) -> tuple[list[int], dict[int, list[int]], dict[int, float]]:
+    """(the files a list shows, their stacks, every file with its date). The whole list has to be read to fold it, so what was
+    just read is used again for its next pages: a few seconds, and only while nothing in the library changed."""
+    key, stack, tags = (ordered, args, _library_generation()), stacks_mod.of(), _file_tags()
+    if keep and (hit := _folds.get(key)) and hit[1] is stack and hit[2] is tags and time.monotonic() - hit[0] < 5:
+        return hit[3]
+    # As one row: 16,000 of them would each hand the interpreter to whoever else is busy, which at start-up is the search model.
+    ids, dates = map(json.loads, db.conn().execute(
+        f"SELECT json_group_array(id), json_group_array(mtime) FROM (SELECT f.id, f.mtime{ordered})", args).fetchone())
+    made = dict(zip(ids, dates))
+    out = (*stacks_mod.fold(ids, _take_rank), made)
+    if keep:
+        while len(_folds) >= 4:
+            _folds.pop(next(iter(_folds)), None)
+        _folds[key] = time.monotonic(), stack, tags, out
+    return out
+
+
+def _rows_of(page: list[int], takes: dict[int, list[int]]) -> list[dict]:
+    """The files of one page in this order. takes: {file on top: all of its stack}."""
+    if not page:
+        return []
+    c = db.conn()
+    marks = ",".join(str(int(i)) for i in page)
+    rows = {r["id"]: r for r in c.execute(f"SELECT * FROM files WHERE id IN ({marks})")}
+    pn = {r["file_id"]: r["new_name"] for r in c.execute(f"SELECT file_id, new_name FROM proposed_names WHERE file_id IN ({marks})")}
     out = []
     for i in page:
         if i not in rows:  # deleted between page selection and metadata lookup
             continue
         d = _file_dict(rows[i])
         d["proposed"] = pn.get(i)
+        if i in takes:
+            d["takes"] = takes[i]
         out.append(d)
-    return {"total": total, "files": out}
+    return out
+
+
+def _take_rank(fid: int) -> int:
+    """Which take of a stack is shown: one the user liked before any other, a rejected one last."""
+    tags = _file_tags().get(fid) or ()
+    return 0 if stacks_mod.REJECTED in tags else 2 if FAVOURITE in tags or stacks_mod.KEPT in tags else 1
 
 
 # ---------------------------------------------------------------- colour labels (Finder-style) and display preferences
@@ -623,6 +672,14 @@ def labels_apply(body: dict = Body(...)):
     if label is not None and label not in LABELS:
         raise HTTPException(400, "Choose one of: " + ", ".join(LABELS))
     c = db.conn()
+    was = undo_mod.rows(c, "file_labels", f"file_id IN ({','.join('?' * len(ids))})", ids)
+
+    def back() -> int:
+        c = db.conn()
+        c.executemany("DELETE FROM file_labels WHERE file_id=?", [(i,) for i in ids])
+        undo_mod.put(c, was); c.commit(); _forget_metadata()
+        return len(ids)
+    undo_mod.add(f"Labelled {{n}} {label}" if label else "Took the label off {n}", len(ids), back, ids=ids, marks=True)
     if label is None:
         c.executemany("DELETE FROM file_labels WHERE file_id=?", [(i,) for i in ids])
     else:
@@ -656,6 +713,7 @@ def file_opened(fid: int):
 # ---------------------------------------------------------------- tags and favourites
 # A favourite is the built-in "Favourites" tag, so both share one store, one filter and one search path.
 FAVOURITE = "Favourites"
+_TAG_COLORS = {FAVOURITE: "#F59E0B", stacks_mod.KEPT: "#22C55E", stacks_mod.REJECTED: "#EF4444"}
 _tag_cache: dict | None = None
 
 
@@ -672,7 +730,7 @@ def _file_tags() -> dict:
 
 def _ensure_tag(name: str, color: str | None = None):
     db.conn().execute("INSERT OR IGNORE INTO tags(name, color) VALUES(?, ?)",
-                      (name, color or ("#F59E0B" if name == FAVOURITE else "#8B5CF6")))
+                      (name, color or _TAG_COLORS.get(name, "#8B5CF6")))
 
 
 @app.get("/api/tags")
@@ -694,6 +752,24 @@ def tags_apply(body: dict = Body(...)):
     add = [str(t).strip()[:40] for t in body.get("add") or [] if str(t).strip()]
     remove = [str(t).strip() for t in body.get("remove") or [] if str(t).strip()]
     c = db.conn()
+    had = {t: {r[0] for r in c.execute("SELECT file_id FROM file_tags WHERE tag=?", (t,))}.intersection(ids) for t in {*add, *remove}}
+    known = {r[0].lower() for r in c.execute("SELECT name FROM tags")}
+
+    def back() -> int:
+        c = db.conn()
+        for t in add:
+            c.executemany("DELETE FROM file_tags WHERE file_id=? AND tag=?", [(i, t) for i in ids if i not in had[t]])
+            if t.lower() not in known and not c.execute("SELECT 1 FROM file_tags WHERE tag=? LIMIT 1", (t,)).fetchone():
+                c.execute("DELETE FROM tags WHERE name=?", (t,))                # it was made for this
+        for t in remove:
+            c.executemany("INSERT OR IGNORE INTO file_tags(file_id, tag) VALUES(?, ?)", [(i, t) for i in had[t]])
+        c.commit(); _forget_metadata()
+        return len(changed)
+    changed = {i for t in add for i in ids if i not in had[t]} | {i for t in remove for i in had[t]}
+    name = (add or remove or [""])[0]
+    undo_mod.add(f"{name} {{n}}" if name in (stacks_mod.KEPT, stacks_mod.REJECTED) and add else
+                 f"Added {{n}} to {name}" if name == FAVOURITE and add else f"Removed {{n}} from {name}" if name == FAVOURITE else
+                 f"Tagged {{n}} “{name}”" if add else f"Took the tag “{name}” off {{n}}", len(changed), back, ids=list(changed), marks=True)
     for t in add:
         _ensure_tag(t)
         c.executemany("INSERT OR IGNORE INTO file_tags(file_id, tag) VALUES(?, ?)", [(i, t) for i in ids])
@@ -997,7 +1073,7 @@ def _usual(ids, mat) -> np.ndarray | None:
     return _usual_cache[1]
 
 
-def _rank(qvec, root, kinds, limit, exclude_id=None, said=(), keep=None, neg=None, clues=None):
+def _rank(qvec, root, kinds, limit, exclude_id=None, said=(), keep=None, neg=None, clues=None, fold=False):
     """qvec is one query vector, or several stacked (k x 768): then a file must fit every one of
     them, so the weakest match counts most (several search tags narrow the results).
     said is what was asked, thought by thought, as named.match takes it: files that carry the words in their name count more.
@@ -1075,6 +1151,11 @@ def _rank(qvec, root, kinds, limit, exclude_id=None, said=(), keep=None, neg=Non
         fits = float(clues.points[clues.where(np.array([fid]))[0]]) if clues else 0.0
         out.append((written + min(fits, 0.0), 0.3, fid))
     out.sort(key=lambda x: -x[0])
+    takes = {}
+    if fold:                                                   # several takes of one picture are one answer, at the best one's place
+        first, takes = stacks_mod.fold([fid for _, _, fid in out], top=False)
+        first = set(first)
+        out = [x for x in out if x[2] in first]
     chosen = out[:limit]
     if not chosen:
         return []
@@ -1082,6 +1163,8 @@ def _rank(qvec, root, kinds, limit, exclude_id=None, said=(), keep=None, neg=Non
         f"SELECT * FROM files WHERE id IN ({','.join('?' for _ in chosen)})", [fid for _, _, fid in chosen])}
     found = [_file_dict(full[fid], score) for _, score, fid in chosen if fid in full]
     for f in found:
+        if f["id"] in takes:
+            f["takes"] = takes[f["id"]]
         why = clues.why(f["id"]) if clues else []
         if carries := name_match.why(f["id"]):
             why += carries
@@ -1247,7 +1330,7 @@ def search(body: dict = Body(...)):
             raise HTTPException(400, str(exc)) from exc
         if words:
             q = search_mix.combine(q, embedder.embed_query(words), weight)
-        return {"files": _rank(q, root, kinds, limit + offset, exclude_id=fid, keep=keep)[offset:]}
+        return {"files": _rank(q, root, kinds, limit + offset, exclude_id=fid, keep=keep, fold=body.get("stacks") is True)[offset:]}
     if body.get("similar_to"):
         fid = int(body["similar_to"])
         r = db.conn().execute("SELECT vec FROM files WHERE id=?", (fid,)).fetchone()
@@ -1256,7 +1339,7 @@ def search(body: dict = Body(...)):
         q = np.frombuffer(r["vec"], dtype=np.float32)
         if words:                                      # a reference plus words: "like this, but at night"
             q = search_mix.combine(q, embedder.embed_query(words), weight)
-        return {"files": _rank(q, root, kinds, limit + offset, exclude_id=fid, keep=keep)[offset:]}
+        return {"files": _rank(q, root, kinds, limit + offset, exclude_id=fid, keep=keep, fold=body.get("stacks") is True)[offset:]}
     qs = [q.strip() for q in (body.get("qs") or [body.get("q") or ""]) if q and q.strip()]
     if not qs:
         return {"files": []}
@@ -1357,7 +1440,7 @@ def search(body: dict = Body(...)):
     if negs:
         neg = np.mean(negs, axis=0); neg /= np.linalg.norm(neg) or 1
     clues = recall.Clues(_recall_library(), soft, place_roots, now) if soft else None
-    found = _rank(qvec, root, kinds, limit + offset, said=said, keep=keep, neg=neg,
+    found = _rank(qvec, root, kinds, limit + offset, said=said, keep=keep, neg=neg, fold=body.get("stacks") is True,
                   clues=clues)[offset:]
     return {"files": found, "understood": chips}
 
@@ -1916,7 +1999,7 @@ def file_actions(body: dict = Body(...)):
     if action == "delete":
         since = indexer.removal_epoch
         paths = {r["id"]: paths_of(r) for r in files}
-        failed = None
+        failed, began = None, time.time()
         try:
             there = [os.path.normpath(p) for each in paths.values() for p in each if os.path.exists(p)]
             if there:
@@ -1925,7 +2008,7 @@ def file_actions(body: dict = Body(...)):
             failed = exc
         went = list(paths) if failed is None else [fid for fid, each in paths.items() if not any(os.path.exists(p) for p in each)]
         if went:                                    # the rows, their tags, moments, names and thumbnails
-            _drop_files(c, f"id IN ({','.join('?' for _ in went)})", tuple(went))
+            _bin_with_undo(c, {fid: paths[fid] for fid in went}, began, str(body.get("group") or "") or None)
         if failed is not None:
             raise HTTPException(500, f"Moved {len(went)} files to Trash; the next file failed: {failed}") from failed
         return {"done": len(went), "action": action, "ids": went, "since": since, "epoch": indexer.removal_epoch}
@@ -1941,11 +2024,71 @@ def file_actions(body: dict = Body(...)):
     if len({os.path.normcase(op["new"]) for op in ops}) != len(ops) or any(os.path.exists(op["new"]) for op in ops):
         raise HTTPException(409, "A file with that name already exists in the destination. Nothing was changed.")
     result = commit_mod.run(ops, action)
+    _undo_commit(result, "Moved {n}" if action == "move" else "Copied {n}")
     if action == "move":
         for r in files:
             if r["seq_json"]:
                 _drop_files(c, "id=?", (r["id"],))      # the next folder scan registers it again at its new place
     return result
+
+
+def _bin_with_undo(c, paths: dict[int, list[str]], began: float, group: str | None) -> None:
+    """Forgets files that went to the Recycle Bin, and remembers all that was known about them until it is too late to undo."""
+    went = tuple(paths)
+    marks = ",".join("?" * len(went))
+    saved = [undo_mod.rows(c, "files", f"id IN ({marks})", went)]
+    saved += [undo_mod.rows(c, table, f"file_id IN ({marks})", went) for table in indexer._FILE_LINKS]
+    previews: list[Path] = []
+    _drop_files(c, f"id IN ({marks})", went, previews)
+
+    def back() -> int:
+        came = {os.path.normcase(p) for p in recycle.restore([p for each in paths.values() for p in each], began)}
+        ids = {fid for fid, each in paths.items() if each and all(os.path.normcase(p) in came for p in each)}
+        if ids:
+            c = db.conn()
+            for each in (paths[i] for i in ids):                 # the folder watcher may have met one of them again already
+                c.execute("DELETE FROM files WHERE path=?", (each[0],))
+            # A file that was added in the meantime can have been given the number of one that had gone.
+            free = max(c.execute("SELECT COALESCE(MAX(id), 0) FROM files").fetchone()[0], *went) + 1
+            as_now = {}
+            for i in sorted(ids):
+                if c.execute("SELECT 1 FROM files WHERE id=?", (i,)).fetchone():
+                    as_now[i], free = free, free + 1
+                else:
+                    as_now[i] = i
+            for table in saved:
+                undo_mod.put(c, table, as_now)
+            for table in ("dup_cache", "discover_cache"):
+                c.execute(f"DELETE FROM {table}")
+            c.commit()
+            _forget_metadata()
+            indexer.invalidate()
+            stacks_mod.forget()
+        return len(ids)
+    undo_mod.add("Moved {n} to the Recycle Bin", len(went), back, lambda: indexer.delete_previews(previews), went, group)
+
+
+def _undo_commit(result: dict, text: str) -> None:
+    """Offers to take back what commit.run did."""
+    if result.get("commit_id") and result.get("done"):
+        undo_mod.add(text, result["done"], lambda: commit_mod.undo(result["commit_id"]).get("restored", 0))
+
+
+def _forget_metadata() -> None:
+    global _tag_cache, _label_cache
+    _tag_cache = _label_cache = None
+
+
+@app.get("/api/undo")
+def undo_latest():
+    """What would be taken back: {id, text}, or nothing."""
+    return undo_mod.latest() or {}
+
+
+@app.post("/api/undo")
+def undo_run(body: dict = Body(default={})):
+    """{id?}: takes back the latest thing that was done to files, or that one. {text, done, of, marks, ids}."""
+    return undo_mod.take_back(int(body["id"]) if body.get("id") else None) or {}
 
 
 @app.post("/api/reveal/{fid}")
@@ -2022,6 +2165,8 @@ def create_project(body: dict = Body(...)):
     else:
         for fid in body.get("file_ids", []):
             c.execute("INSERT OR IGNORE INTO project_files VALUES(?,?)", (pid, fid))
+        if fids := list(body.get("file_ids") or []):
+            undo_mod.add(f"Made the space “{name}” with {{n}}", len(fids), lambda: _delete_space(pid) or len(fids))
     c.commit()
     return {"id": pid}
 
@@ -2036,13 +2181,31 @@ def rename_project(pid: int, body: dict = Body(...)):
 @app.delete("/api/projects/{pid}")
 def delete_project(pid: int):
     c = db.conn()
+    _dismissals_table(c)
+    if (name := c.execute("SELECT name FROM projects WHERE id=?", (pid,)).fetchone()):
+        saved = [undo_mod.rows(c, "projects", "id=?", (pid,))] + [undo_mod.rows(c, t, "project_id=?", (pid,)) for t in ("project_files", "smart_spaces", "space_dismissals")]
+
+        def back() -> int:
+            c = db.conn()
+            if c.execute("SELECT 1 FROM projects WHERE id=?", (pid,)).fetchone():
+                return 0                                             # a newer space has its number by now
+            for table in saved:
+                undo_mod.put(c, table)
+            c.commit()
+            return 1
+        undo_mod.add(f"Deleted the space “{name[0]}”", 1, back)
+    _delete_space(pid)
+    return {"ok": True}
+
+
+def _delete_space(pid: int) -> None:
+    c = db.conn()
+    _dismissals_table(c)
     c.execute("DELETE FROM project_files WHERE project_id=?", (pid,))
     c.execute("DELETE FROM smart_spaces WHERE project_id=?", (pid,))
-    _dismissals_table(c)
     c.execute("DELETE FROM space_dismissals WHERE project_id=?", (pid,))
     c.execute("DELETE FROM projects WHERE id=?", (pid,))
     c.commit()
-    return {"ok": True}
 
 
 @app.post("/api/projects/{pid}/add")
@@ -2050,10 +2213,27 @@ def project_add(pid: int, body: dict = Body(...)):
     c = db.conn()
     if c.execute("SELECT 1 FROM smart_spaces WHERE project_id=?", (pid,)).fetchone():
         raise HTTPException(400, "A live space updates from its search; add files to a regular space instead")
-    for fid in body["file_ids"]:
-        c.execute("INSERT OR IGNORE INTO project_files VALUES(?,?)", (pid, fid))
+    fids = [int(i) for i in body["file_ids"]]
+    there = {r[0] for r in c.execute("SELECT file_id FROM project_files WHERE project_id=?", (pid,))}
+    new = [i for i in dict.fromkeys(fids) if i not in there]
+    c.executemany("INSERT OR IGNORE INTO project_files VALUES(?,?)", [(pid, i) for i in new])
     c.commit()
+    undo_mod.add(f"Added {{n}} to “{_space_name(pid)}”", len(new), lambda: _space_files(pid, new, False), ids=new)
     return {"ok": True}
+
+
+def _space_name(pid: int) -> str:
+    r = db.conn().execute("SELECT name FROM projects WHERE id=?", (pid,)).fetchone()
+    return r[0] if r else "the space"
+
+
+def _space_files(pid: int, fids: list[int], put_in: bool) -> int:
+    c = db.conn()
+    if put_in and not c.execute("SELECT 1 FROM projects WHERE id=?", (pid,)).fetchone():
+        return 0                                                     # the space itself has gone since
+    c.executemany("INSERT OR IGNORE INTO project_files VALUES(?,?)" if put_in else "DELETE FROM project_files WHERE project_id=? AND file_id=?", [(pid, i) for i in fids])
+    c.commit()
+    return len(fids)
 
 
 def _dismissals_table(c):
@@ -2116,9 +2296,10 @@ def spaces_match(body: dict = Body(...)):
 @app.post("/api/projects/{pid}/remove")
 def project_remove(pid: int, body: dict = Body(...)):
     c = db.conn()
-    for fid in body["file_ids"]:
-        c.execute("DELETE FROM project_files WHERE project_id=? AND file_id=?", (pid, fid))
-    c.commit()
+    there = {r[0] for r in c.execute("SELECT file_id FROM project_files WHERE project_id=?", (pid,))}
+    out = [i for i in dict.fromkeys(int(i) for i in body["file_ids"]) if i in there]
+    _space_files(pid, out, False)
+    undo_mod.add(f"Took {{n}} out of “{_space_name(pid)}”", len(out), lambda: _space_files(pid, out, True), ids=out)
     return {"ok": True}
 
 
@@ -2289,7 +2470,10 @@ def commit_plan(body: dict = Body(...)):
 def commit_run(body: dict = Body(...)):
     plan = commit_mod.build_plan(body.get("dest_root"), body.get("project_ids"),
                                  body.get("apply_renames", True), body.get("move_into_projects", True))
-    return commit_mod.run(plan["ops"], body.get("mode", "move"))
+    result = commit_mod.run(plan["ops"], body.get("mode", "move"))
+    moved = any(op["kind"].startswith("move") for op in plan["ops"])
+    _undo_commit(result, "Copied {n}" if body.get("mode") == "copy" else "Moved {n}" if moved else "Renamed {n}")
+    return result
 
 
 @app.get("/api/commits")

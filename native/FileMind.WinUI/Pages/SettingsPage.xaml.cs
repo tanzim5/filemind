@@ -465,6 +465,12 @@ public sealed partial class SettingsPage : Page
         St.OcrMode = (string)r.Tag; Save();
     }
 
+    private void Stacks_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        St.StackTakes = FileQuery.Stacks = StacksSwitch.IsOn; Save(); LibraryPage.Current?.ListAgain();
+    }
+
     private void MediaOnly_Toggled(object sender, RoutedEventArgs e)
     {
         if (!_ready) return;
@@ -578,6 +584,7 @@ public sealed partial class SettingsPage : Page
         NoticesBtn.IsEnabled = Legal.Read(Legal.NoticesFile) is not null;
         UpdatesSwitch.IsOn = rt.Settings.CheckUpdates;
         MediaOnlySwitch.IsOn = rt.Settings.OnlyPicturesVideos;
+        StacksSwitch.IsOn = rt.Settings.StackTakes;
         OcrChoice.SelectedIndex = rt.Settings.OcrMode switch { "all" => 1, "off" => 2, _ => 0 };
         UpdateCheckBtn.IsEnabled = Updater.Available && Updater.Mode != InstallMode.Store;
         UpdatesSwitch.IsEnabled = UpdateCheckBtn.IsEnabled;

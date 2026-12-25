@@ -86,6 +86,14 @@
         <ProgressBar x:Name="ExportBar" Minimum="0" Maximum="1" Margin="0,0,0,8"/>
       </InfoBar>
 
+      <!-- What was just done to files, with a way back. Ctrl+Z does the same, also after it has gone. -->
+      <InfoBar x:Name="UndoTray" Grid.Column="1" IsOpen="False" IsClosable="True" IsIconVisible="False" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+               Margin="18,0,0,18" MaxWidth="460" CornerRadius="8" PointerEntered="Undo_PointerEntered" PointerExited="Undo_PointerExited">
+        <InfoBar.ActionButton>
+          <Button x:Name="UndoButton" Content="Undo" Click="Undo_Click" ToolTipService.ToolTip="Undo (Ctrl+Z)"/>
+        </InfoBar.ActionButton>
+      </InfoBar>
+
       <!-- Settings slide in from the right, below the window buttons -->
       <Grid x:Name="SettingsScrim" Grid.ColumnSpan="2" Visibility="Collapsed" Background="{StaticResource ScrimBrush}" Tapped="SettingsScrim_Tapped">
         <Border x:Name="SettingsPanel" HorizontalAlignment="Right" Width="520" Margin="0,54,0,0" CornerRadius="8,0,0,0" Background="{StaticResource InspectorAcrylic}"
