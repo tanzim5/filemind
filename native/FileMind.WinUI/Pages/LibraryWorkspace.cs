@@ -245,12 +245,12 @@ public sealed partial class LibraryPage
                 {
                     var player = new MediaPlayer { IsMuted = true, AutoPlay = false };
                     players.Add(player);
-                    var video = new MediaPlayerElement { AreTransportControlsEnabled = false, PosterSource = new BitmapImage(Api.ThumbUri(f.Id)) };
+                    var video = new MediaPlayerElement { AreTransportControlsEnabled = false, PosterSource = new BitmapImage(TileVm.PreviewUri(f, Api)) };
                     video.SetMediaPlayer(player);
-                    player.Source = MediaSource.CreateFromUri(Api.FileUri(f.Id));
+                    player.Source = MediaSource.CreateFromUri(LocalFiles.UriOf(f.Path) ?? Api.FileUri(f.Id));
                     visual = video;
                 }
-                else visual = new Image { Stretch = Stretch.Uniform, Source = new BitmapImage(Api.FileUri(f.Id)) };
+                else visual = new Image { Stretch = Stretch.Uniform, Source = new BitmapImage(LocalFiles.UriOf(f.Path) ?? Api.FileUri(f.Id)) };
                 var scale = new ScaleTransform();
                 transforms.Add(scale);
                 visual.RenderTransform = scale;
@@ -480,7 +480,7 @@ public sealed partial class LibraryPage
             {
                 var b = RowButton(f.Name, () => { chosen = f; close(); });
                 var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-                if (f.HasThumb) row.Children.Add(new Image { Width = 64, Height = 40, Source = new BitmapImage(Api.ThumbUri(f.Id)), Stretch = Stretch.UniformToFill });
+                if (f.HasThumb) row.Children.Add(new Image { Width = 64, Height = 40, Source = new BitmapImage { DecodePixelWidth = 130, UriSource = TileVm.PreviewUri(f, Api) }, Stretch = Stretch.UniformToFill });
                 row.Children.Add(Dialogs.Text(f.Name));
                 b.Content = row;
                 rows.Children.Add(b);

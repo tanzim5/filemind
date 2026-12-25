@@ -123,7 +123,7 @@ class ScanTests(unittest.TestCase):
         indexer.scan(1, str(self.dir))
         fid = self.c.execute("SELECT id FROM files WHERE seq_json IS NOT NULL").fetchone()[0]
         self.c.execute("UPDATE files SET status='done'"); self.c.commit()
-        with patch.object(main, "send2trash", lambda p: os.remove(p)):
+        with patch.object(main, "send2trash", lambda paths: [os.remove(p) for p in paths]):
             main.file_actions({"action": "delete", "file_ids": [fid]})
         self.assertEqual(sorted(os.listdir(self.dir)), ["lonely.png"])
         self.assertEqual(self.c.execute("SELECT COUNT(*) FROM files WHERE seq_json IS NOT NULL").fetchone()[0], 0)

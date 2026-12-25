@@ -34,13 +34,10 @@ public sealed partial class MainWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "filemind.ico"));
         RestorePlacement();
         AddShortcuts();
-        AppWindow.Changed += (_, change) =>
-        {
-            if ((change.DidVisibilityChange || change.DidPresenterChange || change.DidSizeChange)
-                && (!AppWindow.IsVisible || AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized }))
-                Pages.TileVm.DropCache();
-        };
-        VisibilityChanged += (_, args) => { if (!args.Visible) Pages.TileVm.DropCache(); };
+        AppWindow.Changed += (_, change) => { if (change.DidVisibilityChange || change.DidPresenterChange || change.DidSizeChange) SyncRest(); };
+        VisibilityChanged += (_, _) => SyncRest();
+        _rest.Tick += (_, _) => { _rest.Stop(); if (Resting) GiveBackMemory(); };
+        AppRuntime.Current.Host.Died += () => DispatcherQueue.TryEnqueue(async () => await WatchEngineAsync());
         ApplyGlass();
         // The only accelerators are Ctrl+digits, Alt+arrows and Esc; none of them should pop a key-name tooltip over the page.
         Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
@@ -86,6 +83,28 @@ public sealed partial class MainWindow : Window
     }
 
     private readonly Windows.UI.ViewManagement.UISettings _ui = new();
+
+    /// <summary>Minimised or in the notification area: nothing is drawn, so nothing is asked for and memory goes back to Windows.</summary>
+    public bool Resting { get; private set; }
+    private readonly DispatcherTimer _rest = new() { Interval = TimeSpan.FromSeconds(3) };
+
+    private void SyncRest()
+    {
+        var away = !AppWindow.IsVisible || AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+        if (away == Resting) return;
+        Resting = away;
+        _rest.Stop();
+        if (away) { Pages.TileVm.DropCache(); _rest.Start(); }
+        else Pages.LibraryPage.Current?.Wake();
+    }
+
+    private static void GiveBackMemory()
+    {
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        try { K32EmptyWorkingSet(System.Diagnostics.Process.GetCurrentProcess().Handle); } catch (Exception) { }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern bool K32EmptyWorkingSet(IntPtr process);
 
     // ---- Top bar: back/forward, the page title and the page's own buttons. The 48 px strip drags the window, except the buttons ----
     private bool _regionsQueued;
@@ -465,7 +484,6 @@ public sealed partial class MainWindow : Window
     private bool _booting, _devPageDone, _firstBoot = true;
     private int _restarts;
     private DateTime _lastRestart = DateTime.MinValue;
-    private readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromSeconds(4) };
 
     private async Task BootAsync()
     {
@@ -500,6 +518,13 @@ public sealed partial class MainWindow : Window
                 BootClock.Mark("snapshot");
             }
             else SetupFrame.Visibility = Visibility.Visible;
+            if (App.Launcher is null)
+            {
+                // The quick search window is built while the engine is still starting, once the first pictures are up.
+                var soon = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+                soon.Tick += (_, _) => { soon.Stop(); App.StartLauncher(); };
+                soon.Start();
+            }
             await setup.RunAsync();
             if (Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") == "opening") await Task.Delay(60000);   // screenshot helper: hold the opening screen
             try { Pages.TileVm.DiskThumbs = Path.Combine(AppRuntime.Current.StorageFolders().Data, "thumbs"); } catch (Exception) { }
@@ -517,10 +542,10 @@ public sealed partial class MainWindow : Window
             // The opening screen fades away over the Library (about a quarter of a second); nothing waits for it.
             var opening = SetupFrame;
             Pages.Anim.Out(opening, 250, () => { opening.Visibility = Visibility.Collapsed; opening.Content = null; });
-            if (!_watch.IsEnabled) { _watch.Tick += async (_, _) => await WatchEngineAsync(); _watch.Start(); }
         }
         catch (Exception ex) { App.Log("boot", ex, ex.Message); }
         finally { _booting = false; }
+        if (!AppRuntime.Current.Host.IsRunning) await WatchEngineAsync();      // it ended while the pages were being put up
     }
 
     /// <summary>If the engine process ever dies underneath the app, bring it back (up to three times a minute).</summary>
@@ -529,7 +554,8 @@ public sealed partial class MainWindow : Window
         try
         {
             if (_booting || Shell.Visibility != Visibility.Visible) return;
-            if (AppRuntime.Current.Host.IsRunning) { if (DateTime.UtcNow - _lastRestart > TimeSpan.FromMinutes(1)) _restarts = 0; return; }
+            if (AppRuntime.Current.Host.IsRunning) return;
+            if (DateTime.UtcNow - _lastRestart > TimeSpan.FromMinutes(1)) _restarts = 0;
             if (_restarts >= 3) return;
             _restarts++; _lastRestart = DateTime.UtcNow;
             App.Log("watchdog", null, $"engine is not running, restarting ({_restarts}/3)");
@@ -811,6 +837,11 @@ public sealed partial class MainWindow : Window
                 _devPageDone = true;
                 _ = CheckTextLayerAsync();
             }
+            else if (!_devPageDone && dev == "viewer-speed")
+            {
+                _devPageDone = true;
+                _ = CheckViewerSpeedAsync();
+            }
             else if (!_devPageDone && dev == "viewer-return")
             {
                 _devPageDone = true;
@@ -925,6 +956,32 @@ public sealed partial class MainWindow : Window
             App.Log("viewer-return", null, $"same page: {ReferenceEquals(ContentFrame.Content, library)}, offset: {before} -> {library.ScrollOffset}");
         }
         catch (Exception ex) { App.Log("viewer-return", ex, ex.Message); }
+    }
+
+    /// <summary>Development aid: opens big photos and then clips one after another, and logs how long each took to appear.</summary>
+    private async Task CheckViewerSpeedAsync()
+    {
+        try
+        {
+            await Task.Delay(3000);
+            var api = AppRuntime.Current.Api!;
+            foreach (var (kind, wide, steps, pause) in new[] { ("image", 2400, 24, 650), ("video", 0, 10, 900) })
+            {
+                var page = await api.GetFilesAsync(new Core.FileQuery { Kind = kind, MinWidth = wide > 0 ? wide : null }, steps + 1, 0);
+                var times = new List<double>();
+                Pages.ViewerPage.Timed = (_, ms) => times.Add(ms);
+                OpenViewer(new Pages.ViewerRequest(page.Files[0], page.Files));
+                await Task.Delay(1500);
+                if (ContentFrame.Content is not Pages.ViewerPage viewer) return;
+                for (var i = 0; i < steps; i++) { if (!viewer.DevNext()) break; await Task.Delay(pause); }
+                var first = times.Count > 0 ? times[0] : 0; times.Sort();
+                App.Log("viewer-speed", null, $"{kind}: {times.Count} shown, first {first:0} ms, median {(times.Count > 0 ? times[times.Count / 2] : 0):0}, p90 {(times.Count > 0 ? times[times.Count * 9 / 10] : 0):0}, worst {(times.Count > 0 ? times[^1] : 0):0}, memory {Environment.WorkingSet >> 20} MB");
+                await GoBackAnyAsync();
+                await Task.Delay(600);
+            }
+            Pages.ViewerPage.Timed = null;
+        }
+        catch (Exception ex) { App.Log("viewer-speed", ex, ex.Message); }
     }
 
     private async Task CheckTextLayerAsync()

@@ -15,7 +15,7 @@ public sealed class AudioCard : Grid
 {
     private static readonly Windows.UI.Color Idle = Windows.UI.Color.FromArgb(170, 214, 150, 150);
     private static readonly Windows.UI.Color Hot = Windows.UI.Color.FromArgb(255, 255, 106, 40);
-    private static readonly Dictionary<int, double[]> Peaks = [];
+    private static readonly Dictionary<(int, double, long), double[]> Peaks = [];
     private static MediaPlayer? _player;
     private static AudioCard? _current;
     private static readonly DispatcherTimer Tick = new() { Interval = TimeSpan.FromMilliseconds(120) };
@@ -27,6 +27,8 @@ public sealed class AudioCard : Grid
     private readonly TextBlock _time = new() { FontSize = 11, HorizontalAlignment = HorizontalAlignment.Right, Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(200, 255, 255, 255)) };
     private readonly TextBlock _name = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1, Foreground = new SolidColorBrush(Colors.White) };
     private bool _loadedWave;
+    private CancellationTokenSource? _wave;
+    private int _painted = -1, _paintedHover = -2;
     private double _seekTo = -1;
     private int _hover = -1;
     private static readonly Windows.UI.Color Warm = Windows.UI.Color.FromArgb(235, 255, 176, 150);
@@ -84,18 +86,21 @@ public sealed class AudioCard : Grid
 
         Grid.SetRow(_name, 2); Children.Add(_name);
         Loaded += async (_, _) => await LoadWaveAsync();
-        Unloaded += (_, _) => { if (_current == this) Reset(); };
+        Unloaded += (_, _) => { _wave?.Cancel(); if (_current == this) Reset(); };
     }
 
     private void Bind()
     {
+        _wave?.Cancel();
+        _hover = -1;
         if (Vm is not { } vm) return;
         var f = vm.Item;
         _meta.Text = $"{f.Ext.TrimStart('.')} · {f.SizeText}";
         _time.Text = f.DurationText;
         _name.Text = f.Name;
-        Shape(Peaks.TryGetValue(f.Id, out var p) ? p : Fake(f.Id));
-        _loadedWave = Peaks.ContainsKey(f.Id);
+        _loadedWave = Peaks.TryGetValue((f.Id, f.Mtime, f.Size), out var p);
+        Shape(p ?? Fake(f.Id));
+        if (IsLoaded) _ = LoadWaveAsync();
         if (_current != this) { _played = 0; Paint(); Look(false); }
     }
 
@@ -115,16 +120,26 @@ public sealed class AudioCard : Grid
     private async Task LoadWaveAsync()
     {
         if (_loadedWave || Vm is not { } vm || AppRuntime.Current.Api is not { } api) return;
+        _wave?.Cancel();
+        using var request = new CancellationTokenSource();
+        _wave = request;
         try
         {
-            var w = await api.GetWaveAsync(vm.Item.Id, CancellationToken.None);
+            // A fast fling can recycle the card before it needs a waveform.
+            await Task.Delay(100, request.Token);
+            var w = await api.GetWaveAsync(vm.Item.Id, request.Token);
+            if (request.IsCancellationRequested || Vm != vm) return;
             if (w.Peaks.Count == 0) return;
             var a = new double[N];
             for (var i = 0; i < N; i++) a[i] = w.Peaks[Math.Min(i * w.Peaks.Count / N, w.Peaks.Count - 1)];
-            Peaks[vm.Item.Id] = a; _loadedWave = true;
-            if (Vm?.Item.Id == vm.Item.Id) Shape(a);
+            if (Peaks.Count >= 1024) Peaks.Remove(Peaks.Keys.First());
+            Peaks[(vm.Item.Id, vm.Item.Mtime, vm.Item.Size)] = a;
+            _loadedWave = true;
+            Shape(a);
         }
-        catch { }
+        catch (OperationCanceledException) { }
+        catch (Exception) { /* Keep the placeholder when a preview is unavailable. */ }
+        finally { if (_wave == request) _wave = null; }
     }
 
     private void Toggle()
@@ -139,11 +154,24 @@ public sealed class AudioCard : Grid
         _current?.Reset();
         _current = this;
         _player ??= new MediaPlayer { AutoPlay = false, Volume = AppRuntime.Current.Settings.Volume };
-        _player.Source = MediaSource.CreateFromUri(api.FileUri(vm.Item.Id));
+        _viaEngine = LocalFiles.UriOf(vm.Item.Path) is null ? null : api.FileUri(vm.Item.Id);
+        _player.Source = MediaSource.CreateFromUri(LocalFiles.UriOf(vm.Item.Path) ?? api.FileUri(vm.Item.Id));
+        _player.MediaFailed -= Failed; _player.MediaFailed += Failed;
         _player.MediaEnded -= Ended; _player.MediaEnded += Ended;
         _player.MediaOpened -= Opened; _player.MediaOpened += Opened;
         _player.Play(); Look(true); Tick.Start();
     }
+
+    // Where to try next when Windows won't open a sound by its path; null once that has been tried.
+    private static Uri? _viaEngine;
+    private static void Failed(MediaPlayer s, MediaPlayerFailedEventArgs a) => _current?.DispatcherQueue.TryEnqueue(() =>
+    {
+        if (_current is null) return;
+        if (_viaEngine is not { } next) { _current.Reset(); return; }
+        _viaEngine = null;
+        s.Source = MediaSource.CreateFromUri(next);
+        s.Play();
+    });
 
     private static void Opened(MediaPlayer s, object a)
     {
@@ -186,6 +214,8 @@ public sealed class AudioCard : Grid
     private int _played;
     private void Paint()
     {
+        if (_painted == _played && _paintedHover == _hover) return;
+        (_painted, _paintedHover) = (_played, _hover);
         for (var i = 0; i < _bars.Count; i++)
             ((SolidColorBrush)_bars[i].Fill).Color = i < _played ? Hot : (_hover >= 0 && i <= _hover ? Warm : Idle);
     }

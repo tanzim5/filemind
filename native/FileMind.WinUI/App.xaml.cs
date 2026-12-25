@@ -55,8 +55,9 @@ public partial class App : Application
         {
             AppRuntime.Current.StartEngineEarly();
             Window = new MainWindow();
-            if (!Environment.GetCommandLineArgs().Contains("--hidden")) Window.Activate();
-            StartLauncher();
+            // Quick search waits until the Library is on screen, unless it is all there is to show.
+            if (Environment.GetCommandLineArgs().Contains("--hidden")) StartLauncher();
+            else Window.Activate();
             // A second launch (double-clicking FileMind.exe while it sits in the tray) brings the main window back.
             ThreadPool.RegisterWaitForSingleObject(_showSignal, (_, _) => Window.DispatcherQueue.TryEnqueue(ShowMain), null, -1, false);
         }
@@ -73,8 +74,9 @@ public partial class App : Application
 
     /// <summary>The quick-search launcher, its global shortcut and the tray icon. The launcher window is created now and
     /// only shown/hidden afterwards, so the shortcut opens it instantly.</summary>
-    private static void StartLauncher()
+    internal static void StartLauncher()
     {
+        if (Launcher is not null) return;
         try
         {
             Launcher = new QuickSearch.QuickSearchWindow();

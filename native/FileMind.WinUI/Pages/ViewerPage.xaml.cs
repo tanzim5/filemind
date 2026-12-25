@@ -187,6 +187,7 @@ public sealed partial class ViewerPage : Page
         base.OnNavigatedFrom(e);
         if (_full) SetFull(false);
         Teardown();
+        DropAhead();
         _cts.Cancel();
     }
 
@@ -507,8 +508,15 @@ public sealed partial class ViewerPage : Page
     }
 
     // ------------------------------------------------------------------ one file
+    /// <summary>Development aid: called with how long a file took from the step to being on screen.</summary>
+    internal static Action<string, double>? Timed;
+    private long _steppedAt;
+    private void Clocked(string what) { if (_steppedAt == 0) return; Timed?.Invoke(what, Stopwatch.GetElapsedTime(_steppedAt).TotalMilliseconds); _steppedAt = 0; }
+    internal bool DevNext() { if (_index >= _siblings.Count - 1) return false; Show(_index + 1); return true; }
+
     private void Show(int index)
     {
+        _steppedAt = Stopwatch.GetTimestamp();
         CloseTextLayer();
         _stageImage = null;
         // Keep only the last decoded image during rapid next/previous navigation.
@@ -672,7 +680,7 @@ public sealed partial class ViewerPage : Page
             case "video" when string.Equals(_item.Ext, ".mov", StringComparison.OrdinalIgnoreCase):
                 _ = BuildMovieAsync();
                 break;
-            case "video": BuildVideo(); break;
+            case "video": BuildVideo(LocalFiles.UriOf(_item.Path), Api.FileUri(_item.Id)); break;
             case "audio": BuildAudio(); break;
             case "doc" when _item.Ext.Equals(".pdf", StringComparison.OrdinalIgnoreCase): BuildPdf(); break;
             case "doc" when _item.Ext.Equals(".docx", StringComparison.OrdinalIgnoreCase):
@@ -854,9 +862,38 @@ public sealed partial class ViewerPage : Page
             HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
             Content = frame,
         };
-        sv.SizeChanged += (_, a) => { frame.Width = a.NewSize.Width; frame.Height = a.NewSize.Height; };
+        // The picture is decoded for the stage. Zooming in, or a much bigger stage, asks for every pixel of it, put in place once it is ready.
+        var full = true; var shownFor = 0.0;
+        void Sharpen()
+        {
+            if (full || _imageScroller != sv) return;
+            full = true;
+            var whole = new BitmapImage(LocalFiles.UriOf(_item.Path) ?? Api.FileUri(_item.Id));
+            var holder = new Image { Source = whole, Opacity = 0, IsHitTestVisible = false, Width = 1, Height = 1 };
+            holder.ImageOpened += (_, _) =>
+            {
+                if (_imageScroller == sv) { img.Source = whole; if (_up is { } was) { _up = (was.Id, whole, true); Release(was.Picture); } }
+                frame.Children.Remove(holder);
+            };
+            holder.ImageFailed += (_, _) => frame.Children.Remove(holder);
+            frame.Children.Add(holder);
+        }
+        sv.SizeChanged += (_, a) =>
+        {
+            frame.Width = a.NewSize.Width; frame.Height = a.NewSize.Height;
+            if (shownFor < 1) shownFor = a.NewSize.Width;
+            else if (a.NewSize.Width > shownFor * 1.25) Sharpen();
+        };
         // Zoomed out the picture can be dragged out to other apps; zoomed in, dragging moves the picture instead.
-        sv.ViewChanged += (_, _) => { if (_imageScroller != sv) return; _zoom = sv.ZoomFactor; ZoomText.Text = $"{Math.Round(_zoom * 100)}%"; StageHost.CanDrag = _zoom <= 1.01; };
+        sv.ViewChanged += (_, _) =>
+        {
+            if (_imageScroller != sv) return;
+            _zoom = sv.ZoomFactor;
+            var text = $"{Math.Round(_zoom * 100)}%";
+            if (ZoomText.Text != text) ZoomText.Text = text;
+            StageHost.CanDrag = _zoom <= 1.01;
+            if (_zoom > 1.01) Sharpen();
+        };
         long clickAt = 0; Windows.Foundation.Point clickPoint = default, panFrom = default; var panning = false;
         sv.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
         {
@@ -902,21 +939,112 @@ public sealed partial class ViewerPage : Page
                 frame.ActualWidth < 1 || frame.ActualHeight < 1) return;
             _pendingImage = null;
             sv.Opacity = 1;
+            Clocked("picture");
+            LookAhead();
             if (stale is null) return;
             FadeAway(stale);
             stale = null;
         }
         frame.SizeChanged += (_, _) => Reveal();
+        var item = _item;
         img.ImageOpened += (_, _) => { decoded = true; Reveal(); };
+        var viaEngine = false;
         img.ImageFailed += (_, _) =>
         {
-            if (!token.IsCancellationRequested) ShowStageMessage("This picture could not be opened.");
+            if (token.IsCancellationRequested) return;
+            // Read from the disk first; the engine is asked only for a file Windows won't open by its path.
+            _up = null;
+            if (!viaEngine) { viaEngine = true; full = true; App.Log("viewer-disk", null, $"{item.Ext} would not open from the disk; asking the engine"); img.Source = new BitmapImage(Api.FileUri(item.Id)); return; }
+            ShowStageMessage("This picture could not be opened.");
         };
         _pendingImage = sv;
         sv.Opacity = 0;
         sv.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(140) };
         MediaHost.Children.Add(sv);
-        img.Source = new BitmapImage(Api.FileUri(_item.Id));
+        var (picture, whole) = Picture(item);
+        full = whole;
+        img.Source = picture;
+        var before = _last;
+        _last = _up; _up = (item.Id, picture, whole);
+        if (before is { } b) Release(b.Picture);
+        if (picture.PixelWidth > 0) { decoded = true; Reveal(); }      // stepped onto a picture that was already waiting
+    }
+
+    // ---- pictures: decoded for the screen, with the next and the previous one ready before they are asked for ----
+    private readonly Dictionary<int, (BitmapImage Picture, bool Whole, Image Holder)> _ahead = [];
+    // Windows only decodes a picture that is part of the page, so the waiting ones sit here, unseen.
+    private Grid? _waiting;
+    // On the stage now, and the one before it: stepping back to that one needs no second decode.
+    private (int Id, BitmapImage Picture, bool Whole)? _up, _last;
+
+    /// <summary>Gives a picture's pixels back at once instead of whenever .NET next tidies up. It may still be fading out, so it waits for that.</summary>
+    private async void Release(BitmapImage picture)
+    {
+        await Task.Delay(400);
+        if (_up?.Picture == picture || _last?.Picture == picture || _ahead.Values.Any(a => a.Picture == picture)) return;
+        picture.UriSource = null;
+    }
+
+    private (BitmapImage Picture, bool Whole) Picture(FileItem f)
+    {
+        if (_last is { } last && last.Id == f.Id) return (last.Picture, last.Whole);
+        if (_ahead.Remove(f.Id, out var ready))
+        {
+            // Let go of it only after the stage has it, so the decoded picture is never dropped in between.
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _waiting?.Children.Remove(ready.Holder));
+            return (ready.Picture, ready.Whole);
+        }
+        var uri = LocalFiles.UriOf(f.Path) ?? Api.FileUri(f.Id);
+        // The first picture is asked for before the page has a size: the window's own is close enough.
+        var root = XamlRoot ?? App.Window?.Content?.XamlRoot;
+        var scale = root?.RasterizationScale ?? 1;
+        double w = MediaHost.ActualWidth, h = MediaHost.ActualHeight;
+        if ((w < 1 || h < 1) && root is not null) { w = root.Size.Width; h = root.Size.Height; }
+        // An animated picture is played as it is.
+        var width = f.Ext.Equals(".gif", StringComparison.OrdinalIgnoreCase) ? 0 : LocalFiles.DecodeWidth(f.Width, f.Height, w * scale, h * scale);
+        return width > 0 ? (new BitmapImage { DecodePixelWidth = width, UriSource = uri }, false) : (new BitmapImage(uri), true);
+    }
+
+    /// <summary>Once the picture is up, gets its neighbours ready, so stepping to them is instant.</summary>
+    private void LookAhead()
+    {
+        var at = _index; var token = _cts.Token;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (token.IsCancellationRequested || at != _index || !IsLoaded) return;
+            var wanted = new[] { at + 1, at - 1 }.Where(i => i >= 0 && i < _siblings.Count && _siblings[i].Kind == "image").Select(i => _siblings[i]).ToList();
+            foreach (var id in _ahead.Keys.Where(id => wanted.All(f => f.Id != id)).ToList())
+            {
+                _waiting?.Children.Remove(_ahead[id].Holder);
+                var old = _ahead[id].Picture;
+                _ahead.Remove(id);
+                Release(old);
+            }
+            foreach (var f in wanted)
+            {
+                if (_ahead.ContainsKey(f.Id)) continue;
+                if (_waiting is null)
+                {
+                    _waiting = new Grid { Opacity = 0, IsHitTestVisible = false, Width = 1, Height = 1 };
+                    StageHost.Children.Insert(0, _waiting);
+                }
+                var (picture, whole) = Picture(f);
+                var holder = new Image { Source = picture, Stretch = Stretch.Uniform };
+                var id = f.Id;
+                holder.ImageFailed += (_, _) => { if (_ahead.TryGetValue(id, out var was) && was.Holder == holder) { _waiting.Children.Remove(holder); _ahead.Remove(id); } };
+                _ahead[id] = (picture, whole, holder);
+                _waiting.Children.Add(holder);
+            }
+        });
+    }
+
+    private void DropAhead()
+    {
+        var old = _ahead.Values.Select(a => a.Picture).ToList();
+        if (_last is { } last) old.Add(last.Picture);
+        if (_up is { } up) old.Add(up.Picture);
+        _ahead.Clear(); _waiting?.Children.Clear(); _up = _last = null;
+        foreach (var p in old) Release(p);
     }
 
     /// <summary>A numbered image sequence plays as a small preview video, made the first time it is opened.</summary>
@@ -926,10 +1054,10 @@ public sealed partial class ViewerPage : Page
         ShowStageMessage($"Preparing the preview of {_item.Seq!.Count:N0} frames…");
         try
         {
-            await Api.PrepareSequenceAsync(id, ct);
+            var made = await Api.PrepareSequenceAsync(id, ct);
             if (ct.IsCancellationRequested || _item.Id != id) return;
             MediaHost.Children.Clear();
-            BuildVideo();
+            BuildVideo(LocalFiles.UriOf(made), Api.FileUri(id));
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -945,14 +1073,20 @@ public sealed partial class ViewerPage : Page
         var id = _item.Id;
         _stale = null;
         MediaHost.Children.Clear();
-        MediaHost.Children.Add(new Image { Source = new TileVm(_item, Api).Thumb, Stretch = Stretch.Uniform });
-        MediaHost.Children.Add(new ProgressRing { IsActive = true, Width = 32, Height = 32 });
+        var still = new Image { Source = new TileVm(_item, Api).Thumb, Stretch = Stretch.Uniform, IsHitTestVisible = false };
+        var ring = new ProgressRing { IsActive = false, Width = 32, Height = 32 };
+        MediaHost.Children.Add(still);
+        MediaHost.Children.Add(ring);
         try
         {
-            await Api.PrepareMovAsync(id, ct);
+            var making = Api.PrepareMovAsync(id, ct);
+            // Most are ready in a moment. A spinner only for the ones that aren't.
+            if (await Task.WhenAny(making, Task.Delay(250, ct)) != making && !ct.IsCancellationRequested) ring.IsActive = true;
+            var made = await making;
             if (ct.IsCancellationRequested || _item.Id != id) return;
-            MediaHost.Children.Clear();
-            BuildVideo(Api.MovUri(id));
+            MediaHost.Children.Remove(ring);
+            _stale = [still];      // stays until the film itself is on screen
+            BuildVideo(LocalFiles.UriOf(made), Api.MovUri(id));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex)
@@ -964,7 +1098,8 @@ public sealed partial class ViewerPage : Page
         }
     }
 
-    private void BuildVideo(Uri? preview = null)
+    /// <summary>Plays from the disk. The engine's address is only for a file Windows won't open by its path.</summary>
+    private void BuildVideo(Uri? local, Uri viaEngine)
     {
         _volume = 0.5;      // a video always opens at half volume
         var player = new MediaPlayer { Volume = _volume, AutoPlay = true, IsLoopingEnabled = true, IsMuted = Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") == "viewer-mov" };
@@ -1007,6 +1142,7 @@ public sealed partial class ViewerPage : Page
             DispatcherQueue.TryEnqueue(() =>
             {
                 if (_player != player) return;
+                if (local is not null) { local = null; App.Log("viewer-disk", null, $"{_item.Ext} would not open from the disk ({reason}); asking the engine"); player.Source = MediaSource.CreateFromUri(viaEngine); return; }
                 App.Log("viewer-video", null, reason);
                 Teardown();
                 ShowStageMessage("This video could not be played. Try Open to use another app.");
@@ -1031,9 +1167,10 @@ public sealed partial class ViewerPage : Page
             MediaHost.Children.Add(_videoCover);
         }
         VolumeSlider.Value = _volume * 100;
+        if (Timed is not null) { player.IsMuted = true; player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(() => { if (_player == player) Clocked("video"); }); }
         HookPlayer(player, true);
         element.Tapped += (_, _) => TogglePlay();
-        player.Source = MediaSource.CreateFromUri(preview ?? Api.FileUri(_item.Id));
+        player.Source = MediaSource.CreateFromUri(local ?? viaEngine);
         _tick.Start();
     }
 
@@ -1053,7 +1190,7 @@ public sealed partial class ViewerPage : Page
         _settingPosition = true;
         try { SeekSlider.Value = 0; } finally { _settingPosition = false; }
         NowText.Text = TotalText.Text = "0:00";
-        _duration = 0; _playedBars = 0;
+        _duration = 0; _playedBars = 0; _pausedFor = 0; _shownSecond = 0; _shownLength = 0; _overBar = -1;
     }
 
     private void Play_Click(object sender, RoutedEventArgs e) { TogglePlay(); Focus(FocusState.Programmatic); }
@@ -1068,7 +1205,7 @@ public sealed partial class ViewerPage : Page
             {
                 var seconds = d * e.NewValue / 1000;
                 _player.PlaybackSession.Position = TimeSpan.FromSeconds(seconds);
-                NowText.Text = Clock(seconds);
+                NowText.Text = Clock(seconds); _shownSecond = (int)seconds;
             }
         }
         catch (Exception ex) { App.Log("viewer-seek", ex, ex.Message); }
@@ -1091,11 +1228,18 @@ public sealed partial class ViewerPage : Page
             });
         }
 
-        player.Source = MediaSource.CreateFromUri(Api.FileUri(_item.Id));
+        var local = LocalFiles.UriOf(_item.Path); var viaEngine = Api.FileUri(_item.Id);
+        player.MediaFailed += (_, _) => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_player != player || local is null) return;
+            local = null;
+            player.Source = MediaSource.CreateFromUri(viaEngine);
+        });
+        player.Source = MediaSource.CreateFromUri(local ?? viaEngine);
         const int n = 64;
         var bars = new Grid { Height = 190, Background = new SolidColorBrush(Colors.Transparent) };
         for (var i = 0; i < n; i++) bars.ColumnDefinitions.Add(new ColumnDefinition());
-        _bars = [];
+        _bars = []; _barColors = [];
         var rnd = new Random(_item.Id);
         for (var i = 0; i < n; i++)
         {
@@ -1103,8 +1247,8 @@ public sealed partial class ViewerPage : Page
             Grid.SetColumn(r, i);
             bars.Children.Add(r); _bars.Add(r);
         }
-        bars.PointerMoved += (_, e) => PaintBars(Math.Clamp((int)(e.GetCurrentPoint(bars).Position.X / Math.Max(bars.ActualWidth, 1) * n), 0, n - 1));
-        bars.PointerExited += (_, _) => PaintBars(-1);
+        bars.PointerMoved += (_, e) => PaintBars(_overBar = Math.Clamp((int)(e.GetCurrentPoint(bars).Position.X / Math.Max(bars.ActualWidth, 1) * n), 0, n - 1));
+        bars.PointerExited += (_, _) => PaintBars(_overBar = -1);
         bars.Tapped += (_, e) =>
         {
             var d = _player?.PlaybackSession.NaturalDuration.TotalSeconds ?? 0;
@@ -1162,14 +1306,28 @@ public sealed partial class ViewerPage : Page
     }
 
     private static readonly Color AudioIdle = Color.FromArgb(170, 214, 150, 150);
+    private static readonly Color AudioHover = Color.FromArgb(235, 255, 176, 150);
     private int _playedBars;
+    private Color[] _barColors = [];
+
+    /// <summary>Colours the bars. Runs five times a second while a sound plays, so only the bars that changed are touched.</summary>
     private void PaintBars(int hover)
     {
-        for (var i = 0; i < _bars.Count; i++)
-            ((SolidColorBrush)_bars[i].Fill).Color = i < _playedBars ? Orange : (hover >= 0 && i <= hover ? Color.FromArgb(235, 255, 176, 150) : AudioIdle);
+        if (_barColors.Length != _bars.Count) { _barColors = new Color[_bars.Count]; Array.Fill(_barColors, AudioIdle); }
+        for (var i = 0; i < _barColors.Length; i++)
+        {
+            var color = i < _playedBars ? Orange : hover >= 0 && i <= hover ? AudioHover : AudioIdle;
+            if (_barColors[i] == color) continue;
+            _barColors[i] = color;
+            ((SolidColorBrush)_bars[i].Fill).Color = color;
+        }
     }
 
+    private int _shownSecond, _overBar = -1, _pausedFor;
+    private double _shownLength;
     private bool _scrubbing;
+    // The clock of the first film after a start runs ahead of its picture while Windows sets up the decoder.
+    private static bool _playedOne;
     private Image? _videoCover;
     private Action? _revealVideo;
     private void UpdateProgress()
@@ -1180,23 +1338,28 @@ public sealed partial class ViewerPage : Page
             var d = _player.PlaybackSession.NaturalDuration.TotalSeconds;
             if (d <= 0) d = _duration;
             var p = _player.PlaybackSession.Position.TotalSeconds;
-            if ((_videoCover != null || _revealVideo != null) && (p > 0 || _player.PlaybackSession.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Paused))
+            // A player says "paused" for a moment while it is still opening. Only one that stays that way has no first frame coming.
+            _pausedFor = _player.PlaybackSession.PlaybackState == MediaPlaybackState.Paused ? _pausedFor + 1 : 0;
+            if ((_videoCover != null || _revealVideo != null) && (p > (_playedOne ? 0.1 : 0.4) || _pausedFor > 3))
             {
                 if (Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") == "viewer-mov")
                     App.Log("dev-mov", null, $"Playback position {p:F3}s");
+                _playedOne = true;
                 _revealVideo?.Invoke();
                 _revealVideo = null;
-                if (_videoCover != null) MediaHost.Children.Remove(_videoCover);
+                if (_videoCover != null) FadeAway([_videoCover]);
                 _videoCover = null;
+                LookAhead();
             }
             if (_scrubbing) return;
             _settingPosition = true;
             SeekSlider.Value = d > 0 ? Math.Clamp(p / d * 1000, 0, 1000) : 0;
             _settingPosition = false;
-            NowText.Text = Clock(p);
-            if (d > 0) { var t = Clock(d); if (TotalText.Text != t) { TotalText.Text = t; PaintRange(); } }
+            if ((int)p != _shownSecond) { _shownSecond = (int)p; NowText.Text = Clock(p); }
+            if (d > 0 && d != _shownLength) { _shownLength = d; TotalText.Text = Clock(d); PaintRange(); }
+            if (_bars.Count == 0) return;
             _playedBars = d > 0 ? (int)(p / d * _bars.Count) : 0;
-            PaintBars(-1);
+            PaintBars(_overBar);
         }
         catch { _settingPosition = false; }
     }
@@ -1217,7 +1380,12 @@ public sealed partial class ViewerPage : Page
     private void SetZoom(double z)
     {
         _zoom = Math.Clamp(z, 0.5, 4);
-        if (_imageScroller is not null) _imageScroller.ChangeView(null, null, (float)_zoom);
+        if (_imageScroller is { } sv)
+        {
+            // Around the middle of what is in view; left to itself it zooms toward the top left corner.
+            var by = _zoom / sv.ZoomFactor; double w = sv.ViewportWidth / 2, h = sv.ViewportHeight / 2;
+            sv.ChangeView((sv.HorizontalOffset + w) * by - w, (sv.VerticalOffset + h) * by - h, (float)_zoom);
+        }
         else { ZoomTransform.ScaleX = ZoomTransform.ScaleY = _zoom; }
         ZoomText.Text = $"{Math.Round(_zoom * 100)}%";
     }
@@ -1824,7 +1992,7 @@ public sealed partial class ViewerPage : Page
         }
         else if (f.HasThumb)
         {
-            tile.Children.Add(new Image { Source = new BitmapImage(Api.ThumbUri(f.Id)) { DecodePixelWidth = 480 }, Stretch = Stretch.UniformToFill });
+            tile.Children.Add(new Image { Source = new BitmapImage { DecodePixelWidth = 480, UriSource = TileVm.PreviewUri(f, Api) }, Stretch = Stretch.UniformToFill });
             if (f.Kind == "video")
                 tile.Children.Add(new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(6), Background = new SolidColorBrush(Color.FromArgb(150, 0, 0, 0)), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Child = new LineIcon { Kind = "play", Size = 13, Foreground = new SolidColorBrush(Colors.White), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
         }
@@ -1963,7 +2131,8 @@ public sealed partial class ViewerPage : Page
             if (!await Dialogs.ShowAsync(XamlRoot, $"Delete {picked.Count:N0} item{(picked.Count == 1 ? "" : "s")}?", Dialogs.Text(SequenceInfo.DeleteWarning(picked)), "Delete", "Cancel", enterConfirms: false)) return;
             try
             {
-                await Api.FileActionAsync("delete", ids);
+                var went = await Api.DeleteFilesAsync(ids);
+                if (LibraryPage.Current is { } library) _ = library.TakeAsync(went);
                 foreach (var id in ids)
                 {
                     if (_moreTile.Remove(id, out var t)) More.Children.Remove(t);

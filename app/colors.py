@@ -2,6 +2,7 @@
 so 'green' means pictures that are actually largely green, not ones with a green speck."""
 import colorsys
 import json
+from functools import lru_cache
 
 # (key, label, swatch) — matched in CIE-Lab space, so they behave like a person would name them
 SWATCHES = [
@@ -92,7 +93,9 @@ def palette(thumb_path) -> str:
     return json.dumps({k: round(v / tot, 3) for k, v in sorted(cover.items(), key=lambda kv: -kv[1]) if v / tot >= 0.02})
 
 
+@lru_cache(maxsize=65536)
 def shares(pal_json: str | None) -> dict:
+    """The stored palette, parsed. The result is shared between callers: read it, never change it."""
     try:
         return json.loads(pal_json) if pal_json else {}
     except Exception:

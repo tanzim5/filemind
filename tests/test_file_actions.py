@@ -67,7 +67,7 @@ class FileActionTests(unittest.TestCase):
     def test_delete_uses_system_trash_then_removes_index_entry(self):
         with patch.object(main, "send2trash") as trash:
             result = main.file_actions({"action": "delete", "file_ids": [1]})
-        trash.assert_called_once_with(str(self.file))
+        trash.assert_called_once_with([str(self.file)])
         self.assertEqual(result["done"], 1)
         for table in ("files", "project_files", "proposed_names"):
             self.assertEqual(self.db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)

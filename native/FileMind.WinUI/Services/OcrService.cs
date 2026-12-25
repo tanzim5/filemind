@@ -53,7 +53,7 @@ internal static class OcrService
         var file = await StorageFile.GetFileFromPathAsync(path);
         using var stream = await file.OpenReadAsync();
         var decoder = await BitmapDecoder.CreateAsync(stream);
-        double k = Math.Min(1.0, (double)OcrEngine.MaxImageDimension / Math.Max(decoder.PixelWidth, decoder.PixelHeight));
+        double k = Math.Min(1.0, Math.Min(4000.0, OcrEngine.MaxImageDimension) / Math.Max(decoder.PixelWidth, decoder.PixelHeight));
         var transform = new BitmapTransform { ScaledWidth = Math.Max(1, (uint)(decoder.PixelWidth * k)), ScaledHeight = Math.Max(1, (uint)(decoder.PixelHeight * k)) };
         using var bitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, transform,
                                                                ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);

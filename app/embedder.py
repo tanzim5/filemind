@@ -1,13 +1,18 @@
 """Wrapper around google/embeddinggemma-2 (text, image, video, audio -> one 768d space)."""
+import contextlib
+import gc
+import importlib
+import importlib.machinery
 import os
 import sys
 import threading
 import time
+import types
 from pathlib import Path
 
 import numpy as np
 
-from . import extract, runtime
+from . import extract, memory, runtime
 
 # Weights live in ./models (or FILEMIND_MODELS, set by the portable app) so File Mind is fully
 # self-contained. They are fetched once by fetch.py; after that nothing touches the network.
@@ -40,10 +45,51 @@ def model_ready() -> bool:
 _loader = None                     # tests inject a fake loader; None means the real one below
 
 
+class _Later(types.ModuleType):
+    """A module that is only imported if one of its functions is really called."""
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return lambda *a, **kw: getattr(importlib.import_module(self.__name__), name)(*a, **kw)
+
+
+@contextlib.contextmanager
+def _light_imports():
+    """sentence_transformers imports scikit-learn, and with it most of SciPy, for one function File Mind never calls.
+    Standing in for it while the library loads skips 470 modules (0.8 s, more on a cold disk). The stand-ins are gone
+    afterwards, so anything that does want scikit-learn gets the real one. Python's garbage collector is paused too:
+    loading creates millions of objects and frees almost none, so its passes are wasted work."""
+    stand_ins = {}
+    if "sklearn" not in sys.modules:
+        for name in ("sklearn", "sklearn.metrics"):
+            m = _Later(name)
+            m.__path__ = []
+            m.__spec__ = importlib.machinery.ModuleSpec(name, None, is_package=True)
+            stand_ins[name] = m
+        stand_ins["sklearn"].metrics = stand_ins["sklearn.metrics"]
+        sys.modules.update(stand_ins)
+    collecting = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        for name, m in stand_ins.items():
+            if sys.modules.get(name) is m:
+                del sys.modules[name]
+        if collecting:
+            gc.enable()
+
+
 def _load_real():
-    global DEVICE, ON_CPU
     if not ready():
         raise RuntimeError("The AI model isn't downloaded yet")
+    with _light_imports():
+        return _load_model()
+
+
+def _load_model():
+    global DEVICE, ON_CPU
     import torch
     from sentence_transformers import SentenceTransformer
     cuda = _cuda_works(torch)
@@ -73,7 +119,6 @@ def loaded() -> bool:
 
 
 def _release_memory():
-    import gc
     gc.collect()
     torch = sys.modules.get("torch")
     try:
@@ -81,6 +126,7 @@ def _release_memory():
             torch.cuda.empty_cache()
     except Exception:
         pass
+    memory.trim_soon()
 
 
 def _set_image_tokens(m, tokens: int):
@@ -133,12 +179,11 @@ def _prep_image(path: str) -> Path:
     import hashlib
     from PIL import Image
     out = extract.TMP_DIR / f"img_{hashlib.sha1(path.encode('utf-8', 'ignore')).hexdigest()[:12]}.jpg"
-    with Image.open(path) as im:
-        im.seek(0)
-        im = im.convert("RGB")
-        if max(im.size) > 1600:
-            im.thumbnail((1600, 1600))
-        im.save(out, "JPEG", quality=92)
+    im = extract.take_decoded(path)               # left behind by the preview made a moment ago on this thread
+    if im is None:
+        with Image.open(path) as source:
+            im = extract.decode(source)
+    im.save(out, "JPEG", quality=92)
     return out
 
 
@@ -187,14 +232,14 @@ def _encode(m, *a, **kw):
             raise GPUError(str(e2)) from e2
 
 
-def prepare(path: Path, kind: str, name: str) -> dict:
+def prepare(path: Path, kind: str, name: str, duration: float | None = None) -> dict:
     """All the CPU work for one file (decoding, resizing, ffmpeg, reading text). Safe to run on a worker thread,
     so the model is never left waiting for the next file."""
     p = {"path": path, "kind": kind, "name": name}
     if kind == "image":
         p["image"] = str(_prep_image(str(path)))
     elif kind == "video":
-        p["frames"] = extract.video_frames(path, video_frame_count())
+        p["frames"] = extract.video_frames(path, video_frame_count(), duration)
     elif kind == "audio":
         p["clip"] = extract.audio_clip(path)
     elif kind in ("text", "code", "doc"):

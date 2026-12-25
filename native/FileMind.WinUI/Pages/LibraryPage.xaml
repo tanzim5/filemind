@@ -10,13 +10,13 @@
             DragStarting="Tile_DragStarting" Tapped="Tile_Tapped" RightTapped="Tile_RightTapped"
             PointerMoved="Tile_Moved" PointerEntered="Tile_PointerEntered" PointerExited="Tile_PointerExited">
         <Image Source="{x:Bind Thumb}" Stretch="UniformToFill" Visibility="{x:Bind ThumbVisible}"/>
-        <Border Visibility="{x:Bind DocumentVisible}" Background="#FAFAF8" Padding="16">
+        <Border x:Name="DocumentPreview" x:Load="{x:Bind IsWord}" Background="#FAFAF8" Padding="16">
           <TextBlock Text="{x:Bind DocumentText, Mode=OneWay}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
                      FontFamily="Segoe UI, Nirmala UI" FontSize="12" Foreground="#212121"/>
         </Border>
         <Image x:Name="ScrubPreview" Stretch="UniformToFill" IsHitTestVisible="False" Visibility="Collapsed"/>
         <local:LineIcon Kind="{x:Bind IconKind}" Size="38" Opacity="0.5" Visibility="{x:Bind GlyphVisible}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-        <local:AudioCard Vm="{x:Bind}" Visibility="{x:Bind AudioVisible}"/>
+        <local:AudioCard x:Name="SoundPreview" x:Load="{x:Bind IsAudio}" Vm="{x:Bind}"/>
         <Rectangle Fill="{StaticResource TileScrimBrush}" Height="70" VerticalAlignment="Bottom"
                    Visibility="{x:Bind NameVisible, Mode=OneWay}"/>
         <TextBlock Text="{x:Bind Name}" FontSize="12" Margin="12,0,12,10" VerticalAlignment="Bottom"
@@ -137,7 +137,7 @@
       <!-- Tiles -->
       <Grid Grid.Column="1">
         <ScrollViewer x:Name="TileScroll" ViewChanged="TileScroll_ViewChanged" VerticalScrollBarVisibility="Hidden" Padding="0">
-          <ItemsRepeater x:Name="TileRepeater" Margin="0,88,0,24" ItemTemplate="{StaticResource TileTemplate}" Layout="{StaticResource TileLayoutInstance}"/>
+          <ItemsRepeater x:Name="TileRepeater" VerticalCacheLength="0.5" Margin="0,88,0,24" ItemTemplate="{StaticResource TileTemplate}" Layout="{StaticResource TileLayoutInstance}"/>
         </ScrollViewer>
 
 
@@ -286,9 +286,12 @@
           <Button Style="{StaticResource BarButton}" Width="26" Height="26" Click="History_Click"
                   AutomationProperties.Name="Search history" ToolTipService.ToolTip="Recent and pinned searches">
             <FontIcon Glyph="&#xE81C;" FontSize="15"/></Button>
-          <Button x:Name="VoiceBtn" Style="{StaticResource BarButton}" Width="26" Height="26" Click="Voice_Click"
-                  ToolTipService.ToolTip="Search by voice" AutomationProperties.Name="Search by voice">
-            <local:LineIcon x:Name="VoiceIcon" Kind="mic" Size="15"/></Button></StackPanel>
+          <Grid>
+            <Border x:Name="VoiceGlow" Background="{ThemeResource AccentFillBrush}" CornerRadius="6" Opacity="0" IsHitTestVisible="False"/>
+            <Button x:Name="VoiceBtn" Style="{StaticResource BarButton}" Width="26" Height="26" Click="Voice_Click" PointerEntered="Voice_Near"
+                    ToolTipService.ToolTip="Search by voice" AutomationProperties.Name="Search by voice">
+              <local:LineIcon x:Name="VoiceIcon" Kind="mic" Size="15"/></Button>
+          </Grid></StackPanel>
         </Grid>
       </Border>
 

@@ -40,7 +40,11 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
             }
             catch (Exception) { _onDisk = []; }
         }
-        return _onDisk.Contains(file);
+        if (_onDisk.Contains(file)) return true;
+        // Made since the names were read (a new file), or not there at all.
+        if (!System.IO.File.Exists(System.IO.Path.Combine(dir, file))) return false;
+        _onDisk.Add(file);
+        return true;
     }
     private bool _checked, _hover, _focused, _anyChecked, _always;
 
@@ -50,8 +54,8 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
     public FileItem Item { get; } = item;
     public string Name => Item.Name;
     public bool HasThumb => Item.HasThumb;
-    private bool IsWord => Item.Ext.Equals(".docx", StringComparison.OrdinalIgnoreCase);
-    public Visibility DocumentVisible => IsWord ? Visibility.Visible : Visibility.Collapsed;
+    public bool IsWord => Item.Ext.Equals(".docx", StringComparison.OrdinalIgnoreCase);
+
     private string? _excerpt;
     public string DocumentText
     {
@@ -73,7 +77,7 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
     }
     public Visibility ThumbVisible => Item.HasThumb && !IsWord ? Visibility.Visible : Visibility.Collapsed;
     public Visibility GlyphVisible => IsWord || Item.HasThumb || Item.Kind == "audio" ? Visibility.Collapsed : Visibility.Visible;
-    public Visibility AudioVisible => Item.Kind == "audio" ? Visibility.Visible : Visibility.Collapsed;
+    public bool IsAudio => Item.Kind == "audio";
     public string IconKind => Item.Kind switch { "audio" => "music", "video" => "video", _ => "file" };
     public Visibility LabelVisible => Item.Label is null ? Visibility.Collapsed : Visibility.Visible;
     private static readonly Dictionary<string, Microsoft.UI.Xaml.Media.SolidColorBrush> Brushes = [];
@@ -122,6 +126,11 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
     /// <summary>Pixels to decode per tile: roughly the tile's width on this screen.</summary>
     public static int DecodeWidth { get; set; } = 420;
 
+    /// <summary>Where a file's preview is. They sit on this PC already, so it is read directly instead of through the engine.</summary>
+    internal static Uri? PreviewUri(FileItem item, ApiClient? api) =>
+        item.ThumbFile is { Length: > 0 } f && DiskThumbs is { } dir && PreviewOnDisk(dir, f)
+            ? new Uri(System.IO.Path.Combine(dir, f)) : api?.ThumbUri(item.Id);
+
     public BitmapImage? Thumb
     {
         get
@@ -135,9 +144,7 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
                 Recency.AddFirst(hit.Node);
                 return hit.Image;
             }
-            // The previews sit on this PC already: read the file directly instead of going through the engine.
-            Uri? uri = Item.ThumbFile is { Length: > 0 } f && DiskThumbs is { } dir && PreviewOnDisk(dir, f)
-                ? new Uri(System.IO.Path.Combine(dir, f)) : api?.ThumbUri(Item.Id);
+            var uri = PreviewUri(Item, api);
             if (uri is null) return null;   // launch snapshot and no preview file on disk: the dominant colour stands in
             var image = new BitmapImage { DecodePixelWidth = width, UriSource = uri };
             var cost = (long)(4 * width * width / Math.Max(0.1, Aspect));

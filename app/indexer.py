@@ -1,5 +1,6 @@
 """Folder scanning + background embedding job."""
 import collections
+import contextlib
 import os
 import threading
 import time
@@ -11,7 +12,7 @@ import numpy as np
 
 import json
 
-from . import colors, embedder, extract, runtime, sequences
+from . import colors, embedder, extract, media_meta, memory, runtime, sequences
 from .db import DATA_DIR, conn
 
 # Caches and package folders, which hold a program's own files and never a person's pictures.
@@ -327,15 +328,31 @@ def drop_files(c, where: str, args: tuple = ()) -> int:
     return len(rows)
 
 
-def prune_missing(c):
-    """Confirm absence on an accessible root, including after a missed watcher event."""
+def _rows_at(c, root_id: int, paths) -> list:
+    """The files of a folder that sit at the given paths, or anywhere below them when a path was a folder."""
+    out = []
+    for start in range(0, len(paths), 200):
+        some = [os.path.normpath(p) for p in paths[start:start + 200]]
+        tests, args = [], [root_id]
+        for p in some:
+            tests.append("path=? COLLATE NOCASE OR path LIKE ? ESCAPE '^'")
+            args += [p, p.replace("^", "^^").replace("%", "^%").replace("_", "^_") + os.sep + "%"]
+        out += c.execute(f"SELECT id, path FROM files WHERE root_id=? AND ({' OR '.join(tests)})", args).fetchall()
+    return out
+
+
+def prune_missing(c, paths=None, gone=None):
+    """Confirm absence on an accessible root, including after a missed watcher event. With `paths` only those are
+    looked at, which is what a deletion the app was just told about needs; without, every indexed file is.
+    The ids that were forgotten are added to `gone` when a list is given."""
     removed = 0
     for root in c.execute("SELECT id, path FROM roots").fetchall():
         base = Path(root["path"])
         if not base.is_dir():
             continue
         missing = []
-        for row in c.execute("SELECT id, path FROM files WHERE root_id=?", (root["id"],)):
+        rows = c.execute("SELECT id, path FROM files WHERE root_id=?", (root["id"],)) if paths is None else _rows_at(c, root["id"], paths)
+        for row in rows:
             try:
                 os.stat(row["path"])
             except FileNotFoundError:
@@ -350,6 +367,8 @@ def prune_missing(c):
             c.execute("DELETE FROM vanished")
             c.executemany("INSERT INTO vanished VALUES (?,?)", missing)
             removed += drop_files(c, "(id,path) IN (SELECT id,path FROM vanished)")
+        if gone is not None:
+            gone.extend(fid for fid, _ in missing)
     return removed
 
 
@@ -394,7 +413,7 @@ def scan(root_id: int, root: str) -> int:
     skipped = []
     # One read of what this folder already holds, instead of a query per file on disk.
     known = {r["path"]: r for r in c.execute(
-        "SELECT id, path, mtime, size, status FROM files WHERE root_id=?", (root_id,))}
+        "SELECT id, path, mtime, size, status, thumb FROM files WHERE root_id=?", (root_id,))}
     for dirpath, entries in _walk(root, excluded, skipped):
         members = set()
         names = [e.name for e in entries]
@@ -432,6 +451,9 @@ def scan(root_id: int, root: str) -> int:
                 c.execute("UPDATE files SET mtime=?, size=?, parent=?, status='pending', vec=NULL, width=NULL, height=NULL, "
                           "duration=NULL, fps=NULL, codec=NULL, tw=NULL, th=NULL WHERE id=?",
                           (st.st_mtime, st.st_size, parent, row["id"]))
+                if row["thumb"]:                  # named after the path, so it has to go for a new one to be made
+                    with contextlib.suppress(OSError):
+                        (extract.THUMB_DIR / row["thumb"]).unlink(missing_ok=True)
     # Exclusion pauses indexing. Preserve existing tags, memberships and offline folders.
     protected = tuple(os.path.join(p, "") for p in skipped)
     gone = [r["id"] for path, r in known.items() if path not in seen
@@ -507,10 +529,13 @@ def _run(root_id: int, root: str):
                 if not thumb:
                     raise ValueError("Could not be decoded (corrupt or unsupported)")
                 return thumb, embedder.prepare_sequence(p, info, r["name"])
-            thumb = extract.make_thumb(p, r["kind"])
+            thumb = extract.make_thumb(p, r["kind"], keep=True)
             if r["kind"] in ("image", "video") and not thumb:
                 raise ValueError("Could not be decoded (corrupt or unsupported)")   # hidden from the library
-            return thumb, embedder.prepare(p, r["kind"], r["name"])
+            facts = media_meta.probe(p, r["kind"]) if r["kind"] in ("image", "video", "audio") else None
+            prep = embedder.prepare(p, r["kind"], r["name"], facts["duration"] if facts else None)
+            prep["facts"] = facts
+            return thumb, prep
 
         ahead = collections.deque()
         nxt = 0
@@ -563,7 +588,7 @@ def _run(root_id: int, root: str):
                         except Exception as e:
                             traceback.print_exc()
                             results.append(e)
-                for (r, thumb, _), res in zip(ready, results):
+                for (r, thumb, prep), res in zip(ready, results):
                     if isinstance(res, Exception):
                         c.execute("UPDATE files SET status='error', error=? WHERE id=?", (str(res)[:300], r["id"]))
                         state["errors"] += 1
@@ -575,6 +600,8 @@ def _run(root_id: int, root: str):
                         tw, th = extract.thumb_size(thumb) or (None, None)
                         c.execute("UPDATE files SET vec=?, embed_mode=?, thumb=?, dom=?, pal=?, tw=?, th=?, status='done', error=NULL WHERE id=?",
                                   (vec.astype(np.float32).tobytes(), mode, thumb, dom, pal, tw, th, r["id"]))
+                        if facts := prep.get("facts"):
+                            media_meta.store(c, r["id"], facts)
                     state["done"] += 1
                 if speed() == "quiet":
                     time.sleep(0.25)                      # rests the GPU between files so the fans can slow down
@@ -615,8 +642,8 @@ def _run(root_id: int, root: str):
         state["running"] = False
         state["current"] = ""
         if state["phase"] != "error":
-            from . import media_meta
             threading.Thread(target=media_meta.backfill, daemon=True).start()
+        memory.trim_soon()
         if _queue and not state["stop"]:
             start(*_queue.pop(0))
 

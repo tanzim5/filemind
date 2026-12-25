@@ -41,6 +41,23 @@ def _trim_mov_previews(current: Path, budget: int = 512 * 1024 * 1024):
         pass  # Another player may still have a preview open.
 
 
+def _codecs(path: Path) -> tuple[tuple, str]:
+    """((video codec, pixel format), audio codec) of a movie, as far as FFprobe can tell."""
+    video, audio = (None, None), ""
+    try:
+        run = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-show_entries",
+                              "stream=codec_type,codec_name,pix_fmt", "-of", "json", str(path)],
+                             capture_output=True, text=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        for s in json.loads(run.stdout or "{}").get("streams", []):
+            if s.get("codec_type") == "video" and video[0] is None:
+                video = (s.get("codec_name"), s.get("pix_fmt"))
+            elif s.get("codec_type") == "audio" and not audio:
+                audio = s.get("codec_name") or ""
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return video, audio
+
+
 def build_mov_preview(path: Path, fid: int = 0) -> Path:
     """Keep QuickTime codecs out of the desktop player. Publish only complete previews."""
     out = mov_preview_path(path, fid)
@@ -53,12 +70,17 @@ def build_mov_preview(path: Path, fid: int = 0) -> Path:
         if out.is_file():
             return out
         PROXY_DIR.mkdir(parents=True, exist_ok=True)
+        # Most cameras and editors put ordinary H.264 in a .mov: then the picture is copied as it is, in well under a
+        # second. Everything else (ProRes, Animation, Motion JPEG...) is converted, using the whole processor because
+        # someone is looking at an empty player until it is done.
+        video, audio = _codecs(path)
+        picture = ["-c:v", "copy"] if video in (("h264", "yuv420p"), ("h264", "yuvj420p")) else [
+            "-vf", "scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p",
+            "-c:v", "libx264", "-preset", "superfast", "-crf", "20"]
         subprocess.run([
             "ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-protocol_whitelist", "file",
-            "-i", str(path), "-map", "0:v:0", "-map", "0:a:0?",
-            "-vf", "scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p",
-            "-c:v", "libx264", "-preset", "veryfast", "-threads", "3", "-crf", "20",
-            "-c:a", "aac", "-ac", "2", "-movflags", "+faststart", str(tmp)
+            "-i", str(path), "-map", "0:v:0", "-map", "0:a:0?", *picture,
+            *(["-c:a", "copy"] if audio == "aac" else ["-c:a", "aac", "-ac", "2"]), "-movflags", "+faststart", str(tmp)
         ], timeout=100, check=True, stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if not tmp.stat().st_size or mov_preview_path(path, fid) != out:

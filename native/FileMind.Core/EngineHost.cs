@@ -54,6 +54,8 @@ public sealed class EngineHost : IDisposable
     public Uri BaseUri { get; private set; } = new("http://127.0.0.1:0");
     public bool IsRunning => _process is { HasExited: false };
     public string? ExitMessage { get; private set; }
+    /// <summary>The engine ended without being asked to. Raised on a background thread.</summary>
+    public event Action? Died;
 
     public async Task StartAsync(EngineLaunch launch, AppPaths paths, TimeSpan timeout, CancellationToken ct)
     {
@@ -79,6 +81,11 @@ public sealed class EngineHost : IDisposable
         foreach (var (k, v) in launch.Env) info.Environment[k] = v;
         info.Environment["PYTHONUTF8"] = "1";
         info.Environment["FILEMIND_TOKEN"] = Token;
+        // The engine raises this the moment it is listening. Asking over and over instead costs up to half a second,
+        // because Windows retries a refused connection before it reports it.
+        var signal = $@"Local\FileMind.Engine.{Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(8))}";
+        using var ready = OperatingSystem.IsWindows() ? new EventWaitHandle(false, EventResetMode.ManualReset, signal) : null;
+        if (ready is not null) info.Environment["FILEMIND_READY"] = signal;
 
         _process = Process.Start(info) ?? throw new InvalidOperationException("The engine could not be started.");
         _process.OutputDataReceived += (_, e) => { if (e.Data is not null) _log?.WriteLine(e.Data); };
@@ -86,30 +93,50 @@ public sealed class EngineHost : IDisposable
         _process.BeginOutputReadLine();
         _process.BeginErrorReadLine();
         JoinJob(_process);
+        var mine = _process;
+        mine.EnableRaisingEvents = true;
+        mine.Exited += (_, _) => { if (_up && ReferenceEquals(_process, mine)) Died?.Invoke(); };
+        _up = false;
 
+        var up = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var wait = ready is null ? null : ThreadPool.RegisterWaitForSingleObject(ready, (_, late) => { if (!late) up.TrySetResult(); }, null, timeout, true);
+        try { await UntilUpAsync(up.Task, paths, timeout, ct); _up = true; }
+        finally { wait?.Unregister(null); }
+    }
+
+    private volatile bool _up;
+
+    private async Task UntilUpAsync(Task up, AppPaths paths, TimeSpan timeout, CancellationToken ct)
+    {
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
-        var deadline = DateTime.UtcNow + timeout;
+        var began = DateTime.UtcNow; var deadline = began + timeout;
         while (DateTime.UtcNow < deadline)
         {
             ct.ThrowIfCancellationRequested();
-            if (_process.HasExited)
+            if (up.IsCompleted) return;
+            if (_process is not { HasExited: false })
             {
-                ExitMessage = $"The engine stopped on startup (exit code {_process.ExitCode}). See {Path.Combine(paths.Logs, "engine.log")}.";
+                ExitMessage = $"The engine stopped on startup (exit code {_process?.ExitCode}). See {Path.Combine(paths.Logs, "engine.log")}.";
                 throw new InvalidOperationException(ExitMessage);
             }
-            try { if ((await http.GetAsync(new Uri(BaseUri, "/api/health"), ct)).IsSuccessStatusCode) return; }
-            catch (HttpRequestException) { }
-            catch (TaskCanceledException) when (!ct.IsCancellationRequested) { }
-            await Task.Delay(60, ct);
+            if (DateTime.UtcNow - began > TimeSpan.FromSeconds(3))
+            {
+                try { if ((await http.GetAsync(new Uri(BaseUri, "/api/health"), ct)).IsSuccessStatusCode) return; }
+                catch (HttpRequestException) { }
+                catch (TaskCanceledException) when (!ct.IsCancellationRequested) { }
+            }
+            // The signal ends this wait. The question above is only there in case it never comes.
+            await Task.WhenAny(up, Task.Delay(400, ct));
         }
         throw new TimeoutException("The engine did not start in time.");
     }
 
     public void Stop()
     {
-        try { if (_process is { HasExited: false }) _process.Kill(true); } catch { }
-        _process?.Dispose();
-        _process = null;
+        var old = _process;
+        _process = null;      // first, so its end is not taken for a crash
+        try { if (old is { HasExited: false }) old.Kill(true); } catch { }
+        old?.Dispose();
         _log?.Dispose();
         _log = null;
     }

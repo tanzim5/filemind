@@ -204,6 +204,22 @@ public sealed class IndexState
     [JsonPropertyName("eta")] public int Eta { get; set; }
 }
 
+/// <summary>What the engine forgot because it is gone from the disk. Busy means it is reading files and didn't look: ask again.</summary>
+public sealed class Reconciled
+{
+    [JsonPropertyName("busy")] public bool Busy { get; set; }
+    [JsonPropertyName("removed")] public int Removed { get; set; }
+    [JsonPropertyName("ids")] public List<int> Ids { get; set; } = [];
+    /// <summary>The engine's count of removals before and after this one: the number <see cref="IndexState.Removed"/> carries.</summary>
+    [JsonPropertyName("since")] public long Since { get; set; }
+    [JsonPropertyName("epoch")] public long Epoch { get; set; }
+}
+
+public sealed class PreparedMedia
+{
+    [JsonPropertyName("path")] public string? Path { get; set; }
+}
+
 public sealed class ModelStatus
 {
     [JsonPropertyName("ready")] public bool Ready { get; set; }

@@ -169,7 +169,7 @@ public sealed partial class DuplicatesPage : Page
     {
         const double W = 168, H = 118;
         var img = new Grid { Width = W, Height = H, CornerRadius = new CornerRadius(5), Background = Ui.Brush("GlassFillBrush") };
-        if (f.HasThumb) img.Children.Add(new Image { Source = new BitmapImage(Api.ThumbUri(f.Id)) { DecodePixelWidth = 340 }, Stretch = Stretch.UniformToFill });
+        if (f.HasThumb) img.Children.Add(new Image { Source = new BitmapImage { DecodePixelWidth = 340, UriSource = TileVm.PreviewUri(f, Api) }, Stretch = Stretch.UniformToFill });
         else img.Children.Add(new LineIcon { Kind = f.Kind is "video" or "audio" or "text" ? f.Kind : "file", Size = 30, Opacity = 0.5, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
         var ring = new Border { BorderBrush = Ui.Brush("AccentBrush"), BorderThickness = new Thickness(2.5), CornerRadius = new CornerRadius(5), Opacity = 0, IsHitTestVisible = false };
         var check = new Border
@@ -259,7 +259,11 @@ public sealed partial class DuplicatesPage : Page
         if (!await Dialog($"Move {_sel.Count:N0} files to the Recycle Bin?", $"That frees {Size(bytes)}. You can restore them from the Recycle Bin.", "Move to Recycle Bin")) return;
         try
         {
-            foreach (var chunk in _sel.ToList().Chunk(500)) await Api.FileActionAsync("delete", chunk);
+            foreach (var chunk in _sel.ToList().Chunk(500))
+            {
+                var went = await Api.DeleteFilesAsync(chunk);
+                if (LibraryPage.Current is { } library) _ = library.TakeAsync(went);
+            }
             _sel.Clear();
             await ScanAsync();
         }

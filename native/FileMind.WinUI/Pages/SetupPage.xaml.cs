@@ -32,17 +32,14 @@ public sealed partial class SetupPage : Page
         {
             try
             {
-                var hardware = Task.Run(rt.DetectHardware);   // the GPU probe can take a moment; it runs beside the engine start
                 var early = _forceCpu ? null : rt.TakeEarlyEngine();
-                if (_forceCpu) { await hardware; rt.ChooseEdition(EngineManifest.Cpu); }
+                if (_forceCpu) rt.ChooseEdition(EngineManifest.Cpu);
 
                 var launch = rt.ResolveLaunch() ?? throw new InvalidOperationException(
                     "The engine folder is missing next to FileMind.exe. Unzip the whole download again and start File Mind from there.");
 
                 ShowBusy("Starting the engine", rt.SourceLabel is null ? "Waking the engine…" : $"Waking the engine ({rt.SourceLabel})…");
                 var engine = early ?? Task.Run(() => rt.StartEngineAsync(launch, CancellationToken.None));
-                await hardware;
-                BootClock.Mark("hardware");
                 await engine;
                 BootClock.Mark("engine");
                 await EnsureModelAsync();
@@ -102,6 +99,7 @@ public sealed partial class SetupPage : Page
         BusyPanel.Visibility = Visibility.Collapsed;
         ErrorText.Text = message;
         var rt = AppRuntime.Current;
+        await Task.Run(() => rt.Gpu);
         UseCpuButton.Visibility = rt.SourceLabel is null && rt.Settings.Engine != "cpu"
             && (rt.Edition == EngineManifest.Nvidia || _lastAccel == "cuda") ? Visibility.Visible : Visibility.Collapsed;
         ErrorPanel.Visibility = Visibility.Visible;

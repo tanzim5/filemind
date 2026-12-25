@@ -11,6 +11,7 @@ from . import db, embedder, extract, media_meta
 
 _jobs = {}
 _lock = threading.Lock()
+_finished = 0                       # files analysed since the start: a new analysis may reuse the same row numbers
 
 
 def _file(fid):
@@ -76,6 +77,7 @@ def _clip(path, kind, start_at, duration, fid, index):
 
 
 def _analyze(fid, row):
+    global _finished
     c = db.conn()
     try:
         c.execute("DELETE FROM moments WHERE file_id=?", (fid,))
@@ -99,6 +101,7 @@ def _analyze(fid, row):
             c.commit()
         c.execute("UPDATE moment_runs SET status='ready',error=NULL WHERE file_id=?", (fid,))
         c.commit()
+        _finished += 1
     except Exception as error:
         c.execute("UPDATE moment_runs SET status='error',error=? WHERE file_id=?", (str(error)[:240], fid))
         c.commit()
@@ -230,18 +233,39 @@ def search(query, limit=40):
     if not isinstance(query, str) or not query.strip():
         return []
     vector = embedder.embed_query(query.strip()[:300])
+    rows, mat = _matrix(len(vector))
+    if not rows:
+        return []
+    scores = mat @ vector
+    wanted = min(max(1, min(limit, 100)), len(rows))
+    top = np.argpartition(-scores, wanted - 1)[:wanted]
+    top = top[np.argsort(-scores[top], kind="stable")]
+    return [{"file_id": rows[i][0], "start": rows[i][1], "end": rows[i][2],
+             "name": rows[i][3], "kind": rows[i][4], "score": round(float(scores[i]), 4)} for i in top]
+
+
+_index = {"key": None, "rows": [], "mat": None}
+_index_lock = threading.Lock()
+
+
+def _matrix(dim: int):
+    """(rows, matrix) of every analysed moment that still matches its file. Rebuilt only after something changed."""
     c = db.conn()
-    rows = c.execute("SELECT m.file_id,m.start,m.end,m.vec,f.name,f.kind,f.size,f.mtime "
-                     "FROM moments m JOIN files f ON f.id=m.file_id "
-                     "JOIN moment_runs run ON run.file_id=m.file_id "
-                     "WHERE run.status='ready' AND m.size=f.size AND m.mtime=f.mtime "
-                     "AND run.size=f.size AND run.mtime=f.mtime").fetchall()
-    scored = []
-    for row in rows:
-        candidate = np.frombuffer(row["vec"], dtype=np.float32)
-        if candidate.shape == vector.shape:
-            scored.append((float(candidate @ vector), row))
-    scored.sort(key=lambda item: -item[0])
-    return [{"file_id": row["file_id"], "start": row["start"], "end": row["end"],
-             "name": row["name"], "kind": row["kind"], "score": round(score, 4)}
-            for score, row in scored[:max(1, min(limit, 100))]]
+    key = (dim, c.execute("SELECT value FROM meta WHERE key='index_gen'").fetchone()[0],
+           tuple(c.execute("SELECT COUNT(*), MAX(rowid) FROM moments").fetchone()),
+           tuple(c.execute("SELECT COUNT(*), SUM(file_id), MAX(rowid) FROM moment_runs WHERE status='ready'").fetchone()), _finished)
+    with _index_lock:
+        if _index["key"] == key:
+            return _index["rows"], _index["mat"]
+        rows, data = [], bytearray()
+        for r in c.execute("SELECT m.file_id,m.start,m.end,m.vec,f.name,f.kind "
+                           "FROM moments m JOIN files f ON f.id=m.file_id "
+                           "JOIN moment_runs run ON run.file_id=m.file_id "
+                           "WHERE run.status='ready' AND m.size=f.size AND m.mtime=f.mtime "
+                           "AND run.size=f.size AND run.mtime=f.mtime"):
+            if len(r["vec"]) == dim * 4:
+                rows.append((r["file_id"], r["start"], r["end"], r["name"], r["kind"]))
+                data += r["vec"]
+        mat = np.frombuffer(bytes(data), dtype=np.float32).reshape(len(rows), dim)
+        _index.update(key=key, rows=rows, mat=mat)
+        return rows, mat

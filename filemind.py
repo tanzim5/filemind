@@ -46,6 +46,20 @@ if os.name == "nt" and FROZEN:                                    # no console w
 PORT = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else 8765
 
 
+def _tell_ready():
+    """Raises the signal the app is waiting on (it names one when it starts the engine), so neither side has to keep asking."""
+    name = os.environ.get("FILEMIND_READY")
+    if name and os.name == "nt":
+        import ctypes
+        k = ctypes.WinDLL("kernel32")
+        k.OpenEventW.restype = ctypes.c_void_p
+        k.SetEvent.argtypes = k.CloseHandle.argtypes = [ctypes.c_void_p]
+        event = k.OpenEventW(0x0002, False, ctypes.c_wchar_p(name))
+        if event:
+            k.SetEvent(event)
+            k.CloseHandle(event)
+
+
 def main():
     import uvicorn
     from app.main import app
@@ -56,7 +70,13 @@ def main():
             print(f"Port {PORT} is already in use.", file=sys.stderr)
             sys.exit(1)
     print(f"File Mind engine: http://127.0.0.1:{PORT}", flush=True)
-    uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")
+
+    class Server(uvicorn.Server):
+        async def startup(self, sockets=None):
+            await super().startup(sockets=sockets)
+            if self.started:
+                _tell_ready()
+    Server(uvicorn.Config(app, host="127.0.0.1", port=PORT, log_level="warning")).run()
 
 
 if __name__ == "__main__":
