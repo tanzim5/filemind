@@ -139,7 +139,7 @@ public sealed partial class LibraryPage : Page
     private string? _imagePath;
     private List<FileItem> _imageHits = [];
 
-    private int _offset, _total, _lastChecked = -1;
+    private int _offset, _total, _every, _lastChecked = -1;
     private bool _more, _loading, _wasIndexing, _syncing;
     private TileVm? _focused;
 
@@ -183,6 +183,15 @@ public sealed partial class LibraryPage : Page
             await GoAsync(() => { });
         };
         _filtersStack.Children.Add(media);
+        var takes = new ToggleSwitch { Header = "Stack takes of the same picture", IsOn = FileQuery.Stacks, OnContent = "", OffContent = "" };
+        takes.Toggled += async (_, _) =>
+        {
+            if (takes.IsOn == FileQuery.Stacks) return;
+            FileQuery.Stacks = takes.IsOn; Settings.StackTakes = takes.IsOn; Settings.Save(AppRuntime.Current.Paths);
+            _shownKey = "";
+            await GoAsync(() => { });
+        };
+        _filtersStack.Children.Add(takes);
         _filtersStack.Children.Add(_hidePanel);
         foreach (var key in new[] { "refine", "colours", "moods", "folders" })
         {
@@ -440,7 +449,7 @@ public sealed partial class LibraryPage : Page
         // The pictures are already up. The live page and the sidebar's counts are fetched side by side.
         await Task.WhenAll(RefreshFacetsAsync(), ApplyWantedAsync(true));
         UpdateTitle();
-        if (_tiles.Count > 0) SaveSnapshot(_tiles.Take(LibrarySnapshot.MaxItems).Select(t => t.Item).ToList());
+        if (_tiles.Count > 0) SaveSnapshot(_tiles.Where(t => !t.Loose).Take(LibrarySnapshot.MaxItems).Select(t => t.Item).ToList());
     }
 
     /// <summary>The window is back on screen: catch up at once instead of at the next status check.</summary>
@@ -856,7 +865,6 @@ public sealed partial class LibraryPage : Page
         try
         {
             await Api.AddToProjectAsync(pid, ids);
-            ShowToast(ids.Count == 1 ? "Added to this space." : $"Added {ids.Count:N0} files to this space.");
             await RefreshFacetsAsync();
             await ReloadAsync();          // the tiles and the suggestions both refresh
         }
@@ -903,7 +911,7 @@ public sealed partial class LibraryPage : Page
             }
             else if (_similarTo > 0)
             {
-                items = await Api.SimilarAsync(_similarTo, _q, 200, RefineWords(), null, ct);
+                items = await Api.SimilarAsync(_similarTo, _q, 200, RefineWords(), null, ct: ct);
                 ct.ThrowIfCancellationRequested();
                 _more = false;
             }
@@ -920,7 +928,7 @@ public sealed partial class LibraryPage : Page
                 var page = await Api.GetFilesAsync(_q, take, _offset, ct);
                 ct.ThrowIfCancellationRequested();
                 items = page.Files;
-                _total = page.Total;
+                _total = page.Total; _every = page.Every ?? page.Total;
                 _more = _offset + items.Count < page.Total;
             }
             if (ct.IsCancellationRequested) return;
@@ -951,6 +959,9 @@ public sealed partial class LibraryPage : Page
     private TileVm NewTile(FileItem item) =>
         new(item, Api) { AnyChecked = _sel.Count > 0, AlwaysName = Layout.Mode == TileMode.Story || Settings.ShowNames, Checked = _sel.Contains(item.Id) };
 
+    private static bool Differs(TileVm was, TileVm now) => was.Item.Mtime != now.Item.Mtime || was.Item.Size != now.Item.Size || was.Item.ThumbFile != now.Item.ThumbFile
+        || was.Item.Path != now.Item.Path || (was.Item.Takes?.Count ?? 0) != (now.Item.Takes?.Count ?? 0) || was.Loose != now.Loose;
+
     private bool _behind;
 
     /// <summary>Brings the grid up to date without clearing it: files that stay keep their tile and their picture.</summary>
@@ -966,9 +977,8 @@ public sealed partial class LibraryPage : Page
         {
             var page = await Api.GetFilesAsync(_q, PageSize, 0, ct);
             if (ct.IsCancellationRequested || _loading) return;
-            ListSync.Merge(_tiles, page.Files.Select(NewTile).ToList(), t => t.Item.Id,
-                (was, now) => was.Item.Mtime != now.Item.Mtime || was.Item.Size != now.Item.Size || was.Item.ThumbFile != now.Item.ThumbFile || was.Item.Path != now.Item.Path);
-            _offset = _tiles.Count; _total = page.Total; _more = _offset < _total;
+            ListSync.Merge(_tiles, TilesFor(page.Files), t => t.Item.Id, Differs);
+            _offset = Counted; _total = page.Total; _every = page.Every ?? page.Total; _more = _offset < _total;
             _ = RefreshTimelineAsync(ct);
             SaveSnapshot(page.Files);
             UpdateTitle();
@@ -1010,7 +1020,7 @@ public sealed partial class LibraryPage : Page
             else title = "Library";
         }
         SetPageTitle(title);
-        if (_q.IsNarrowed) Summary.Text = $"{_total:N0} files";
+        if (_q.IsNarrowed) Summary.Text = $"{Math.Max(_every, _total):N0} files";
         else
         {
             var parts = new List<string>();
@@ -1214,7 +1224,7 @@ public sealed partial class LibraryPage : Page
         TakeTiles(r.Ids.ToHashSet());
         if (!_ready) return;
         await RefreshFacetsAsync();
-        if (_tiles.Count > 0 && !_fromSnapshot && IsPlainBrowse && !_q.IsNarrowed) SaveSnapshot(_tiles.Take(LibrarySnapshot.MaxItems).Select(t => t.Item).ToList());
+        if (_tiles.Count > 0 && !_fromSnapshot && IsPlainBrowse && !_q.IsNarrowed) SaveSnapshot(_tiles.Where(t => !t.Loose).Take(LibrarySnapshot.MaxItems).Select(t => t.Item).ToList());
         else
         {
             var paths = AppRuntime.Current.Paths;
@@ -1223,15 +1233,51 @@ public sealed partial class LibraryPage : Page
         UpdateTitle();
     }
 
+    /// <summary>Something was taken back: the tiles that are here change in place, so the page neither jumps nor flashes.</summary>
+    public async Task AfterUndoAsync(UndoStep step)
+    {
+        if (!_ready) return;
+        var ct = _cts.Token;
+        try
+        {
+            if (step.Marks)
+            {
+                var here = _tiles.Where(t => step.Ids.Contains(t.Item.Id)).ToDictionary(t => t.Item.Id);
+                foreach (var some in here.Keys.Chunk(500))
+                    foreach (var f in (await Api.ResolveAsync(some)).Files)
+                        if (here.GetValueOrDefault(f.Id) is { } tile) { tile.Item.Tags.Clear(); tile.Item.Tags.AddRange(f.Tags); tile.SetLabel(f.Label); tile.MarksChanged(); }
+                _labelList = (await Api.GetLabelsAsync()).Labels; _tagList = (await Api.GetTagsAsync()).Tags;
+                BuildLabelChips(); SyncFavButton();
+                if (_q.Label is null && _q.Sort != "label" && _q.Tag is null) return;
+            }
+            else await RefreshFacetsAsync();
+            var asked = _tags.Count > 0 || _similarTo > 0 || _imagePath is not null;
+            if (!IsLoaded) { _shownKey = ""; return; }                                              // shown anew on the way back
+            if (asked || _loading || _kept || _fromSnapshot || _tiles.Count > FarPage) { _pendingScroll = ScrollOffset; await ReloadAsync(); return; }
+            var page = await Api.GetFilesAsync(_q, Math.Max(PageSize, Counted + step.Ids.Count), 0, ct);
+            if (ct.IsCancellationRequested || _loading) return;
+            ListSync.Merge(_tiles, TilesFor(page.Files), t => t.Item.Id, Differs);
+            _offset = Counted; _total = page.Total; _every = page.Every ?? page.Total; _more = _offset < _total;
+            _ = RefreshTimelineAsync(ct);
+            UpdateTitle();
+            ShowEmptyIfNeeded();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { App.Log("after-undo", ex, ex.Message); }
+    }
+
     private void TakeTiles(HashSet<int> ids)
     {
         if (_focused is { } focused && ids.Contains(focused.Item.Id)) SetFocus(null);
         if (_hovered is { } hovered && ids.Contains(hovered.Item.Id)) StopScrub();
         var picked = _sel.Count;
         _sel.ExceptWith(ids);
-        var taken = ListSync.Remove(_tiles, ids, t => t.Item.Id);
+        var files = _tiles.Where(t => !t.Loose).Sum(t => t.Item.Takes?.Count(ids.Contains) ?? (ids.Contains(t.Item.Id) ? 1 : 0));
+        _every = Math.Max(0, _every - files);
+        var stay = LetTakesGo(ids) + _tiles.Count(t => t.Loose && ids.Contains(t.Item.Id));       // tiles that go without a place in the list going
+        var taken = ListSync.Remove(_tiles, ids, t => t.Item.Id) - stay;
         if (picked != _sel.Count) AfterSelectionChange();
-        if (taken == 0) return;
+        if (files == 0) return;
         _lastChecked = -1;
         _offset = Math.Max(0, _offset - taken);
         _total = Math.Max(0, _total - taken);
@@ -2268,7 +2314,7 @@ public sealed partial class LibraryPage : Page
                 pair.First.Label == pair.Second.Label && pair.First.Color == pair.Second.Color)) return;
             _sources = found;
             if (!_fromSnapshot && IsPlainBrowse && !_q.IsNarrowed && _tiles.Count > 0)
-                SaveSnapshot(_tiles.Take(LibrarySnapshot.MaxItems).Select(t => t.Item).ToList());
+                SaveSnapshot(_tiles.Where(t => !t.Loose).Take(LibrarySnapshot.MaxItems).Select(t => t.Item).ToList());
             BuildSourceChips(); DispatcherQueue.TryEnqueue(() => FitSidebar(false));
         }
         catch (Exception ex) { App.Log("sources", ex, null); }
@@ -2397,6 +2443,7 @@ public sealed partial class LibraryPage : Page
             {
                 if (add is not null && !t.Item.Tags.Contains(add, StringComparer.OrdinalIgnoreCase)) t.Item.Tags.Add(add);
                 if (remove is not null) t.Item.Tags.RemoveAll(x => string.Equals(x, remove, StringComparison.OrdinalIgnoreCase));
+                t.MarksChanged();
             }
             BuildLabelChips();
             SyncFavButton();
@@ -2417,8 +2464,7 @@ public sealed partial class LibraryPage : Page
         var items = SelectedItems();
         if (items.Count == 0) return;
         var ids = items.Select(i => i.Id).ToList();
-        if (items.All(i => i.IsFavourite)) { await ApplyTagsAsync(ids, null, TagInfo.Favourite); ShowToast($"Removed {ids.Count:N0} from Favourites."); }
-        else { await ApplyTagsAsync(ids, TagInfo.Favourite, null); ShowToast($"Added {ids.Count:N0} to Favourites."); }
+        await (items.All(i => i.IsFavourite) ? ApplyTagsAsync(ids, null, TagInfo.Favourite) : ApplyTagsAsync(ids, TagInfo.Favourite, null));
     }
 
     private async void History_Click(object sender, RoutedEventArgs e) => await HistoryAsync();
@@ -2556,6 +2602,11 @@ public sealed partial class LibraryPage : Page
             menu.Items.Add(new MenuFlyoutSeparator());
         }
         Item("Add to tray", "\uE710", () => Collect(items));
+        if (!many && OtherTakes(tile) is { Count: > 0 } others)
+        {
+            Item(tile.Open || tile.Loose ? "Close the stack" : $"Show all {others.Count + 1:N0} takes", "\uE81E", () => _ = ToggleStackAsync(tile));
+            Item(others.Count == 1 ? "Keep this, bin the other" : $"Keep this, bin the other {others.Count:N0}", "\uE73E", () => _ = KeepOnlyAsync(tile));
+        }
         if (items.Count == 2 && items.All(i => i.Kind is "image" or "video"))
             Item("Compare", "\uE8A9", () => _ = CompareAsync(items));
         Item(many ? $"Copy {items.Count:N0} files" : "Copy file", "", () => _ = CopyItemsAsync(items, false), "Ctrl+C");
@@ -2573,7 +2624,7 @@ public sealed partial class LibraryPage : Page
                 var s = new MenuFlyoutItem { Text = p.Name };
                 s.Click += async (_, _) =>
                 {
-                    try { await Api.AddToProjectAsync(pid, ids); ShowToast($"Added to “{p.Name}”."); await RefreshFacetsAsync(); }
+                    try { await Api.AddToProjectAsync(pid, ids); await RefreshFacetsAsync(); }
                     catch (Exception ex) { ShowToast(ex.Message); }
                 };
                 sub.Items.Add(s);
@@ -2888,7 +2939,7 @@ public sealed partial class LibraryPage : Page
     private async void AddToSpace_Click(object sender, RoutedEventArgs e)
     {
         if (SpacePick.SelectedItem is not ComboBoxItem { Tag: int pid }) { ShowToast("Choose a space first."); return; }
-        try { await Api.AddToProjectAsync(pid, _sel); ShowToast($"Added {_sel.Count:N0} to the space."); ClearSelection(); await RefreshFacetsAsync(); }
+        try { await Api.AddToProjectAsync(pid, _sel); ClearSelection(); await RefreshFacetsAsync(); }
         catch (Exception ex) { ShowToast(ex.Message); }
     }
 
@@ -2896,7 +2947,7 @@ public sealed partial class LibraryPage : Page
     {
         var name = await PromptAsync("New space", "Name this space");
         if (name is null) return;
-        try { await Api.CreateProjectAsync(name, _sel); ShowToast($"Made “{name}”."); ClearSelection(); await RefreshFacetsAsync(); }
+        try { await Api.CreateProjectAsync(name, _sel); ClearSelection(); await RefreshFacetsAsync(); }
         catch (Exception ex) { ShowToast(ex.Message); }
     }
 
@@ -2911,9 +2962,9 @@ public sealed partial class LibraryPage : Page
     {
         try
         {
-            // The dialog needs to know what each file is, which only loaded tiles tell it.
+            // The dialog needs to know what each file is: tiles say so, and the engine for what is selected further down or in a stack.
             var items = SelectedItems();
-            if (items.Count < _sel.Count) { ShowToast($"{_sel.Count - items.Count:N0} of the selected files are not loaded yet. Scroll down to load them, then export."); return; }
+            foreach (var chunk in _sel.Except(items.Select(i => i.Id)).ToList().Chunk(500)) items.AddRange((await Api.ResolveAsync(chunk)).Files);
             var queued = await ExportDialog.ShowAsync(XamlRoot, items);
             if (queued > 0) ClearSelection();
         }
@@ -2930,7 +2981,6 @@ public sealed partial class LibraryPage : Page
         try
         {
             await Api.FileActionAsync(action, _sel, dest);
-            ShowToast(action == "copy" ? "Copied." : "Moved.");
             ClearSelection();
             if (action == "move") await ReloadAsync();
         }
@@ -2941,22 +2991,18 @@ public sealed partial class LibraryPage : Page
 
     private Task DeleteSelectedAsync() => DeleteIdsAsync(_sel.ToList());
 
-    private async Task DeleteIdsAsync(List<int> ids)
+    private async Task DeleteIdsAsync(List<int> ids, string? title = null, string? body = null, string verb = "Delete", bool ask = true)
     {
         if (ids.Count == 0) return;
         var targets = ids.ToHashSet();
-        if (!await AskAsync($"Delete {ids.Count:N0} item{(ids.Count == 1 ? "" : "s")}?", SequenceInfo.DeleteWarning(_tiles.Where(t => targets.Contains(t.Item.Id)).Select(t => t.Item)), "Delete")) return;
+        var here = _tiles.Where(t => targets.Contains(t.Item.Id)).ToList();
+        // A closed stack goes one take at a time: say so, or it looks as if all of them went.
+        var stays = here.Any(t => t.IsStack && !t.Open && t.Item.Takes!.Any(i => !targets.Contains(i))) ? " The other takes in a stack stay." : "";
+        if (ask && !await AskAsync(title ?? $"Delete {ids.Count:N0} item{(ids.Count == 1 ? "" : "s")}?", body ?? SequenceInfo.DeleteWarning(here.Select(t => t.Item)) + stays, verb)) return;
         try
         {
-            var went = new Reconciled { Since = -1 };
-            foreach (var chunk in ids.Chunk(500))
-            {
-                var r = await Api.DeleteFilesAsync(chunk);
-                if (went.Since < 0) went.Since = r.Since;
-                went.Epoch = r.Epoch; went.Ids.AddRange(r.Ids);
-            }
+            var went = await Api.DeleteFilesAsync(ids);
             ClearSelection();
-            ShowToast("Moved to the Recycle Bin.");
             await TakeAsync(went);
         }
         catch (Exception ex) { ShowToast(ex.Message); }

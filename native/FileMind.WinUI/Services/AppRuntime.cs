@@ -26,6 +26,7 @@ public sealed class AppRuntime
     {
         Settings = AppSettings.Load(Paths);
         FileQuery.DefaultMediaOnly = Settings.OnlyPicturesVideos;
+        FileQuery.Stacks = Settings.StackTakes;
         // Asked before the engine starts, because the engine makes an empty library of its own.
         if (Settings.Welcome.Length == 0)
         {
@@ -77,6 +78,9 @@ public sealed class AppRuntime
         catch (Exception) { _early = null; }
     }
 
+    /// <summary>Something was done to files that can be taken back.</summary>
+    public event Action? Undoable;
+
     public Task? TakeEarlyEngine() { var t = _early; _early = null; return t; }
 
     public async Task StartEngineAsync(EngineLaunch launch, CancellationToken ct)
@@ -84,6 +88,7 @@ public sealed class AppRuntime
         await Host.StartAsync(launch, Paths, TimeSpan.FromMinutes(3), ct);
         Api?.Dispose();
         Api = new ApiClient(Host.BaseUri, Host.Token);
+        Api.Undoable += () => Undoable?.Invoke();
         _ = Api.SetIndexSpeedAsync(Settings.IndexSpeed);
         _ = Api.SetMinSideAsync(Settings.MinSide, Settings.MinSideMode);
     }

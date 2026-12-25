@@ -39,6 +39,9 @@ public static class FrameWatch
         _label = what;
     }
 
+    /// <summary>A line in the same log, while frames are being watched.</summary>
+    public static void Note(string what) { if (On) App.Log("fps", null, what); }
+
     private static void OnFrame(object? sender, object e)
     {
         var now = _clock.Elapsed.TotalMilliseconds;

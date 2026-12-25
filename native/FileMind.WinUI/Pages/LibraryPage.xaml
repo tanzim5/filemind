@@ -6,7 +6,7 @@
     <local:TileLayout x:Key="TileLayoutInstance"/>
 
     <DataTemplate x:Key="TileTemplate" x:DataType="local:TileVm">
-      <Grid CornerRadius="6" Background="{x:Bind Placeholder}" CanDrag="True" Tag="{x:Bind}"
+      <Grid CornerRadius="6" Background="{x:Bind Placeholder, Mode=OneWay}" CanDrag="True" Tag="{x:Bind}"
             DragStarting="Tile_DragStarting" Tapped="Tile_Tapped" RightTapped="Tile_RightTapped"
             PointerMoved="Tile_Moved" PointerEntered="Tile_PointerEntered" PointerExited="Tile_PointerExited">
         <Image Source="{x:Bind Thumb, Mode=OneWay}" Opacity="{x:Bind ThumbOpacity, Mode=OneWay}" Stretch="UniformToFill" Visibility="{x:Bind ThumbVisible}">
@@ -28,9 +28,22 @@
                    Visibility="{x:Bind NameVisible, Mode=OneWay}"/>
         <Border Width="11" Height="11" CornerRadius="6" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,10,13" BorderBrush="#CCFFFFFF" BorderThickness="1.5"
                 Background="{x:Bind LabelBrush, Mode=OneWay}" Visibility="{x:Bind LabelVisible, Mode=OneWay}" IsHitTestVisible="False"/>
+        <Border x:Name="MarkBadge" x:Load="{x:Bind HasMark, Mode=OneWay}" Width="18" Height="18" CornerRadius="5" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,28,9"
+                Background="{x:Bind MarkBrush, Mode=OneWay}" AutomationProperties.Name="{x:Bind MarkName, Mode=OneWay}" IsHitTestVisible="False">
+          <local:LineIcon Kind="{x:Bind MarkKind, Mode=OneWay}" Size="11" Foreground="White"/>
+        </Border>
         <Border Visibility="{x:Bind BadgeVisible}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,10,0"
                 Background="#99000000" CornerRadius="4" Padding="8,2">
           <TextBlock Text="{x:Bind Badge}" FontSize="11" Foreground="White"/>
+        </Border>
+        <Border x:Name="TogetherLine" x:Load="{x:Bind Together, Mode=OneWay}" Height="3" VerticalAlignment="Bottom" Background="{StaticResource AccentBrush}" IsHitTestVisible="False"/>
+        <Border x:Name="StackBadge" x:Load="{x:Bind StackShown, Mode=OneWay}" Tapped="Stack_Tapped" HorizontalAlignment="Right" VerticalAlignment="Top"
+                Margin="{x:Bind StackMargin}" Background="{x:Bind StackBrush, Mode=OneWay}" CornerRadius="4" Padding="7,3"
+                AutomationProperties.Name="{x:Bind StackName, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind StackName, Mode=OneWay}">
+          <StackPanel Orientation="Horizontal" Spacing="5">
+            <local:LineIcon Kind="stack" Size="12" Foreground="White"/>
+            <TextBlock Text="{x:Bind StackText, Mode=OneWay}" FontSize="12" Foreground="White"/>
+          </StackPanel>
         </Border>
         <Border Width="26" Height="26" CornerRadius="5" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10,10,0,0"
                 Background="#88000000" BorderBrush="#CCFFFFFF" BorderThickness="1.5"

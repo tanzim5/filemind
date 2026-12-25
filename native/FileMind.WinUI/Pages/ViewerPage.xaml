@@ -34,6 +34,12 @@
                 </Button>
               </Grid>
 
+              <!-- Kept or rejected (P and X) -->
+              <Border x:Name="MarkPill" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14,12,0,0" Padding="10,6" CornerRadius="6"
+                      Background="{StaticResource MenuBrush}" BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1" IsHitTestVisible="False">
+                <StackPanel Orientation="Horizontal" Spacing="7"><local:LineIcon x:Name="MarkIcon" Kind="check" Size="13"/><TextBlock x:Name="MarkText" FontSize="12.5"/></StackPanel>
+              </Border>
+
               <!-- A short message (copied, couldn't copy) -->
               <Border x:Name="ToastBox" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,12,0,0" Padding="14,7" CornerRadius="8"
                       Background="{StaticResource ToolbarGlassBrush}" BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1">
@@ -106,6 +112,9 @@
                       Background="{StaticResource ToolbarGlassBrush}" BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1">
                 <Border.Shadow><ThemeShadow/></Border.Shadow>
                 <StackPanel Orientation="Horizontal" Spacing="2">
+                  <Button Style="{StaticResource BarButton}" Click="Keep_Click" ToolTipService.ToolTip="Keep, and show the next (P)" AutomationProperties.Name="Keep"><local:LineIcon x:Name="KeepIcon" Kind="check" Size="15"/></Button>
+                  <Button Style="{StaticResource BarButton}" Click="Reject_Click" ToolTipService.ToolTip="Reject, and show the next (X). It is only marked." AutomationProperties.Name="Reject"><local:LineIcon x:Name="RejectIcon" Kind="close" Size="14"/></Button>
+                  <Border Width="1" Margin="4,6" Background="{StaticResource DividerBrush}"/>
                   <Button x:Name="TextBtn" Style="{StaticResource BarButton}" Click="TextLayer_Click" ToolTipService.ToolTip="Read the text in this picture" AutomationProperties.Name="Read text"><local:LineIcon Kind="text" Size="15"/></Button>
                   <Button x:Name="CopyFrameBtn" Style="{StaticResource BarButton}" Click="CopyFrame_Click" ToolTipService.ToolTip="Copy frame" AutomationProperties.Name="Copy frame"><local:LineIcon Kind="copy" Size="15"/></Button>
                   <Button x:Name="SaveFrameBtn" Style="{StaticResource BarButton}" Click="SaveFrame_Click" ToolTipService.ToolTip="Save frame as a picture" AutomationProperties.Name="Save frame"><local:LineIcon Kind="download" Size="15"/></Button>

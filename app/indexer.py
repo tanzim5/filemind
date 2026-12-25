@@ -73,8 +73,9 @@ def _present_ids(c) -> list[int]:
     """The ids that carry an embedding, read from the partial index so the embeddings stay on disk."""
     sql = "SELECT id FROM files WHERE status='done' AND vec IS NOT NULL"
     try:
-        return [r[0] for r in c.execute("SELECT id FROM files INDEXED BY idx_files_vec_present"
-                                        " WHERE status='done' AND vec IS NOT NULL")]
+        # As one row: thousands of them would each wait their turn behind the model that is loading at start-up.
+        return json.loads(c.execute("SELECT json_group_array(id) FROM files INDEXED BY idx_files_vec_present"
+                                    " WHERE status='done' AND vec IS NOT NULL").fetchone()[0])
     except Exception:
         return [r[0] for r in c.execute(sql)]
 
@@ -304,8 +305,9 @@ _FILE_LINKS = ("project_files", "proposed_names", "file_tags", "file_labels", "m
 removal_epoch = 0
 
 
-def drop_files(c, where: str, args: tuple = ()) -> int:
-    """Remove indexed metadata and derived previews only, never the source paths."""
+def drop_files(c, where: str, args: tuple = (), previews: list | None = None) -> int:
+    """Remove indexed metadata and derived previews only, never the source paths.
+    previews: a list to put the preview files in instead of deleting them, for a removal that can still be undone."""
     global removal_epoch
     rows = c.execute(f"SELECT id, thumb, seq_json, fps FROM files WHERE {where}", args).fetchall()
     if not rows:
@@ -332,12 +334,19 @@ def drop_files(c, where: str, args: tuple = ()) -> int:
             prefix = path.name.removeprefix("mov-").split("_", 1)[0]
             if prefix.isdecimal() and int(prefix) in ids:
                 cached.add(path)
-    for path in cached:
+    if previews is not None:
+        previews += cached
+    else:
+        delete_previews(cached)
+    return len(rows)
+
+
+def delete_previews(paths) -> None:
+    for path in paths:
         try:
             path.unlink(missing_ok=True)
         except OSError:
             pass  # A preview may still be in use by the viewer.
-    return len(rows)
 
 
 def _rows_at(c, root_id: int, paths) -> list:
@@ -653,6 +662,7 @@ def _run(root_id: int, root: str):
             state["message"] = "Done."
         c.commit()
         invalidate()
+        _stack()
         from . import db as _db
         _db.checkpoint()          # fold the write-ahead log back in now that the writing has stopped
         if state["phase"] != "error":
@@ -664,10 +674,24 @@ def _run(root_id: int, root: str):
         state["running"] = False
         state["current"] = ""
         if state["phase"] != "error":
-            threading.Thread(target=media_meta.backfill, daemon=True).start()
+            threading.Thread(target=_afterwards, daemon=True).start()
         memory.trim_soon()
         if _queue and not state["stop"]:
             start(*_queue.pop(0))
+
+
+def _stack(wait=None) -> None:
+    """New takes join their stack before the page is told that indexing is over, so they don't show loose first."""
+    from . import stacks
+    try:
+        stacks.refresh(wait)
+    except Exception:
+        traceback.print_exc()
+
+
+def _afterwards() -> None:
+    media_meta.backfill()
+    _stack(lambda: time.sleep(0.05))
 
 
 looks_epoch = 0             # goes up when colours are filled in later, so what was made from them is made again
