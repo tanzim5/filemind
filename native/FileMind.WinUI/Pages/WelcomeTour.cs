@@ -119,6 +119,7 @@ internal sealed class WelcomeTour : Grid
             t.Start();
             return;
         }
+        if (part is { } fraction) text = $"{text}  {Math.Clamp(fraction, 0, 1):P0}";
         if (_statusText.Text != text) _statusText.Text = text;
         _statusBar.IsIndeterminate = part is null;
         if (part is { } p) _statusBar.Value = Math.Clamp(p, 0, 1);
@@ -165,7 +166,7 @@ internal sealed class WelcomeTour : Grid
             dot.Width = i == step ? 22 : 8;
             Paint(dot, i == step ? 0xF2FFFFFF : 0x55FFFFFF, 0xCCFFFFFF);
         }
-        _skip.Content = step < Last ? "Skip" : _again ? "Close" : "Not now";
+        _skip.Content = step < Last ? "Skip to folders" : _again ? "Close" : "Not now";
         if (_main is { } go) go.Loaded += (_, _) => go.Focus(FocusState.Programmatic);
     }
 
@@ -327,7 +328,7 @@ internal sealed class WelcomeTour : Grid
         var middle = new StackPanel { Spacing = 14, Width = 470, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         middle.Children.Add(Enter(Hero.Mark(118)));
         var title = Title("Welcome to File Mind", 46); title.TextAlignment = TextAlignment.Center;
-        var body = Body("Every picture, video, sound and document on this PC, found by describing it."); body.TextAlignment = TextAlignment.Center;
+        var body = Body("Describe a file to find it. You choose the folders, and your files stay on this PC."); body.TextAlignment = TextAlignment.Center;
         body.Margin = new Thickness(36, 0, 36, 0);
         middle.Children.Add(Enter(title)); middle.Children.Add(Enter(body));
         var go = Main("Get started", () => Show(1)); go.HorizontalAlignment = HorizontalAlignment.Center; go.Margin = new Thickness(0, 16, 0, 0);
@@ -500,7 +501,7 @@ internal sealed class WelcomeTour : Grid
             };
             picks.Add(b); effects.Children.Add(b);
         }
-        return Split("Make it yours", "Pick a look and how the pointer lights things up. Both can be changed any time in Settings.", window,
+        return Split("Make it yours", "Choose a theme and preview the pointer effect. You can change both in Settings.", window,
             themes, new StackPanel { Spacing = 9, Children = { new TextBlock { Text = "Pointer", FontSize = 13, Foreground = B(0xC7FFFFFF) }, effects } });
     }
 
@@ -604,14 +605,20 @@ internal sealed class WelcomeTour : Grid
         var g = new Grid();
         var column = new StackPanel { Spacing = 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var title = Title("Where should File Mind look?"); title.TextAlignment = TextAlignment.Center;
-        var body = Body("Choose the folders to read, with everything inside them. It all happens on this PC. Nothing is uploaded."); body.TextAlignment = TextAlignment.Center;
+        var body = Body("Select folders to search, including their subfolders. Your files stay in place. You can add more folders later."); body.TextAlignment = TextAlignment.Center;
         body.MaxWidth = 620;
         column.Children.Add(Enter(title)); column.Children.Add(Enter(body));
         var cards = new Grid { ColumnSpacing = 14, RowSpacing = 14, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 0) };
         column.Children.Add(Enter(cards));
-        var go = Hero.RoundButton("Start", 116);
+        var go = Main("Choose a folder", () => Finish(_folders.Where(f => f.On && !Had(f.Path)).Select(f => f.Path).ToList()));
+        go.HorizontalAlignment = HorizontalAlignment.Center;
         go.Margin = new Thickness(0, 14, 0, 0);
-        void Ready() { var n = _folders.Count(f => f.On && !Had(f.Path)); go.IsEnabled = n > 0; go.Opacity = n > 0 ? 1 : 0.4; }
+        void Ready()
+        {
+            var n = _folders.Count(f => f.On && !Had(f.Path));
+            go.IsEnabled = n > 0;
+            go.Content = n switch { 0 => "Select a folder to continue", 1 => "Index 1 folder", _ => $"Index {n} folders" };
+        }
         void Fill()
         {
             cards.Children.Clear(); cards.ColumnDefinitions.Clear(); cards.RowDefinitions.Clear();
@@ -630,7 +637,7 @@ internal sealed class WelcomeTour : Grid
                     new StackPanel { Margin = new Thickness(16, 16, 12, 12), Spacing = 3, VerticalAlignment = VerticalAlignment.Stretch, Children = {
                         new LineIcon { Kind = f.Icon, Size = 26, Foreground = B(0xF2FFFFFF), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 13) },
                         new TextBlock { Text = f.Name, FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
-                        new TextBlock { Text = had ? "Already in your library" : f.Path, FontSize = 12, Foreground = B(0x99FFFFFF), TextTrimming = TextTrimming.CharacterEllipsis } } },
+                        new TextBlock { Text = had ? "Already in your library" : f.Path, FontSize = 12, Foreground = B(0xCCFFFFFF), TextTrimming = TextTrimming.CharacterEllipsis } } },
                     tick } };
                 var b = Choice(inside, f.On || had, 11, had ? $"{f.Name}, already in your library" : f.Name);
                 b.IsEnabled = !had;
@@ -642,12 +649,12 @@ internal sealed class WelcomeTour : Grid
                 Content = new StackPanel { Spacing = 9, Children = { new LineIcon { Kind = "folderplus", Size = 24, Foreground = B(0xD9FFFFFF), HorizontalAlignment = HorizontalAlignment.Center }, new TextBlock { Text = "Another folder…", FontSize = 13.5, Foreground = B(0xE6FFFFFF) } } } };
             Paint(more, 0x00FFFFFF, 0x1FFFFFFF);
             more.Click += async (_, _) => { if (await PickAsync()) Fill(); };
-            Put(more, _folders.Count);
+            AutomationProperties.SetName(more, "Choose another folder");
+            if (_folders.Count < 9) Put(more, _folders.Count);
             Ready();
         }
         Fill();
-        go.Click += (_, _) => Finish(_folders.Where(f => f.On && !Had(f.Path)).Select(f => f.Path).ToList());
-        _main = go;
+
         column.Children.Add(Enter(go));
         g.Children.Add(column);
         return g;

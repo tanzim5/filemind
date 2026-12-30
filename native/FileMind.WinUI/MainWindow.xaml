@@ -51,7 +51,7 @@
         </Grid.RowDefinitions>
 
         <!-- The four destinations are a stock NavigationView (selection, keyboard and screen-reader behaviour come with it); only its pane is used. -->
-        <NavigationView x:Name="Nav" Loaded="Nav_Loaded" Height="168" Margin="0,0,0,6" PaneDisplayMode="Left" IsPaneOpen="True" OpenPaneLength="248" IsPaneToggleButtonVisible="False"
+        <NavigationView x:Name="Nav" Loaded="Nav_Loaded" Height="168" Margin="0,0,0,2" PaneDisplayMode="Left" IsPaneOpen="True" OpenPaneLength="248" IsPaneToggleButtonVisible="False"
                         IsBackButtonVisible="Collapsed" IsSettingsVisible="False" Background="Transparent" ItemInvoked="Nav_ItemInvoked">
           <NavigationView.Resources>
             <x:Double x:Key="NavigationViewItemOnLeftMinHeight">34</x:Double>
@@ -65,7 +65,7 @@
         </NavigationView>
         <!-- Clipped, so the scrolling filters never paint over the fixed destinations above. -->
         <Grid x:Name="SidebarClip" Grid.Row="1" SizeChanged="SidebarClip_SizeChanged">
-          <ContentControl x:Name="SidebarHost" IsTabStop="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+          <ContentControl x:Name="SidebarHost" Margin="0,4,0,0" IsTabStop="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
           <Border Height="1" VerticalAlignment="Top" Margin="4,0" Background="{StaticResource DividerBrush}" IsHitTestVisible="False"/>
         </Grid>
         <StackPanel Grid.Row="2">

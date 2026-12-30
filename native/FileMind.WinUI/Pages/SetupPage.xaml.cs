@@ -42,7 +42,8 @@ public sealed partial class SetupPage : Page
                 var launch = rt.ResolveLaunch() ?? throw new InvalidOperationException(
                     "The engine folder is missing next to FileMind.exe. Unzip the whole download again and start File Mind from there.");
 
-                ShowBusy("Starting the engine", rt.SourceLabel is null ? "Waking the engine…" : $"Waking the engine ({rt.SourceLabel})…");
+                ShowBusy("Opening File Mind", "Starting local search\u2026");
+                Bar.IsIndeterminate = true;
                 var engine = early ?? Task.Run(() => rt.StartEngineAsync(launch, CancellationToken.None));
                 Progress?.Invoke("Starting the engine", null);
                 await engine;
@@ -81,18 +82,16 @@ public sealed partial class SetupPage : Page
             {
                 "verify" => "Checking the AI engine…",
                 "unpack" => "Unpacking the AI engine…",
-                _ => m.File is { Length: > 0 } ? $"Downloading {m.File}" : "Downloading the AI model…",
+                _ => "Downloading the search model",
             };
             _lastAccel = m.Accel;
-            Headline.Text = "Getting the model ready";
-            var runsOn = m.Accel == "cuda" ? "Runs on your NVIDIA graphics card." :
-                         m.Accel == "cpu" ? $"Runs on the processor ({m.AccelReason})." : "";
-            Detail.Text = $"{runsOn} This download happens once; after it, File Mind works fully offline.".Trim();
-            ShowBusy(Headline.Text, what);
+            ShowBusy("Preparing local search", what);
+            Detail.Text = "This one-time download lets you search offline. Your files stay on this PC.";
             SetBar(m.Done, m.Total);
-            if (m.Total > 0) BusyText.Text = $"{what}\n{Mb(m.Done)} of {Mb(m.Total)}";
-            if (m.Total > 0) Progress?.Invoke($"Getting the AI ready · {Mb(m.Done)} of {Mb(m.Total)}", (double)m.Done / m.Total);
-            else Progress?.Invoke("Getting the AI ready", null);
+            double? fraction = m.Total > 0 ? (double)m.Done / m.Total : null;
+            if (fraction is { } progress)
+                BusyText.Text = $"{what}  {Math.Clamp(progress, 0, 1):P0}\n{Mb(m.Done)} of {Mb(m.Total)}";
+            Progress?.Invoke(what, fraction);
             await Task.Delay(700);
         }
     }
@@ -122,7 +121,6 @@ public sealed partial class SetupPage : Page
         ErrorPanel.Visibility = Visibility.Collapsed;
         BusyPanel.Visibility = Visibility.Visible;
         BusyText.Text = text;
-        Bar.IsIndeterminate = true;
     }
 
     private void SetBar(long done, long total)

@@ -52,10 +52,22 @@ class UtteranceTests(unittest.TestCase):
         speaking, ended = u.probe()
         self.assertTrue(speaking)
         self.assertFalse(ended)
-        u.feed(pcm(0.8, False))
+        u.feed(pcm(1.2, False))
+        self.assertFalse(u.probe()[1])
+        u.feed(pcm(0.4, False))
         speaking, ended = u.probe()
         self.assertFalse(speaking)
         self.assertTrue(ended)
+
+    def test_long_pause_survives_follow_up(self):
+        u = voice_stream.Utterance(lambda a: "cars", energy_vad)
+        u.pause_seconds = 3
+        u = u.next()
+        u.feed(pcm(1, True)); u.probe()
+        u.feed(pcm(2.5, False))
+        self.assertFalse(u.probe()[1])
+        u.feed(pcm(0.6, False))
+        self.assertTrue(u.probe()[1])
 
     def test_silence_alone_gives_up_with_nothing(self):
         u = voice_stream.Utterance(lambda a: "should not be read", energy_vad)
@@ -116,6 +128,8 @@ class ListeningTests(unittest.TestCase):
         u.feed(pcm(0.8, False))
         self.assertFalse(u.probe()[1])
         u.read_ahead()
+        self.assertFalse(u.probe()[1])
+        u.feed(pcm(0.8, False))
         self.assertFalse(u.probe()[1])
         u.feed(pcm(0.7, False))
         self.assertTrue(u.probe()[1])
@@ -201,7 +215,7 @@ class SessionFlowTests(unittest.IsolatedAsyncioTestCase):
 
         ws = FakeSocket([{"type": "websocket.receive", "text": json.dumps({"type": "start", "now": 1795000000, "utc_offset_min": 0, "day_first": True})},
                          {"type": "websocket.receive", "bytes": pcm(1.2, True)}, 0.5,
-                         {"type": "websocket.receive", "bytes": pcm(1.0, False)}])
+                         {"type": "websocket.receive", "bytes": pcm(1.7, False)}])
         await voice_stream.run(ws, lambda text, ctx: understand(text, **ctx), make_recogniser=Fake, vad_fn=energy_vad)
         kinds = [m["type"] for m in ws.sent]
         self.assertIn("speech", kinds)
@@ -263,7 +277,7 @@ class SessionFlowTests(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     def spoken(n):
         voice = (np.sin(np.arange(SR) / 20.0) * (8000 + 4000 * n)).astype("<i2").tobytes()
-        return [{"bytes": voice}, 0.25, {"bytes": pcm(1.0, False)}, 0.4]
+        return [{"bytes": voice}, 0.25, {"bytes": pcm(1.7, False)}, 0.4]
 
     async def test_a_pause_is_only_a_pause(self):
         finals = await self.thoughts(["a red car", "it was last week"], [*self.spoken(0), *self.spoken(1), {"bytes": pcm(3.0, False)}], keep=True)
@@ -293,7 +307,7 @@ class SessionFlowTests(unittest.IsolatedAsyncioTestCase):
             def partial(self, audio): return "red cars"
             def final(self, audio): return "red cars"
 
-        sent = await self.session([{"bytes": pcm(1.0, True)}, 0.2, {"bytes": pcm(0.3, False)}, 0.3, {"bytes": pcm(0.6, False)}], Fast,
+        sent = await self.session([{"bytes": pcm(1.0, True)}, 0.2, {"bytes": pcm(0.3, False)}, 0.3, {"bytes": pcm(1.4, False)}], Fast,
                                   prepare_fn=lambda text, ctx: (got.append(text), ready.set()))
         self.assertTrue(ready.wait(1))
         self.assertEqual((got, sent[-1]["type"]), (["red cars"], "final"))

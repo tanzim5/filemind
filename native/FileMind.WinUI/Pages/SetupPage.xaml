@@ -2,14 +2,14 @@
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <Grid x:Name="Stage">
-    <StackPanel x:Name="Centre" Spacing="14" HorizontalAlignment="Center" VerticalAlignment="Center" Width="520">
-      <TextBlock x:Name="Headline" Style="{StaticResource TitleText}" FontSize="36" HorizontalAlignment="Center" TextAlignment="Center" Text="Starting File Mind"/>
+    <StackPanel x:Name="Centre" Spacing="14" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520" Padding="24,0">
+      <TextBlock x:Name="Headline" FontFamily="Segoe UI Variable Display, Segoe UI" FontWeight="SemiBold" FontSize="30" TextWrapping="Wrap" HorizontalAlignment="Center" TextAlignment="Center" Text="Starting File Mind"/>
       <TextBlock x:Name="Detail" Style="{StaticResource SecondaryText}" FontSize="14" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
 
       <!-- Progress: one quiet thin line and what is happening -->
       <StackPanel x:Name="BusyPanel" Spacing="12" Visibility="Collapsed" Margin="0,8,0,0">
-        <ProgressBar x:Name="Bar" IsIndeterminate="True" Minimum="0" Maximum="1" Width="260" Height="3" CornerRadius="2"/>
-        <TextBlock x:Name="BusyText" Style="{StaticResource SecondaryText}" FontSize="13" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
+        <ProgressBar x:Name="Bar" IsIndeterminate="True" Minimum="0" Maximum="1" MaxWidth="360" Height="5" CornerRadius="2"/>
+        <TextBlock x:Name="BusyText" FontSize="14" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
       </StackPanel>
 
       <!-- Something went wrong -->

@@ -44,6 +44,12 @@ public sealed class AppSettings
     /// <summary>Opens Quick Search already listening: say "find me files from last week" and it searches.</summary>
     public string VoiceHotkey { get; set; } = "Ctrl+Alt+Space";
     /// <summary>"tinyasr" (local) or "windows" (Windows speech: no download, but Windows may send the audio to Microsoft).</summary>
+    private int _voicePauseMs = 1500;
+    public int VoicePauseMs
+    {
+        get => _voicePauseMs;
+        set => _voicePauseMs = value is 800 or 1500 or 2000 or 3000 or 5000 ? value : 1500;
+    }
     public string VoiceEngine { get; set; } = "tinyasr";
     public string TinyLanguage { get; set; } = "en";
     public bool BatterySaver { get; set; } = true;

@@ -22,8 +22,8 @@ LISTEN_EVERY = 0.04            # seconds between looks at the incoming sound
 MIN_NEW_AUDIO = 0.12           # seconds of new sound before another reading is worth it
 MIN_SPEECH = 0.3               # seconds of voice before the first reading: shorter than this it only guesses
 PAUSE = 0.2                    # seconds of quiet after which the final reading starts, in case this was the end
-END_SILENCE = 0.7              # seconds of quiet after speech that end the utterance
-END_SILENCE_OPEN = 1.4         # the same when the words so far cannot be the end ("photos of the ...")
+END_SILENCE = 1.5              # seconds of quiet after speech that end the utterance
+OPEN_GRACE = 0.7         # the same when the words so far cannot be the end ("photos of the ...")
 NO_SPEECH_GIVE_UP = 6.0        # seconds without any speech before giving up
 LOUD = 0.012                   # RMS that is certainly a voice, whatever the detector says
 MAX_SECONDS = 15.0             # one question is never longer
@@ -58,6 +58,7 @@ class Utterance:
         self._data = np.zeros(BUFFER_CAP, np.float32)      # filled in place: a growing sentence is never copied
         self._n = 0
         self._probed = 0
+        self.pause_seconds = END_SILENCE
         self.heard = False
         self.speech_now = False
         self.first_speech = 0
@@ -116,7 +117,7 @@ class Utterance:
     def patience(self) -> float:
         """How long a pause may be before it is the end: longer when the words so far cannot be a whole question."""
         words = self._early[1].split() if self._read_ahead() else self._prev
-        return END_SILENCE_OPEN if words and words[-1].lower().strip(".,!?\u2026") in OPEN_ENDS else END_SILENCE
+        return self.pause_seconds + OPEN_GRACE if words and words[-1].lower().strip(".,!?\u2026") in OPEN_ENDS else self.pause_seconds
 
     patience_to_start = NO_SPEECH_GIVE_UP
 
@@ -129,6 +130,7 @@ class Utterance:
         rest = self.buf[min(self.last_speech + SR // 10, self._n):]
         after._data[: len(rest)] = rest
         after._n = len(rest)
+        after.pause_seconds = self.pause_seconds
         after.patience_to_start = THINKING
         return after
 
@@ -261,8 +263,12 @@ async def run(ws, understand_fn, make_recogniser=tiny_asr.Recogniser, vad_fn=spe
                         data = json.loads(msg["text"])
                     except ValueError:
                         continue
+                    if not isinstance(data, dict):
+                        continue
                     kind = data.get("type")
                     if kind == "start":
+                        if data.get("pause_ms") in (800, 1500, 2000, 3000, 5000):
+                            utt.pause_seconds = data["pause_ms"] / 1000
                         ctx.update({k: data[k] for k in ("now", "utc_offset_min", "day_first", "keep", "lang") if k in data})
                         if data.get("lang"):
                             rec.language = data["lang"]
