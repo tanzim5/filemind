@@ -40,6 +40,15 @@ internal static class TinyPictures
 
     /// <summary>The engine makes the file longer as files are added. It is opened and read through once in the background, so that a
     /// tile never waits for the disk, however busy that is; until then tiles show their main colour. At most every two seconds.</summary>
+    public static void Warm()
+    {
+        _view?.Dispose();
+        _view = null;
+        _length = 0;
+        _lookedAt = -60_000;
+        LookAgain();
+    }
+
     private static async void LookAgain()
     {
         if (_reading || TileVm.DiskThumbs is not { } folder || Environment.TickCount64 - _lookedAt < 2000) return;
@@ -49,12 +58,13 @@ internal static class TinyPictures
         {
             var (had, path) = (_length, Path.Combine(Path.GetDirectoryName(folder.TrimEnd('\\', '/')) ?? "", "tiny.bin"));
             var (view, length) = await Task.Run(() => Read(path, had));
+            if (folder != TileVm.DiskThumbs) { view?.Dispose(); return; }
             if (view is null) return;
             _view?.Dispose();
             (_view, _length) = (view, length);
         }
         catch (Exception ex) { App.Log("tiny", ex, ex.Message); }
-        finally { _reading = false; }
+        finally { _reading = false; if (folder != TileVm.DiskThumbs) LookAgain(); }
     }
 
     private static (MemoryMappedViewAccessor?, long) Read(string path, long had)

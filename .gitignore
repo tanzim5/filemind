@@ -15,3 +15,6 @@ tests/tmp*/
 
 # Local development notes may contain workstation paths.
 /HANDOFF.md
+
+/native/FileMind.WinUI/TinyASR/*.dll
+/native/FileMind.WinUI/TinyASR/*.gz*

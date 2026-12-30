@@ -14,6 +14,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        if (DriveCatalogue.Drive is { } disk) Title = $"File Mind | {disk} drive catalogue";
         _light = new Pages.PointerLight(Shell, ChromeGuides);
         Shell.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(TrackPointer), true);
         Shell.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, _) => { _edges.Clear(); _light.Hide(); _guides?.Pause(); }), true);
@@ -42,6 +43,7 @@ public sealed partial class MainWindow : Window
         AddShortcuts();
         AppWindow.Changed += (_, change) => { if (change.DidVisibilityChange || change.DidPresenterChange || change.DidSizeChange) SyncRest(); };
         VisibilityChanged += (_, _) => SyncRest();
+        Windows.System.Power.PowerManager.PowerSupplyStatusChanged += PowerChanged;
         _rest.Tick += (_, _) => { _rest.Stop(); if (Resting) GiveBackMemory(); };
         AppRuntime.Current.Host.Died += () => DispatcherQueue.TryEnqueue(async () => await WatchEngineAsync());
         ApplyGlass();
@@ -55,7 +57,11 @@ public sealed partial class MainWindow : Window
             if (pp.IsXButton1Pressed) { e.Handled = true; _ = GoBackAnyAsync(); }
             else if (pp.IsXButton2Pressed) { e.Handled = true; _ = GoForwardAnyAsync(); }
         }), true);
-        Root.SizeChanged += (_, _) => QueueTitleRegions();
+        Root.SizeChanged += (_, e) =>
+        {
+            SettingsPanel.Width = FileMind.Core.PanelLayout.Width(e.NewSize.Width);
+            QueueTitleRegions();
+        };
         Pages.Anim.HookPress(Root);
         SmoothClock.Follow(Root);
         SmoothClock.Stir();                               // the start is one long animation
@@ -78,12 +84,13 @@ public sealed partial class MainWindow : Window
         {
             SavePlacement();
             // Keep running in the notification area so Ctrl+Alt+Space still works; the tray menu quits for real.
-            if (!App.Quitting && AppRuntime.Current.Settings.KeepRunning && App.Launcher is not null)
+            if (DriveCatalogue.Drive == null && !App.Quitting && AppRuntime.Current.Settings.KeepRunning && App.Launcher is not null)
             {
                 e.Handled = true;
                 AppWindow.Hide();
                 return;
             }
+            Windows.System.Power.PowerManager.PowerSupplyStatusChanged -= PowerChanged;
             App.Quit();
         };
         BootClock.Mark("window");
@@ -98,11 +105,27 @@ public sealed partial class MainWindow : Window
     public bool Resting { get; private set; }
     private readonly DispatcherTimer _rest = new() { Interval = TimeSpan.FromMinutes(5) };
 
+    private void PowerChanged(object? sender, object args) => DispatcherQueue.TryEnqueue(AdjustPower);
+
+    internal async void AdjustPower()
+    {
+        var rt = AppRuntime.Current;
+        if (rt.Api is not { } api) return;
+        try
+        {
+            var battery = rt.Settings.BatterySaver && Windows.System.Power.PowerManager.PowerSupplyStatus ==
+                Windows.System.Power.PowerSupplyStatus.NotPresent;
+            await api.SetIndexSpeedAsync(battery || Resting ? "quiet" : rt.Settings.IndexSpeed);
+        }
+        catch (Exception ex) { App.Log("power", ex, null); }
+    }
+
     private void SyncRest()
     {
         var away = !AppWindow.IsVisible || AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
         if (away == Resting) return;
         Resting = away;
+        AdjustPower();
         _rest.Stop();
         if (away) _rest.Start();
         else Pages.LibraryPage.Current?.Wake();
@@ -113,11 +136,11 @@ public sealed partial class MainWindow : Window
     private static void GiveBackMemory()
     {
         Pages.TileVm.DropCache();
-        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-        try { K32EmptyWorkingSet(System.Diagnostics.Process.GetCurrentProcess().Handle); } catch (Exception) { }
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false);
+
     }
 
-    [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern bool K32EmptyWorkingSet(IntPtr process);
+
 
     // ---- Top bar: back/forward, the page title and the page's own buttons. The 48 px strip drags the window, except the buttons ----
     private bool _regionsQueued;
@@ -1351,17 +1374,31 @@ public sealed partial class MainWindow : Window
     /// <summary>Opens Settings, at one of its sections if one is named.</summary>
     internal void OpenSettings(string? section = null)
     {
-        SettingsFrame.Navigate(typeof(Pages.SettingsPage), section);
+        _settingsReturn = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(Root.XamlRoot) as Control;
+        SettingsFrame.Navigate(typeof(Pages.SettingsPage), section, new Microsoft.UI.Xaml.Media.Animation.SuppressNavigationTransitionInfo());
+        SettingsFrame.BackStack.Clear();
         SettingsScrim.Visibility = Visibility.Visible;
         SettingsRail.IsChecked = true;
+        ContentFrame.IsEnabled = false;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (SettingsScrim.Visibility == Visibility.Visible &&
+                Microsoft.UI.Xaml.Input.FocusManager.FindFirstFocusableElement(SettingsPanel) is Control first)
+                first.Focus(FocusState.Keyboard);
+        });
         SyncNav();
     }
+
+    private Control? _settingsReturn;
 
     private void CloseSettings()
     {
         SettingsRail.IsChecked = false;
         SettingsScrim.Visibility = Visibility.Collapsed;
         SettingsFrame.Content = null;
+        ContentFrame.IsEnabled = true;
+        if (_settingsReturn is { IsLoaded: true } prior) prior.Focus(FocusState.Keyboard);
+        _settingsReturn = null;
         SyncNav();
     }
 }

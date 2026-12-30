@@ -16,7 +16,7 @@ public sealed class FileQuery
 
     /// <summary>True on the plain All page (no type, folder, tag, space or other scope), where only pictures and videos are shown.</summary>
     public bool MediaOnlyActive => DefaultMediaOnly && Kind == "all" && Root is null && DirectoryPath is null && Project is null && !Unassigned && Color is null
-        && Near is null && Source is null && Discover is null && Pattern is null && Tag is null && Label is null;
+        && Near is null && Source is null && Discover is null && Extension is null && Pattern is null && Tag is null && Label is null;
     public string? DirectoryPath { get; set; }
     public int? Root { get; set; }
     public int? Project { get; set; }
@@ -25,6 +25,7 @@ public sealed class FileQuery
     public string? Near { get; set; }
     public string? Source { get; set; }
     public string? Discover { get; set; }
+    public string? Extension { get; set; }
     public string? Pattern { get; set; }
     public string? Tag { get; set; }
     /// <summary>Colour labels to show, comma separated ("red,blue").</summary>
@@ -127,6 +128,11 @@ public sealed class FileQuery
 
     public void ClearSoft() { Soft = null; SoftChips = []; }
 
+    public string? InvalidRange => After >= Before ? "Choose an end date on or after the start date."
+        : MinSize > MaxSize ? "Maximum size must be at least the minimum size."
+        : MinDuration > MaxDuration ? "Maximum duration must be at least the minimum duration."
+        : null;
+
     public bool HasDetailFilters => DetailFilters().Count > 0;
 
     /// <summary>The detail filters under the engine's own names; shared by browsing and searching.</summary>
@@ -149,7 +155,7 @@ public sealed class FileQuery
 
     /// <summary>True when something other than the plain sort narrows the library.</summary>
     public bool IsNarrowed => Kind != "all" || Root is not null || DirectoryPath is not null || Project is not null || Unassigned
-        || Color is not null || Near is not null || Source is not null || Discover is not null || Pattern is not null || Tag is not null || Label is not null || HasDetailFilters;
+        || Color is not null || Near is not null || Source is not null || Discover is not null || Extension is not null || Pattern is not null || Tag is not null || Label is not null || HasDetailFilters;
 
     /// <summary>Every word has to appear somewhere in the file's path. Used by quick search for an answer
     /// that needs no model, so results are on screen while the meaning search is still running.</summary>
@@ -169,6 +175,7 @@ public sealed class FileQuery
         if (Stacked) Add("stacks", "true");
         Add("directory", DirectoryPath); Add("root", Root); Add("project", Project);
         if (Unassigned) Add("unassigned", "true");
+        Add("extension", Extension);
         Add("color", Color); Add("near", Near); Add("source", Source); Add("discover", Discover); Add("pattern", Pattern); Add("tag", Tag); Add("label", Label);
         Add("name", NameContains);
         foreach (var (k, v) in DetailFilters()) Add(k, v);
@@ -183,6 +190,7 @@ public sealed class FileQuery
         if (Kind != "all") body["kinds"] = new[] { Kind };
         body["contextual"] = true;
         if (Stacked) body["stacks"] = true;
+        if (Extension is not null) body["extension"] = Extension;
         if (Pattern is not null) body["pattern"] = Pattern;
         if (DirectoryPath is not null) body["directory"] = DirectoryPath;
         if (Root is not null) body["root"] = Root;

@@ -25,6 +25,11 @@ public sealed class AppRuntime
     private AppRuntime()
     {
         Settings = AppSettings.Load(Paths);
+        if (DriveCatalogue.Drive != null)
+        {
+            Settings.KeepRunning = false;
+            Settings.CheckUpdates = false;
+        }
         FileQuery.DefaultMediaOnly = Settings.OnlyPicturesVideos;
         FileQuery.Stacks = Settings.StackTakes;
         // Asked before the engine starts, because the engine makes an empty library of its own.
@@ -85,11 +90,34 @@ public sealed class AppRuntime
 
     public async Task StartEngineAsync(EngineLaunch launch, CancellationToken ct)
     {
-        await Host.StartAsync(launch, Paths, TimeSpan.FromMinutes(3), ct);
+        var env = new Dictionary<string, string>(launch.Env)
+        {
+            ["FILEMIND_ASR"] = Path.Combine(AppContext.BaseDirectory, "TinyASR")
+        };
+        env["FILEMIND_AUTO_BACKUP"] = "1";
+        env["FILEMIND_ASR_LANGUAGE"] = Settings.TinyLanguage;
+        if (DriveCatalogue.Drive != null)
+        {
+            env["FILEMIND_DATA"] = Paths.Data;
+            env["FILEMIND_MODELS"] = Environment.GetEnvironmentVariable("FILEMIND_MODELS")!;
+            env["FILEMIND_RUNTIME"] = Environment.GetEnvironmentVariable("FILEMIND_RUNTIME")!;
+            var tmp = Path.Combine(Paths.Data, "tmp");
+            Directory.CreateDirectory(tmp);
+            env["TEMP"] = env["TMP"] = tmp;
+        }
+        await Host.StartAsync(launch with { Env = env }, Paths, TimeSpan.FromMinutes(3), ct);
         Api?.Dispose();
         Api = new ApiClient(Host.BaseUri, Host.Token);
+        if (DriveCatalogue.Drive is { } drive && Environment.GetEnvironmentVariable("FILEMIND_INDEX_VOLUME") == "1")
+        {
+            var roots = await Api.GetRootsAsync(ct);
+            if (!roots.Any(r => string.Equals(r.Path.TrimEnd('\\'), drive, StringComparison.OrdinalIgnoreCase)))
+                await Api.AddRootAsync(drive + @"\", ct);
+            Environment.SetEnvironmentVariable("FILEMIND_INDEX_VOLUME", null);
+        }
         Api.Undoable += () => Undoable?.Invoke();
-        _ = Api.SetIndexSpeedAsync(Settings.IndexSpeed);
+        if (App.Window is { } window) window.DispatcherQueue.TryEnqueue(window.AdjustPower);
+        else _ = Api.SetIndexSpeedAsync(Settings.IndexSpeed);
         _ = Api.SetMinSideAsync(Settings.MinSide, Settings.MinSideMode);
     }
 

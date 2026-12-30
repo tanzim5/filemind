@@ -5,6 +5,7 @@
   <Grid>
     <ScrollViewer VerticalScrollBarVisibility="Hidden">
       <StackPanel Padding="24,68,24,40" Spacing="26">
+        <StackPanel x:Name="Collections" Spacing="20"/>
         <StackPanel x:Name="NowBox" Spacing="8" Visibility="Collapsed">
           <TextBlock Text="Working on now" FontWeight="SemiBold" FontSize="19"/>
           <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" MaxWidth="640" HorizontalAlignment="Left"

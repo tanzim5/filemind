@@ -33,6 +33,8 @@
         <GroupStyle HidesIfEmpty="True">
           <GroupStyle.HeaderContainerStyle>
             <Style TargetType="GridViewHeaderItem">
+              <Setter Property="IsTabStop" Value="False"/>
+              <Setter Property="AutomationProperties.Name" Value="Folder group"/>
               <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="GridViewHeaderItem"><ContentPresenter/></ControlTemplate></Setter.Value></Setter>
             </Style>
           </GroupStyle.HeaderContainerStyle>

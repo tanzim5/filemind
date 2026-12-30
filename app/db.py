@@ -196,6 +196,8 @@ def init():
     conn().execute("CREATE INDEX IF NOT EXISTS idx_files_texture_new ON files(id) WHERE texture IS NULL AND kind='image'")
     conn().execute("""CREATE TRIGGER IF NOT EXISTS files_texture_moved AFTER UPDATE OF path ON files WHEN OLD.path IS NOT NEW.path
                       BEGIN UPDATE files SET texture=NULL WHERE id=NEW.id; END""")
+    # Size order otherwise reads and sorts the full table, including pages containing vectors.
+    conn().execute("CREATE INDEX IF NOT EXISTS idx_files_gallery_size ON files(status,size DESC,id,kind)")
     conn().execute("CREATE INDEX IF NOT EXISTS idx_files_gallery_name ON files(status,name COLLATE NOCASE,id)")
     conn().execute("CREATE INDEX IF NOT EXISTS idx_files_parent ON files(parent)")
     # Listing which files carry an embedding must not read the embeddings themselves (50 MB of them).

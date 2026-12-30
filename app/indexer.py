@@ -421,7 +421,7 @@ def _walk(root: str, excluded: set, skipped: list, only: dict | None = None):
                 continue
             if here in flat:
                 continue
-            if e.name in SKIP_DIRS or os.path.normcase(e.path) == data_dir:
+            if e.name.casefold() == ".filemind-catalogue" or e.name in SKIP_DIRS or os.path.normcase(e.path) == data_dir:
                 continue
             if e.name.casefold().endswith(SKIP_SUFFIXES):
                 continue
@@ -443,7 +443,7 @@ def _reachable(root: str, folder: str, excluded: set) -> bool:
     for name in Path(inside).parts:
         here = os.path.join(here, name)
         low = name.casefold()
-        if name in SKIP_DIRS or low.endswith(SKIP_SUFFIXES) or low in excluded or os.path.normcase(here) == data_dir:
+        if low == ".filemind-catalogue" or name in SKIP_DIRS or low.endswith(SKIP_SUFFIXES) or low in excluded or os.path.normcase(here) == data_dir:
             return False
         if os.path.isdir(os.path.join(here, "thumbs")) and os.path.isfile(os.path.join(here, "index.db")):
             return False

@@ -68,13 +68,16 @@
           <ContentControl x:Name="SidebarHost" IsTabStop="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
           <Border Height="1" VerticalAlignment="Top" Margin="4,0" Background="{StaticResource DividerBrush}" IsHitTestVisible="False"/>
         </Grid>
-        <ToggleButton x:Name="SettingsRail" Grid.Row="2" Style="{StaticResource RailItem}" MinHeight="36" CornerRadius="9" Margin="4,6,4,0" Padding="6,0" Click="OpenSettings_Click"
+        <StackPanel Grid.Row="2">
+          <StackPanel x:Name="DriveList" Spacing="4" Margin="4,0"/>
+        <ToggleButton x:Name="SettingsRail" Style="{StaticResource RailItem}" MinHeight="36" CornerRadius="9" Margin="4,6,4,0" Padding="6,0" Click="OpenSettings_Click"
                       AutomationProperties.Name="Settings" ToolTipService.ToolTip="Settings (Ctrl+,)">
           <StackPanel Orientation="Horizontal" Spacing="11">
             <p:LineIcon Kind="f-settings" Size="15.5" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center"/>
             <TextBlock Text="Settings" FontSize="13" VerticalAlignment="Center"/>
           </StackPanel>
         </ToggleButton>
+        </StackPanel>
       </Grid>
 
       <!-- Exports in progress and their result: a stock InfoBar in the corner, out of the way of the tiles. -->

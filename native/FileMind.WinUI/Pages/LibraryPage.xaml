@@ -9,9 +9,7 @@
       <local:Pressable CornerRadius="6" Background="{x:Bind Placeholder, Mode=OneWay}" CanDrag="True" Tag="{x:Bind}"
             DragStarting="Tile_DragStarting" Tapped="Tile_Tapped" RightTapped="Tile_RightTapped"
             PointerMoved="Tile_Moved" PointerEntered="Tile_PointerEntered" PointerExited="Tile_PointerExited">
-        <Image Source="{x:Bind Thumb, Mode=OneWay}" Opacity="{x:Bind ThumbOpacity, Mode=OneWay}" Stretch="UniformToFill" Visibility="{x:Bind ThumbVisible}">
-          <Image.OpacityTransition><ScalarTransition Duration="0:0:0.14"/></Image.OpacityTransition>
-        </Image>
+        <Image Source="{x:Bind Thumb, Mode=OneWay}" Opacity="{x:Bind ThumbOpacity, Mode=OneWay}" Stretch="UniformToFill" Visibility="{x:Bind ThumbVisible}"/>
         <Border x:Name="DocumentPreview" x:Load="{x:Bind IsWord}" Background="#FAFAF8" Padding="16">
           <TextBlock Text="{x:Bind DocumentText, Mode=OneWay}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
                      FontFamily="Segoe UI, Nirmala UI" FontSize="12" Foreground="#212121"/>
@@ -65,7 +63,7 @@
       </Grid.ColumnDefinitions>
 
       <Border x:Name="FilterPanel" Grid.Column="0" Background="Transparent" BorderThickness="0" Padding="0" Visibility="Visible">
-        <ScrollViewer x:Name="SideScroll" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Hidden">
+        <ScrollViewer x:Name="SideScroll" VerticalScrollMode="Auto" VerticalScrollBarVisibility="Hidden">
           <StackPanel x:Name="SectionStack" Spacing="12" Padding="2,12,2,8">
 
             <StackPanel x:Name="SecTypes" Spacing="6">
@@ -80,12 +78,10 @@
             <StackPanel x:Name="SecSources" Spacing="8">
               <TextBlock Text="Sources" Style="{StaticResource SectionLabel}"/>
               <local:WrapPanel x:Name="SourceChips" Columns="2" Spacing="6"/>
-              <ScrollViewer x:Name="ExtraViewport" VerticalScrollBarVisibility="Hidden" HorizontalScrollMode="Disabled">
                 <StackPanel>
                   <StackPanel x:Name="SourceExtra" Visibility="Collapsed" Spacing="4"/>
                   <StackPanel x:Name="NameRows" Visibility="Collapsed" Spacing="4"/>
                 </StackPanel>
-              </ScrollViewer>
             </StackPanel>
 
             <StackPanel x:Name="QuickColours" Spacing="6">
@@ -120,6 +116,7 @@
               <ToggleButton x:Name="ExactToggle" Style="{StaticResource GlassChip}" Height="28" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,0" CornerRadius="6" Click="Exact_Click" Content="Exact values"/>
               <Border x:Name="ExactPanel" Visibility="Collapsed" Padding="2,4,2,0">
                 <StackPanel Spacing="8">
+                  <TextBlock x:Name="RangeWarning" TextWrapping="Wrap" Visibility="Collapsed" FontSize="13" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite"/>
                   <CalendarDatePicker x:Name="FFrom" Header="From date" HorizontalAlignment="Stretch" DateChanged="Detail_Changed"/>
                   <CalendarDatePicker x:Name="FThrough" Header="Through date" HorizontalAlignment="Stretch" DateChanged="Detail_Changed"/>
                   <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
@@ -142,7 +139,6 @@
                   </ComboBox>
                 </StackPanel>
               </Border>
-              <Button x:Name="ClearFiltersBtn" Content="Clear filters" FontSize="12" Height="28" Padding="10,0" Click="ClearFilters_Click" Style="{StaticResource GlassButton}" Visibility="Collapsed" HorizontalAlignment="Stretch"/>
             </StackPanel>
           </StackPanel>
         </ScrollViewer>
@@ -151,7 +147,10 @@
       <!-- Tiles -->
       <Grid Grid.Column="1">
         <ScrollViewer x:Name="TileScroll" ViewChanged="TileScroll_ViewChanged" VerticalScrollBarVisibility="Hidden" Padding="0">
+          <Grid>
+          <Canvas x:Name="DateHeaders" IsHitTestVisible="False" VerticalAlignment="Top"/>
           <ItemsRepeater x:Name="TileRepeater" HorizontalCacheLength="0" VerticalCacheLength="0" Margin="0,88,0,24" ItemTemplate="{StaticResource TileTemplate}" Layout="{StaticResource TileLayoutInstance}"/>
+          </Grid>
         </ScrollViewer>
         <Canvas x:Name="GuideHost" IsHitTestVisible="False"/>
         <!-- The months, in the empty strip between the tiles and the edge of the window. -->
@@ -345,6 +344,10 @@
               <RadioMenuFlyoutItem Text="Rows · edge-to-edge gallery" Tag="rows" GroupName="layout" Click="Layout_Click"/>
               <RadioMenuFlyoutItem Text="Contact sheet · see more at once" Tag="contact" GroupName="layout" Click="Layout_Click"/>
               <RadioMenuFlyoutItem Text="Storyboard · wide frames" Tag="story" GroupName="layout" Click="Layout_Click"/>
+              <MenuFlyoutSeparator/>
+              <RadioMenuFlyoutItem Text="No dividers" Tag="none" GroupName="dates" Click="Dates_Click"/>
+              <RadioMenuFlyoutItem Text="Group by week" Tag="week" GroupName="dates" Click="Dates_Click"/>
+              <RadioMenuFlyoutItem Text="Group by month" Tag="month" GroupName="dates" Click="Dates_Click"/>
               <MenuFlyoutSeparator/>
               <RadioMenuFlyoutItem Text="Compact spacing" Tag="compact" GroupName="spacing" Click="Density_Click"/>
               <RadioMenuFlyoutItem Text="Comfortable spacing" Tag="comfortable" GroupName="spacing" Click="Density_Click"/>

@@ -49,8 +49,12 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
     public Task<Reconciled> ReconcileAsync(IReadOnlyCollection<string>? paths = null, CancellationToken ct = default) =>
         PostAsync<Reconciled>("/api/reconcile", paths is null ? null : new { paths }, ct);
     public Task<IndexState> GetStatusAsync(CancellationToken ct = default) => GetAsync<IndexState>("/api/status", ct);
+    public async Task<Dictionary<string, int>> GetFormatsAsync(CancellationToken ct = default) =>
+        (await GetAsync<Dictionary<string, Dictionary<string, int>>>("/api/formats", ct))["formats"];
+
     public Task<LibraryStats> GetStatsAsync(CancellationToken ct = default) => GetAsync<LibraryStats>("/api/stats", ct);
 
+    public Task BackupAsync() => PostAsync<JsonElement>("/api/catalogue/backup", null, CancellationToken.None);
     public Task AddRootAsync(string path, CancellationToken ct = default) => PostAsync<JsonElement>("/api/roots", new { path }, ct);
     public async Task RemoveRootAsync(int id, CancellationToken ct = default)
     {

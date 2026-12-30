@@ -76,7 +76,7 @@ public sealed partial class LibraryPage
                 }
                 App.Log("selection-bar", null, $"{_sel.Count} selected, targets {string.Join(", ", hits)}");
             }
-            if (page == "sources-open") { _expandedSources = true; BuildSourceChips(); FitSidebar(true); }
+            if (page == "sources-open") { _expandedSources = true; BuildSourceChips(); }
             if (page == "name-groups") NameGroups_Click(this, new RoutedEventArgs());
             if (page == "documents") await GoAsync(() => _q.Kind = "doc");
             if (page == "sounds") await GoAsync(() => _q.Kind = "audio");
@@ -379,10 +379,45 @@ public sealed partial class LibraryPage
             Text = text, FontSize = 12, Foreground = Ui.Brush("GlassTextSecondaryBrush"),
             Margin = new Thickness(10, 6, 0, 3)
         });
+        var suggested = new StackPanel { Spacing = 2 };
+        async Task SuggestAsync()
+        {
+            try
+            {
+                var ideas = await Api.GetIdeasAsync(12, _cts.Token);
+                if (_historyList != panel || !Settings.SearchSuggestions) return;
+                var matches = new List<Button>();
+                foreach (var query in ideas.Where(i => i.Top.Count > 0).Select(i => i.Q)
+                    .Except(Settings.PinnedQueries.Concat(_recentQueries), StringComparer.OrdinalIgnoreCase).Take(4))
+                    matches.Add(Entry(query, async () => { CloseHistory(); await ApplySmartAsync(query); }));
+                if (matches.Count == 0) return;
+                if (suggested.Children.Any(c => c is Button b && b.FocusState != FocusState.Unfocused)) return;
+                suggested.Children.Clear();
+                foreach (var entry in matches) suggested.Children.Add(entry);
+                suggested.Children.Insert(0, new TextBlock { Text = "Suggested from your library", FontSize = 12,
+                        Foreground = Ui.Brush("GlassTextSecondaryBrush"), Margin = new Thickness(10, 6, 0, 3) });
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { App.Log("suggestions", ex, ex.Message); }
+        }
+        if (Settings.SearchSuggestions)
+        {
+            foreach (var (kind, title) in new[] { ("image", "Photos"), ("video", "Videos"), ("doc", "Documents") })
+                if (_stats.Kinds.GetValueOrDefault(kind) > 0)
+                    suggested.Children.Add(Entry(title, async () =>
+                    {
+                        CloseHistory();
+                        await GoAsync(() => _q.Kind = kind);
+                    }));
+            if (suggested.Children.Count > 0) suggested.Children.Insert(0, new TextBlock { Text = "Search in", FontSize = 12,
+                Foreground = Ui.Brush("GlassTextSecondaryBrush"), Margin = new Thickness(10, 6, 0, 3) });
+            _ = SuggestAsync();
+        }
         void Refresh()
         {
             list.Children.Clear();
-            Heading("Search history");
+            list.Children.Add(suggested);
+            if (Settings.PinnedQueries.Count + _recentQueries.Count > 0) Heading("Search history");
             var pinned = Settings.PinnedQueries;
             foreach (var text in pinned.Concat(_recentQueries).Distinct(StringComparer.OrdinalIgnoreCase))
             {

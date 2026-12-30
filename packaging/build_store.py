@@ -62,9 +62,9 @@ def main():
     version = ET.parse(ROOT / "native/FileMind.WinUI/FileMind.WinUI.csproj").findtext(".//Version")
     # The Store reserves the fourth field and requires a positive major version.
     major, minor, patch = map(int, version.split("."))
-    package_version = f"{major + 1}.{minor}.{patch}.0"
+    package_version = f"{max(1, major)}.{minor}.{patch}.0"
     output = ROOT / ("dist/FileMind-test.msix" if args.test else "dist/FileMind-store.msix")
-    required = ["FileMind.exe", "FileMind.dll", "engine/FileMind.exe", "engine/_internal/runtime.json",
+    required = ["FileMind.exe", "FileMind.dll", "TinyASR/tinyasr.dll", "TinyASR/LICENSE", "TinyASR/Silero-LICENSE.txt", "TinyASR/bn.tzf.gz", "TinyASR/en-es-it-pt.tzf.gz", "TinyASR/silero_vad.onnx.gz", "engine/FileMind.exe", "engine/_internal/runtime.json",
                 "engine/_internal/ffmpeg/ffmpeg.exe", "engine/_internal/ffmpeg/ffprobe.exe",
                 "LICENSE", "THIRD-PARTY-NOTICES.md", "engine/LICENSE", "engine/THIRD-PARTY-NOTICES.md",
                 "engine/_internal/docx/templates/default.docx"]
@@ -85,6 +85,8 @@ def main():
             for src in base.rglob("*"):
                 if not src.is_file() or src.suffix.lower() == ".pdb":
                     continue
+                if src.is_relative_to(APP / "engine" / "runtime") or src.suffix.lower() in {".part", ".pfx", ".p12"}:
+                    raise SystemExit(f"Unexpected runtime or signing data: {src.name}")
                 if src.name.lower() in {"installed-by-msi.txt", "settings.json", "index.db", ".env"}:
                     raise SystemExit(f"Unexpected local or installer data: {src.name}")
                 dest = src.relative_to(base)

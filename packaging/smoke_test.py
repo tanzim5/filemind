@@ -71,7 +71,7 @@ def main():
     root = Path(tempfile.mkdtemp(prefix="filemind-smoke-"))
     media = root / "media"; media.mkdir()
     make_media(media, ffmpeg)
-    env = dict(os.environ, FILEMIND_DATA=str(root / "data"),
+    env = dict(os.environ, FILEMIND_DATA=str(root / "data"), FILEMIND_RUNTIME=str(root / "runtime"),
                FILEMIND_MODELS=a.models or str(root / "models"))
     if a.video_frames:
         env["FILEMIND_VIDEO_FRAMES"] = a.video_frames
@@ -92,7 +92,12 @@ def main():
             s = call("/api/status")
             if s["phase"] == "error":
                 raise SystemExit(f"indexing failed: {s['message']}")
-            return not s["running"] and s["done"] == s["total"] == 3
+            if s["errors"] and not s["running"]:
+                raise SystemExit(f"indexing errors: {s['errors']}")
+            if s["running"]:
+                return False
+            # A no-op rescan can reset progress before the next poll.
+            return call("/api/stats")["kinds"] == {"image": 1, "video": 1, "audio": 1}
         wait("indexing", indexed, 1800)
         errors = call("/api/status")["errors"]
         ok = True

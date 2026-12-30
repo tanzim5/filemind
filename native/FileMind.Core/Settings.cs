@@ -15,6 +15,11 @@ public sealed class AppSettings
     public Dictionary<string, double> FolderSeen { get; set; } = [];
     public List<string> RecentQueries { get; set; } = [];
     public List<string> RecentPaths { get; set; } = [];
+    public List<string> SidebarFilters { get; set; } = [];
+    public Dictionary<string,string> SidebarProjects { get; set; } = [];
+    public Dictionary<string,string> PinIcons { get; set; } = [];
+    public Dictionary<string,string> PinColors { get; set; } = [];
+    public string GroupDates { get; set; } = "none";
     public List<string> PinnedFolders { get; set; } = [];
     public List<string> PinnedQueries { get; set; } = [];
     public double TileSize { get; set; } = 260;
@@ -38,9 +43,12 @@ public sealed class AppSettings
     public string QuickSearchHotkey { get; set; } = "Ctrl+Shift+Space";
     /// <summary>Opens Quick Search already listening: say "find me files from last week" and it searches.</summary>
     public string VoiceHotkey { get; set; } = "Ctrl+Alt+Space";
-    /// <summary>"whisper" (on this PC, a one-time download of about 145 MB) or "windows" (Windows speech: no download, but Windows may send the audio to Microsoft).</summary>
-    public string VoiceEngine { get; set; } = "whisper";
+    /// <summary>"tinyasr" (local) or "windows" (Windows speech: no download, but Windows may send the audio to Microsoft).</summary>
+    public string VoiceEngine { get; set; } = "tinyasr";
+    public string TinyLanguage { get; set; } = "en";
+    public bool BatterySaver { get; set; } = true;
     /// <summary>The window is glass (the desktop shows through); off makes it solid.</summary>
+    public bool SearchSuggestions { get; set; } = true;
     public bool GlassHover { get; set; } = true;
     /// <summary>Guide lines: edges, corners and picture sizes light up around the pointer.</summary>
     public bool PointerGuides { get; set; }
@@ -91,7 +99,7 @@ public sealed class AppSettings
         Flush();
         foreach (var file in new[] { paths.SettingsFile, paths.SettingsFile + ".bak" })
         {
-            try { if (File.Exists(file) && JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(file)) is { } s) return s; }
+            try { if (File.Exists(file) && JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(file)) is { } s) { if (s.VoiceEngine != "windows") s.VoiceEngine = "tinyasr"; return s; } }
             catch { /* unreadable: try the previous copy */ }
         }
         return new();

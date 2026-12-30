@@ -28,9 +28,6 @@ public sealed class TileLayout : VirtualizingLayout
     private long _measuredAt;
     private bool _quick;
 
-    /// <summary>The list flies by so fast that nobody can see a picture. Called before the tiles of that moment are built.</summary>
-    public Action? Racing { get; set; }
-
     /// <summary>More than this many screens a second is flying by.</summary>
     private const double Fast = 8;
 
@@ -68,14 +65,13 @@ public sealed class TileLayout : VirtualizingLayout
         }
 
         var view = context.RealizationRect;
-        var pad = Math.Clamp(view.Height * 0.15, 120, 320);
+        var pad = Math.Clamp(view.Height * 0.18, 120, 320);
         var now = Environment.TickCount64;
         var moved = Math.Abs(view.Y - _previousY);
         var quick = view.Height > 0 && moved > view.Height * .1 && moved / view.Height > Fast * Math.Clamp(now - _measuredAt, 16, 250) / 1000.0;
         if (quick && _quick && now - _measuredAt < 250)      // one jump (back to where you were) is not flying by
         {
-            Racing?.Invoke();
-            pad = 0;                                         // what is just outside will never be seen either
+            pad = Math.Min(pad, 120); // keep a small lead without building distant rows
         }
         (_quick, _measuredAt) = (quick, now);
         // Bias the existing realization budget towards the direction of travel.
@@ -161,6 +157,11 @@ public sealed class TileLayout : VirtualizingLayout
     private double AspectOf(VirtualizingLayoutContext context, int i) =>
         Items is { } items && i < items.Count ? items[i].Aspect : context.GetItemAt(i) is TileVm t ? t.Aspect : 1.35;
 
+    private string _dates = "none";
+    public string Dates { get => _dates; set { if (_dates != value) { _dates = value; _dirty = true; InvalidateMeasure(); } } }
+    public List<(double Top, string Label)> Headers { get; } = [];
+    public event Action? HeadersChanged;
+
     private void Compute(VirtualizingLayoutContext context, double width)
     {
         _maxHeight = 0;
@@ -169,6 +170,18 @@ public sealed class TileLayout : VirtualizingLayout
         if (_rects.Length < _count) _rects = new Rect[Math.Max(_count, _rects.Length * 2)];
         var gap = _gap;
 
+        var hadHeaders = Headers.Count > 0;
+        Headers.Clear();
+        DateTime previous = default;
+        string? Divider(int i)
+        {
+            if (_dates == "none" || Items == null || i >= Items.Count) return null;
+            var d = Items[i].Item.Modified.Date;
+            var day = _dates == "month" ? d.AddDays(1 - d.Day) : d.AddDays(-(((int)d.DayOfWeek + 6) % 7));
+            if (day == previous) return null;
+            previous = day;
+            return _dates == "month" ? day.ToString("MMMM yyyy") : $"Week of {day:d MMM yyyy}";
+        }
         switch (_mode)
         {
             case TileMode.Masonry:
@@ -178,6 +191,12 @@ public sealed class TileLayout : VirtualizingLayout
                 var heights = new double[cn];
                 for (var i = 0; i < _count; i++)
                 {
+                    if (Divider(i) is { } title)
+                    {
+                        var top = heights.Max();
+                        Headers.Add((top, title));
+                        Array.Fill(heights, top + 42);
+                    }
                     var h = Math.Round(Math.Clamp(w / AspectOf(context, i), w * 0.42, w * 1.9));
                     var c = 0;
                     for (var k = 1; k < cn; k++) if (heights[k] < heights[c]) c = k;
@@ -196,6 +215,14 @@ public sealed class TileLayout : VirtualizingLayout
                 double sum = 0;
                 for (var i = 0; i < _count; i++)
                 {
+                    if (Divider(i) is { } title)
+                    {
+                        if (i > start) y += PlaceRow(context, start, i - 1, y, Math.Min(target, width / sum), gap, false) + gap;
+                        Headers.Add((y, title));
+                        y += 42;
+                        start = i;
+                        sum = 0;
+                    }
                     sum += Math.Clamp(AspectOf(context, i), 0.55, 2.4);
                     var n = i - start + 1;
                     if (sum * target + gap * (n - 1) >= width)
@@ -222,12 +249,25 @@ public sealed class TileLayout : VirtualizingLayout
                 var w = (width - gap * (cn - 1)) / cn;
                 var h = Math.Round(contact ? w : w * 9 / 16);
                 _maxHeight = h;
+                double y = 0;
+                var col = 0;
                 for (var i = 0; i < _count; i++)
-                    _rects[i] = new Rect(i % cn * (w + gap), i / cn * (h + gap), w, h);
-                _height = _count == 0 ? 0 : Math.Ceiling(_count / (double)cn) * (h + gap) - gap;
+                {
+                    if (Divider(i) is { } title)
+                    {
+                        if (col > 0) y += h + gap;
+                        col = 0;
+                        Headers.Add((y, title));
+                        y += 42;
+                    }
+                    _rects[i] = new Rect(col * (w + gap), y, w, h);
+                    if (++col == cn) { col = 0; y += h + gap; }
+                }
+                _height = Math.Max(0, y + (col > 0 ? h : -gap));
                 break;
             }
         }
+        if (hadHeaders || Headers.Count > 0) _queue.TryEnqueue(() => HeadersChanged?.Invoke());
     }
 
     private double PlaceRow(VirtualizingLayoutContext context, int first, int last, double y, double h, double gap, bool justify)

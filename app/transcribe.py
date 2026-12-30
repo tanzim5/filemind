@@ -7,19 +7,11 @@ from functools import lru_cache
 from pathlib import Path
 
 
-from . import db, embedder
+from . import db, tiny_asr
 
-REPO = "Systran/faster-whisper-small"          # the one speech model: live words, final text and file transcription
-MODEL_DIR = embedder._MODELS / "faster-whisper-small"
-IDLE_SECONDS = 300                                  # the speech model is released after this long unused (it is used rarely)
-FILES = ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt")
 _lock = threading.Lock()
-_engine_lock = threading.Lock()                     # one file is transcribed at a time
-_load_lock = threading.Lock()
+_engine_lock = threading.Lock()
 _jobs = {}
-_model = None
-_model_used = 0.0
-_whisper_timer = None
 
 
 def _row(fid):
@@ -56,112 +48,56 @@ def start(fid):
     with _lock:
         if _jobs.get(fid, {}).get("status") in ("downloading", "transcribing"):
             return dict(_jobs[fid])
-        _jobs[fid] = {"status": "downloading", "progress": 0}
+        _jobs[fid] = {"status": "transcribing"}
     threading.Thread(target=_run, args=(fid, str(row["path"]), cache), daemon=True).start()
-    return {"status": "downloading", "progress": 0}
+    return {"status": "transcribing"}
 
 
-def _ensure_model(fid):
-    MODEL_DIR.mkdir(parents=True, exist_ok=True)
-    missing = [name for name in FILES if not (MODEL_DIR / name).exists()]
-    if not missing:
-        return
-    import requests     # only for this download
-    with requests.Session() as session:
-        session.headers["User-Agent"] = "FileMind"
-        for index, name in enumerate(missing):
-            out = MODEL_DIR / name
-            part = out.with_name(name + ".part")
-            with session.get(f"https://huggingface.co/{REPO}/resolve/main/{name}", stream=True, timeout=90) as response:
-                response.raise_for_status()
-                with part.open("wb") as dest:
-                    for chunk in response.iter_content(1 << 20):
-                        dest.write(chunk)
-            part.replace(out)
-            with _lock:
-                _jobs[fid] = {"status": "downloading", "progress": round((index + 1) / len(missing), 2)}
-
-
-def _gpu() -> bool:
-    """Speech models use the NVIDIA GPU whenever it works; otherwise the CPU."""
-    try:
-        import torch
-        return embedder._cuda_works(torch)
-    except Exception:
-        return False
-
-
-def model():
-    """The one speech model, loaded when first needed. Files and live dictation share it, so its memory is paid for once."""
-    global _model
-    with _load_lock:
-        if _model is None:
-            from faster_whisper import WhisperModel
-            cuda = _gpu()
-            _model = WhisperModel(str(MODEL_DIR), device="cuda" if cuda else "cpu",
-                                  compute_type="float16" if cuda else "int8", local_files_only=True)
-        _touch()
-        return _model
+def _segments(path, lang):
+    import av
+    import numpy as np
+    # Keep the decoder input bounded even on multi-hour audio files.
+    pending = bytearray()
+    offset = 0
+    def consume():
+        nonlocal offset
+        samples = np.frombuffer(bytes(pending), dtype=np.float32)
+        pending.clear()
+        words = tiny_asr.read(lang, samples, 4, timed=True)
+        for i in range(0, len(words), 12):
+            part = words[i:i+12]
+            yield {"start": round(offset + part[0]["start"], 2),
+                   "end": round(offset + part[-1]["end"], 2),
+                   "text": " ".join(w["text"] for w in part).strip()}
+        offset += len(samples) / 16000
+    with av.open(path) as audio:
+        convert = av.AudioResampler(format="flt", layout="mono", rate=16000)
+        from itertools import chain
+        for frame in chain(audio.decode(audio=0), [None]):
+            for block in convert.resample(frame):
+                pending.extend(block.to_ndarray().tobytes())
+                if len(pending) >= 16000 * 4 * 28:
+                    yield from consume()
+        if pending:
+            yield from consume()
 
 
 def _run(fid, path, cache):
     try:
         with _engine_lock:
-            _ensure_model(fid)
             with _lock:
                 _jobs[fid] = {"status": "transcribing"}
-            segments, info = model().transcribe(path, beam_size=5, vad_filter=True, task="transcribe")
-            lines = [{"start": round(segment.start, 2), "end": round(segment.end, 2), "text": segment.text.strip()}
-                     for segment in segments if segment.text.strip()]
-            result = {"language": info.language, "segments": lines, "text": " ".join(line["text"] for line in lines)}
-            cache.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+            lang = os.environ.get("FILEMIND_ASR_LANGUAGE", "en")
+            lines = list(_segments(path, lang))
+            result = {"language": lang, "segments": lines, "text": " ".join(line["text"] for line in lines)}
+            temp = cache.with_suffix(".partial")
+            temp.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+            temp.replace(cache)
         with _lock:
-            _jobs[fid] = {"status": "done", **result}
+            _jobs.pop(fid, None)
     except Exception as exc:
         with _lock:
             _jobs[fid] = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
-    finally:
-        _touch()
-
-
-def unload_if_idle(now=None, idle=None) -> bool:
-    """Frees the speech model (about a gigabyte) once nobody has used it for a while."""
-    global _model
-    now = time.monotonic() if now is None else now
-    limit = IDLE_SECONDS if idle is None else idle
-    if not _engine_lock.acquire(blocking=False):          # a transcription is running
-        return False
-    try:
-        with _load_lock:
-            if _model is None or now - _model_used < limit:
-                return False
-            _model = None
-    finally:
-        _engine_lock.release()
-    embedder._release_memory()
-    return True
-
-
-def _touch():
-    """Notes that the model was used. One timer at a time looks after the unloading; live dictation calls this often."""
-    global _whisper_timer, _model_used
-    _model_used = time.monotonic()
-    if _whisper_timer is None:
-        _arm(IDLE_SECONDS + 1)
-
-
-def _arm(seconds):
-    global _whisper_timer
-    _whisper_timer = threading.Timer(seconds, _check_idle)
-    _whisper_timer.daemon = True
-    _whisper_timer.start()
-
-
-def _check_idle():
-    global _whisper_timer
-    _whisper_timer = None
-    if _model is not None and not unload_if_idle():
-        _arm(max(30, IDLE_SECONDS + 1 - (time.monotonic() - _model_used)))
 
 
 def matches(query, limit=80):

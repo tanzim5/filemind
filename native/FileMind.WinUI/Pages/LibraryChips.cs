@@ -80,7 +80,6 @@ public sealed partial class LibraryPage
                     _expandedSources = !_expandedSources;
                     NameRows.Visibility = Visibility.Collapsed;
                     BuildSourceChips();
-                    FitSidebar(true);
                 };
             }
             _moreSources.Content = !_expandedSources ? $"Show {all.Count - shown.Count} more" : "Show less";
@@ -184,7 +183,7 @@ public sealed partial class LibraryPage
     // ------------------------------------------------------------------ labels
     private void BuildLabelChips()
     {
-        if (!_filtersOpen) return;                                      // they are made when the panel opens
+        if (!FiltersNeeded) return;                                      // they are made when the panel opens
         var active = ActiveLabels();
         var favourite = new ChipOf("favourite", "\u2605  Favourites", string.Equals(_q.Tag, TagInfo.Favourite, StringComparison.OrdinalIgnoreCase),
             () => GoAsync(() => { _q.Tag = string.Equals(_q.Tag, TagInfo.Favourite, StringComparison.OrdinalIgnoreCase) ? null : TagInfo.Favourite; _title = ""; }),
@@ -206,8 +205,11 @@ public sealed partial class LibraryPage
     private void Filters_Opening()
     {
         _filtersOpen = true;
-        RebuildPanels();
         _ = FillRefineAsync();
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (_filtersOpen) RebuildPanels();
+        });
     }
 
     private string _refineSig = "", _sourceSig = "";
@@ -216,7 +218,7 @@ public sealed partial class LibraryPage
     {
         ["kind"] = _q.Kind == "all" ? null : _q.Kind, ["root"] = _q.Root, ["directory"] = _q.DirectoryPath, ["project"] = _q.Project,
         ["unassigned"] = _q.Unassigned ? true : null, ["color"] = _q.Color, ["near"] = _q.Near,
-        ["source"] = _q.Source, ["pattern"] = _q.Pattern, ["discover"] = _q.Discover, ["tag"] = _q.Tag, ["label"] = _q.Label,
+        ["extension"] = _q.Extension, ["source"] = _q.Source, ["pattern"] = _q.Pattern, ["discover"] = _q.Discover, ["tag"] = _q.Tag, ["label"] = _q.Label,
         ["media"] = _q.MediaOnlyActive ? true : null,
     };
 
@@ -227,7 +229,7 @@ public sealed partial class LibraryPage
         var scope = ViewScope();
         var where = string.Join("|", scope.Where(kv => kv.Value is not null && kv.Key != "source").Select(kv => kv.Key + "=" + kv.Value)) + "#" + _stats.Total;
         if (where != _sourceSig || SourceChips.Children.Count == 0) { _sourceSig = where; _ = RefreshSourcesAsync(scope, ++_sourceGen); }
-        if (!_filtersOpen) return;
+        if (!FiltersNeeded) return;
 
         IEnumerable<int>? ids = IsPlainBrowse ? null : _tiles.Select(t => t.Item.Id).ToList();
         var sig = where + "|" + _q.Source + (ids is null ? "" : "#" + _tiles.Count + ":" + (_tiles.Count > 0 ? _tiles[0].Item.Id + "," + _tiles[^1].Item.Id : ""));
@@ -251,6 +253,7 @@ public sealed partial class LibraryPage
     {
         if (_facets is not { } r) return;
         var blocks = new List<UIElement>();
+        var side = new List<UIElement>();
         foreach (var group in r.Facets.GroupBy(f => f.Group).OrderBy(g => g.Key == "Date" ? 0 : 1))
         {
             var shown = group.Where(f => FacetOn(f.Key) || (f.Count > 0 && f.Count < r.Total)).ToList();
@@ -268,9 +271,12 @@ public sealed partial class LibraryPage
             }
             made.Chips.ItemsSource = Chips("refine:" + group.Key, shown.Select(f => new ChipOf(f.Key, f.Label, FacetOn(f.Key),
                 () => GoAsync(() => { ToggleFacet(f.Key); _title = ""; SyncDetailFields(); }), hint, f.Count, $"{f.Hint} · {f.Count:N0} of {r.Total:N0}")));
-            blocks.Add(made.Block);
+            (Settings.SidebarFilters.Contains(group.Key) ? side : blocks).Add(made.Block);
         }
+        foreach (var block in side) if (RefineGroups.Children.Contains(block)) RefineGroups.Children.Remove(block);
+        foreach (var block in blocks) if (_sideFacets.Children.Contains(block)) _sideFacets.Children.Remove(block);
         WrapPanel.Sync(RefineGroups.Children, blocks);
+        WrapPanel.Sync(_sideFacets.Children, side);
         RefineEmpty.Visibility = blocks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -289,6 +295,7 @@ public sealed partial class LibraryPage
         if (_q.Root is { } r) Active("Folder: " + (Path.GetFileName(_roots.FirstOrDefault(x => x.Id == r)?.Path.TrimEnd('\\', '/') ?? "") is { Length: > 0 } nm ? nm : "folder"), () => _q.Root = null);
         if (_q.Project is { } p) Active("Space: " + (_projects.FirstOrDefault(x => x.Id == p)?.Name ?? "space"), () => _q.Project = null);
         if (_q.Unassigned) Active("Unsorted", () => _q.Unassigned = false);
+        if (_q.Extension is { } ext) Active(ext.TrimStart('.').ToUpperInvariant(), () => _q.Extension = null);
         if (_q.Pattern is { } pat) Active("Names like “" + pat + "”", () => _q.Pattern = null);
         if (_q.Discover is not null) Active(_title.Length > 0 ? _title : "Discover group", () => { _q.Discover = null; _title = ""; });
         foreach (var (k, v) in _q.DetailFilters()) Active(DetailLabel(k, v), () => ClearDetail(k));
@@ -328,7 +335,7 @@ public sealed partial class LibraryPage
             if (chips.Count >= 2)
             {
                 var clear = new HyperlinkButton { Content = "Clear all", FontSize = 12, Padding = new Thickness(6, 0, 6, 0), Height = 22 };
-                clear.Click += (_, _) => ClearFilters_Click(this, new RoutedEventArgs());
+                clear.Click += async (_, _) => await ClearAllAsync();
                 chips.Add(clear);
             }
             ActiveChips.ItemsSource = chips;

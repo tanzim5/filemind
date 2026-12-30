@@ -100,6 +100,7 @@ public sealed partial class ViewerPage : Page
                 ctx.Items.Add(m);
                 return m;
             }
+            Entry("XMP keywords and rating", "\uE8EC", () => _ = SidecarAsync(), "Ctrl+Shift+M");
             Entry("Copy file", "", () => _ = CopyFileAsync(), "Ctrl+C");
             Entry("Copy path", "", CopyPath, "Ctrl+Shift+C");
             if (_copyFrameItem.Visibility == Visibility.Visible) Entry("Copy frame", "", () => CopyFrame_Click(this, new RoutedEventArgs()));
@@ -164,6 +165,10 @@ public sealed partial class ViewerPage : Page
         PreviewKeyDown += Keys_Down;
         Loaded += (_, _) => { PushTitle(); App.Window?.SetActions(_actions); App.Window?.SyncNav(); Focus(FocusState.Programmatic); };
         KeyboardAccelerators.Add(esc);
+        var metadata = new KeyboardAccelerator { Key = Windows.System.VirtualKey.M,
+            Modifiers = Windows.System.VirtualKeyModifiers.Control | Windows.System.VirtualKeyModifiers.Shift };
+        metadata.Invoked += async (_, args) => { args.Handled = true; await SidecarAsync(); };
+        KeyboardAccelerators.Add(metadata);
         _tick.Tick += (_, _) => UpdateProgress();
     }
 
@@ -191,9 +196,9 @@ public sealed partial class ViewerPage : Page
         if (_full) SetFull(false);
         Teardown();
         DropAhead();
+        _cts.Cancel();
         if (Interlocked.Exchange(ref _spare, null) is { } spare) _ = Task.Run(spare.Dispose);
         if (RejectedNow.Count is > 0 and var n) App.Window?.Offer($"{n:N0} rejected file{(n == 1 ? "" : "s")}", "Review", () => App.Window?.ReviewRejected());
-        _cts.Cancel();
     }
 
     private void PushTitle() => App.Window?.SetTitle(_item.Name, $"{KindName(_item)} · {_item.SizeText}");
@@ -508,6 +513,50 @@ public sealed partial class ViewerPage : Page
         var d = new DataPackage(); d.SetText(_item.Path); Clipboard.SetContent(d);
     }
 
+    private async Task SidecarAsync()
+    {
+        var item = _item;
+        try
+        {
+            var side = System.IO.Path.ChangeExtension(item.Path, ".xmp");
+            if (string.Equals(side, item.Path, StringComparison.OrdinalIgnoreCase)) return;
+            var existing = new FileInfo(side);
+            if (existing.Exists && existing.Length > 4194304) throw new InvalidDataException("Sidecar exceeds 4 MB.");
+            var source = existing.Exists ? Sidecar.Parse(await File.ReadAllTextAsync(side)) : new Sidecar(0, []);
+            if (!IsLoaded || item != _item) return;
+            var stars = new ComboBox { Header = "Rating", ItemsSource = new[] { "Rejected", "Unrated", "1 star", "2 stars", "3 stars", "4 stars", "5 stars" }, SelectedIndex = source.Rating + 1 };
+            var tags = new TextBox { Header = "Keywords, one per line", AcceptsReturn = true, MaxHeight = 180,
+                Text = string.Join(Environment.NewLine, source.Keywords.Concat(item.Tags.Where(x => x is not ("Favourites" or "Kept" or "Rejected"))).Distinct(StringComparer.OrdinalIgnoreCase)) };
+            var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "XMP keywords and rating", CloseButtonText = "Cancel",
+                PrimaryButtonText = "Export XMP", SecondaryButtonText = "Add keywords to library",
+                Content = new StackPanel { Spacing = 10, Children = { stars, tags, new TextBlock { TextWrapping = TextWrapping.Wrap,
+                Text = "Rating is exported to XMP. Import adds keywords only. Export creates a new sidecar and leaves existing metadata untouched." } } } };
+            var result = await dialog.ShowAsync();
+            if (result == ContentDialogResult.None || item != _item) return;
+            var words = tags.Text.Split(['\r','\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (result == ContentDialogResult.Secondary)
+            {
+                if (words.Any(t => t.Length > 40)) throw new InvalidDataException("Library keywords must be 40 characters or shorter.");
+                if (words.Length == 0) return;
+                await Api.TagFilesAsync([item.Id], words, []);
+                foreach (var t in words) if (!item.Has(t)) item.Tags.Add(t);
+                await Dialogs.ShowMessageAsync(XamlRoot, "Keywords saved", new TextBlock { Text = "The keywords were added to your library.", TextWrapping = TextWrapping.Wrap });
+                return;
+            }
+            var target = existing.Exists ? item.Path + ".filemind.xmp" : side;
+            var xml = new Sidecar(stars.SelectedIndex - 1, words).Xml();
+            var temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                await File.WriteAllTextAsync(temp, xml);
+                File.Move(temp, target, false);
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+            await Dialogs.ShowMessageAsync(XamlRoot, "Sidecar saved", new TextBlock { Text = target, TextWrapping = TextWrapping.Wrap });
+        }
+        catch (Exception ex) { await Dialogs.ShowMessageAsync(XamlRoot, "XMP could not be processed", new TextBlock { Text = ex.Message, TextWrapping = TextWrapping.Wrap }); }
+    }
+
     private async Task CopyFileAsync()
     {
         try { var d = new DataPackage { RequestedOperation = DataPackageOperation.Copy }; d.SetStorageItems([await StorageFile.GetFileFromPathAsync(_item.Path)]); Clipboard.SetContent(d); }
@@ -523,6 +572,7 @@ public sealed partial class ViewerPage : Page
 
     private void Show(int index)
     {
+        _videoStart = Stopwatch.GetTimestamp();
         _steppedAt = Stopwatch.GetTimestamp();
         CloseTextLayer();
         _stageImage = null;
@@ -714,7 +764,7 @@ public sealed partial class ViewerPage : Page
             case "video" when string.Equals(_item.Ext, ".mov", StringComparison.OrdinalIgnoreCase):
                 _ = BuildMovieAsync();
                 break;
-            case "video": BuildVideo(LocalFiles.UriOf(_item.Path), Api.FileUri(_item.Id)); break;
+            case "video": _ = StartVideoAsync(LocalFiles.UriOf(_item.Path), Api.FileUri(_item.Id), _cts.Token); break;
             case "audio": BuildAudio(); break;
             case "doc" when _item.Ext.Equals(".pdf", StringComparison.OrdinalIgnoreCase): BuildPdf(); break;
             case "doc" when _item.Ext.Equals(".docx", StringComparison.OrdinalIgnoreCase):
@@ -1091,7 +1141,7 @@ public sealed partial class ViewerPage : Page
             var made = await Api.PrepareSequenceAsync(id, ct);
             if (ct.IsCancellationRequested || _item.Id != id) return;
             MediaHost.Children.Clear();
-            BuildVideo(LocalFiles.UriOf(made), Api.FileUri(id));
+            await StartVideoAsync(LocalFiles.UriOf(made), Api.FileUri(id), ct);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -1120,7 +1170,7 @@ public sealed partial class ViewerPage : Page
             if (ct.IsCancellationRequested || _item.Id != id) return;
             MediaHost.Children.Remove(ring);
             _stale = [still];      // stays until the film itself is on screen
-            BuildVideo(LocalFiles.UriOf(made), Api.MovUri(id));
+            await StartVideoAsync(LocalFiles.UriOf(made), Api.MovUri(id), ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex)
@@ -1133,28 +1183,83 @@ public sealed partial class ViewerPage : Page
     }
 
     // Making a player takes half a frame. While someone steps through videos the next one is made ahead, away from the window.
+    // Only one idle, sourceless player. Hover never opens a file or starts audio.
+    private static Task<MediaPlayer>? _warming;
+    internal static async void WarmVideo()
+    {
+        if (_warming != null) return;
+        var pending = _warming = Task.Run(() => new MediaPlayer());
+        try
+        {
+            var player = await pending;
+            await Task.Delay(8000);
+            if (_warming != pending) return;
+            _warming = null;
+            await Task.Run(player.Dispose);
+        }
+        catch (Exception ex)
+        {
+            if (_warming == pending) _warming = null;
+            App.Log("video-warm", ex, ex.Message);
+        }
+    }
+
     private MediaPlayer? _spare;
 
-    private MediaPlayer TakePlayer()
+    private async Task PrepareSpareAsync(CancellationToken life)
     {
-        var player = Interlocked.Exchange(ref _spare, null) ?? new MediaPlayer();
-        var life = _cts.Token;
-        _ = Task.Run(async () =>
+        try
         {
-            await Task.Delay(400);
-            if (!life.IsCancellationRequested) Interlocked.Exchange(ref _spare, new MediaPlayer())?.Dispose();
-        });
-        return player;
+            await Task.Delay(400, life);
+            var next = await Task.Run(() => new MediaPlayer(), life);
+            // Publish on the UI thread so leaving the viewer cannot strand a player.
+            if (life.IsCancellationRequested || Interlocked.CompareExchange(ref _spare, next, null) != null)
+                await Task.Run(next.Dispose);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { App.Log("viewer-preload", ex, ex.Message); }
+    }
+
+    private async Task StartVideoAsync(Uri? local, Uri viaEngine, CancellationToken life)
+    {
+        try
+        {
+            if (life.IsCancellationRequested) return;
+            var ready = Interlocked.Exchange(ref _spare, null);
+            if (ready == null && MediaHost.Children.Count == 0)
+            {
+                var still = new Image { Source = new TileVm(_item, Api).Thumb, Stretch = Stretch.Uniform, IsHitTestVisible = false };
+                MediaHost.Children.Add(still);
+                _stale = [still];
+            }
+            var pending = ready == null ? _warming : null;
+            if (pending != null) _warming = null;
+            var player = ready ?? await (pending ?? Task.Run(() => new MediaPlayer(), life));
+            if (life.IsCancellationRequested)
+            {
+                await Task.Run(player.Dispose);
+                return;
+            }
+            BuildVideo(local, viaEngine, player);
+            _ = PrepareSpareAsync(life);
+        }
+        catch (OperationCanceledException) when (life.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (life.IsCancellationRequested) return;
+            App.Log("viewer-video", ex, ex.Message);
+            Teardown();
+            ShowStageMessage("This video could not be played. Try Open to use another app.");
+        }
     }
 
     /// <summary>Plays from the disk. The engine's address is only for a file Windows won't open by its path.</summary>
-    private void BuildVideo(Uri? local, Uri viaEngine)
+    private void BuildVideo(Uri? local, Uri viaEngine, MediaPlayer player)
     {
+        _player = player;
         _volume = 0.5;      // a video always opens at half volume
-        var player = TakePlayer();
         (player.Volume, player.AutoPlay, player.IsLoopingEnabled) = (_volume, true, true);
         player.IsMuted = Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") is "viewer-mov" or "clicks";
-        _player = player;
         if (_openAt is { } at)
         {
             _openAt = null;                                            // seek to the moment and mark it, so Export saves just that clip
@@ -1219,6 +1324,19 @@ public sealed partial class ViewerPage : Page
         }
         VolumeSlider.Value = _volume * 100;
         if (Timed is not null) { player.IsMuted = true; player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(() => { if (_player == player) Clocked("video"); }); }
+        // Remove the cover on the first advancing playback position. The 200 ms
+        // transport timer remains a fallback for paused clips and unusual codecs.
+        void Started(MediaPlaybackSession session, object args)
+        {
+            try
+            {
+                if (session.Position <= TimeSpan.Zero) return;
+                session.PositionChanged -= Started;
+                DispatcherQueue.TryEnqueue(() => RevealPlayingVideo(player));
+            }
+            catch (Exception ex) { if (_player == player) App.Log("video-position", ex, ex.Message); }
+        }
+        player.PlaybackSession.PositionChanged += Started;
         HookPlayer(player, true);
         element.Tapped += (_, _) => TogglePlay();
         player.Source = MediaSource.CreateFromUri(local ?? viaEngine);
@@ -1378,7 +1496,18 @@ public sealed partial class ViewerPage : Page
     private double _shownLength;
     private bool _scrubbing;
     // The clock of the first film after a start runs ahead of its picture while Windows sets up the decoder.
-    private static bool _playedOne;
+    private long _videoStart;
+    private void RevealPlayingVideo(MediaPlayer player)
+    {
+        if (_player != player || (_videoCover == null && _revealVideo == null)) return;
+        _revealVideo?.Invoke();
+        _revealVideo = null;
+        if (_videoCover != null) MediaHost.Children.Remove(_videoCover);
+        _videoCover = null;
+        if (Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") is "viewer-mov" or "clicks")
+            App.Log("video-start", null, $"Cover removed after {Stopwatch.GetElapsedTime(_videoStart).TotalMilliseconds:F0} ms, position {player.PlaybackSession.Position.TotalSeconds:F3}s");
+        LookAhead();
+    }
     private Image? _videoCover;
     private Action? _revealVideo;
     private void UpdateProgress()
@@ -1391,17 +1520,7 @@ public sealed partial class ViewerPage : Page
             var p = _player.PlaybackSession.Position.TotalSeconds;
             // A player says "paused" for a moment while it is still opening. Only one that stays that way has no first frame coming.
             _pausedFor = _player.PlaybackSession.PlaybackState == MediaPlaybackState.Paused ? _pausedFor + 1 : 0;
-            if ((_videoCover != null || _revealVideo != null) && (p > (_playedOne ? 0.1 : 0.4) || _pausedFor > 3))
-            {
-                if (Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") == "viewer-mov")
-                    App.Log("dev-mov", null, $"Playback position {p:F3}s");
-                _playedOne = true;
-                _revealVideo?.Invoke();
-                _revealVideo = null;
-                if (_videoCover != null) FadeAway([_videoCover]);
-                _videoCover = null;
-                LookAhead();
-            }
+            if (p > 0 || _pausedFor > 3) RevealPlayingVideo(_player);
             if (_scrubbing) return;
             _settingPosition = true;
             SeekSlider.Value = d > 0 ? Math.Clamp(p / d * 1000, 0, 1000) : 0;
@@ -1465,7 +1584,9 @@ public sealed partial class ViewerPage : Page
         if (_item.Kind != "video") return await StorageFile.GetFileFromPathAsync(_item.Path);
         var ffmpeg = FindFfmpeg();
         if (ffmpeg is null) { await Toast("ffmpeg isn't available, so the frame can't be read."); return null; }
-        var png = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"{System.IO.Path.GetFileNameWithoutExtension(_item.Name)}-frame-{Guid.NewGuid():N}.png");
+        var tempDir = DriveCatalogue.Drive == null ? System.IO.Path.GetTempPath()
+            : System.IO.Path.Combine(AppRuntime.Current.Paths.Data, "tmp");
+        var png = System.IO.Path.Combine(tempDir, $"{System.IO.Path.GetFileNameWithoutExtension(_item.Name)}-frame-{Guid.NewGuid():N}.png");
         var at = _player?.PlaybackSession.Position.TotalSeconds ?? 0;
         var psi = new ProcessStartInfo(ffmpeg) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardError = true };
         foreach (var a in new[] { "-v", "error", "-ss", at.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture), "-i", _item.Path, "-frames:v", "1", "-y", png }) psi.ArgumentList.Add(a);
@@ -2068,7 +2189,19 @@ public sealed partial class ViewerPage : Page
             DispatcherQueue.TryEnqueue(() => MoreBelowHost.MinHeight = 0);
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { if (ct.IsCancellationRequested) return; ResetSimilar(); App.Log("viewer-similar", ex, ex.Message); MoreNote.Text = SideNote.Text = "Couldn't find similar files just now."; }
+        catch (Exception ex)
+        {
+            if (ct.IsCancellationRequested) return;
+            ResetSimilar();
+            MoreBelowHost.MinHeight = 0;
+            if (ex is EngineException { Status: 400, Message: "File not indexed yet" })
+                MoreNote.Text = SideNote.Text = "Similar files will be available after indexing.";
+            else
+            {
+                App.Log("viewer-similar", ex, ex.Message);
+                MoreNote.Text = SideNote.Text = "Couldn't find similar files just now.";
+            }
+        }
     }
 
     private void Scroll_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e)

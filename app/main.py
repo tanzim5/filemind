@@ -83,8 +83,18 @@ logging.getLogger("asyncio").addFilter(_ClientGone())
 @app.on_event("startup")
 def _startup():
     """Only opens the database, so the app answers at once; everything else settles in the background."""
+    from . import catalogue
+    portable = os.environ.get("FILEMIND_PORTABLE_DRIVE")
+    if portable:
+        catalogue.check_drive(db.DATA_DIR, portable, os.environ["FILEMIND_DRIVE_ID"])
+    if (portable or os.environ.get("FILEMIND_AUTO_BACKUP") == "1") and db.DB_PATH.is_file():
+        catalogue.before_upgrade(db.DB_PATH)
     db.init()
+    if portable:
+        catalogue.relink(db.conn(), portable, os.environ["FILEMIND_DRIVE_ID"])
     import threading
+    if os.environ.get("FILEMIND_AUTO_BACKUP") == "1":
+        threading.Thread(target=catalogue.periodic, args=(db.DB_PATH,), daemon=True).start()
     try:                              # 40 worker threads by default, each with its own database connection
         from anyio import to_thread
         to_thread.current_default_thread_limiter().total_tokens = 16
@@ -355,11 +365,24 @@ def roots():
     return out
 
 
+@app.post("/api/catalogue/backup")
+def backup_catalogue():
+    from . import catalogue
+    try:
+        catalogue.backup(db.DB_PATH, force=True)
+        return {"ok": True}
+    except (OSError, ValueError, sqlite3.Error):
+        raise HTTPException(500, "Backup failed. Check free space and write access.")
+
+
 @app.post("/api/roots")
 def add_root(body: dict = Body(...)):
     path = os.path.abspath(os.path.expandvars(os.path.expanduser(body.get("path", ""))))
     if not os.path.isdir(path):
         raise HTTPException(400, f"Not a folder: {path}")
+    if drive := os.environ.get("FILEMIND_PORTABLE_DRIVE"):
+        if Path(path).resolve().drive.lower() != drive.lower() or Path(path).resolve().is_relative_to(db.DATA_DIR.parent.resolve()):
+            raise HTTPException(400, "Choose content on this catalogue drive, outside its File Mind folder.")
     if Path(path).is_relative_to(db.DATA_DIR):
         raise HTTPException(400, "That folder holds File Mind's own data, so it can't be added.")
     c = db.conn()
@@ -482,12 +505,42 @@ def _months(stamps: list) -> list[list[int]]:
     while left:
         when = time.localtime(min(max(0, left[-1]), 32_000_000_000))      # Windows' clock ends with the year 3000
         # ...and doesn't start before 1970, which is where files without a date end up.
-        start = time.mktime((when.tm_year, when.tm_mon, 1, 0, 0, 0, 0, 0, -1)) if when.tm_year > 1970 else float("-inf")
+        start = time.mktime((when.tm_year, when.tm_mon, 1, 0, 0, 0, 0, 0, -1)) if (when.tm_year, when.tm_mon) > (1970, 1) else float("-inf")
         cut = bisect.bisect_left(left, start)
         cut = min(cut, len(left) - 1)               # always moves on, whatever the clock says
         out.append([when.tm_year, when.tm_mon, len(left) - cut])
         del left[cut:]
     return out
+
+
+_page_counts = threading.local()
+
+
+@app.get("/api/formats")
+def formats():
+    visible = hide.sql()
+    scope = " AND " + visible if visible else ""
+    rows = db.conn().execute("SELECT lower(f.ext), count(*) FROM files f WHERE f.status='done' "
+                            "AND f.ext LIKE '.%'" + scope + " GROUP BY lower(f.ext) ORDER BY count(*) DESC, 1")
+    return {"formats": dict(rows)}
+
+
+def _page_count(c, scope, args):
+    # Per-connection: data_version covers other writers, total_changes covers this one.
+    # Never reuse results in a transaction, including one which may roll back.
+    if c.in_transaction:
+        return c.execute("SELECT COUNT(*)" + scope, args).fetchone()[0]
+    version = (c, c.total_changes, c.execute("PRAGMA data_version").fetchone()[0])
+    if getattr(_page_counts, "version", None) != version:
+        _page_counts.version = version
+        _page_counts.values = {}
+    counts = _page_counts.values
+    key = (scope, tuple(args))
+    if key not in counts:
+        if len(counts) >= 16:
+            counts.clear()
+        counts[key] = c.execute("SELECT COUNT(*)" + scope, args).fetchone()[0]
+    return counts[key]
 
 
 @app.get("/api/files")
@@ -502,19 +555,26 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
           min_fps: float | None = None, aspect: str | None = None,
           codec: str | None = None, ids_only: bool = False, tag: str | None = None, label: str | None = None,
           media: bool = False, directory: str | None = None, name: str | None = None,
-          months: bool = False, stacks: bool = False):
+          months: bool = False, stacks: bool = False, extension: str | None = None):
     where, args = ["f.status='done'"], []      # only fully read files; never half-processed cards
     if media:                                   # the All page can show just pictures and videos
         where.append("f.kind IN ('image','video')")
     shown = hide.sql()
     if shown:
         where.append(shown)
+    if extension:
+        where.append("f.ext=? COLLATE NOCASE")
+        args.append(extension)
     if name:
         # Every word has to appear somewhere in the path, in any order: "contact mobile" finds
         # shots/contact.mobile.png. This is what the launcher answers with while the model is still loading.
+        # Scan the existing covering path index, then read only matching file rows.
+        terms = []
         for word in str(name).split()[:6]:
-            where.append("f.path LIKE ? ESCAPE '\\'")
+            terms.append("path LIKE ? ESCAPE '\\'")
             args.append("%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
+        if terms:
+            where.append("f.id IN (SELECT id FROM files WHERE " + " AND ".join(terms) + ")")
     if directory:
         wanted_dir = os.path.normcase(directory)
         if _parents_ready(_library_generation()):
@@ -588,8 +648,19 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
             return {"total": len(shown), "every": len(made), "files": _rows_of(shown[max(0, offset):max(0, offset) + limit], takes)}
         if months:
             return {"months": _months(_lists("f.mtime", scope, args)[0]) if dated else []}
-        total = c.execute("SELECT COUNT(*)" + scope, args).fetchone()[0]
-        page = _lists("f.id", ordered + " LIMIT ? OFFSET ?", [*args, max(0, limit), max(0, offset)])[0]
+        if name:
+            # Count and page one set of matches. Avoid a second substring scan per keystroke.
+            hits = _lists("f.id", ordered, args)[0]
+            return {"total": len(hits), "files": _rows_of(hits[offset:offset + limit], {})}
+        total = _page_count(c, scope, args)
+        # Walk the nearer end of a covering index. Reverse the tie-break too.
+        if order in ("f.mtime DESC", "f.size DESC") and total // 2 < offset < total:
+            end = min(offset + limit, total)
+            reverse = scope + " ORDER BY " + order.replace(" DESC", " ASC") + ", f.id DESC"
+            page = _lists("f.id", reverse + " LIMIT ? OFFSET ?", [*args, end - offset, total - end])[0]
+            page.reverse()
+        else:
+            page = _lists("f.id", ordered + " LIMIT ? OFFSET ?", [*args, limit, offset])[0]
         return {"total": total, "files": _rows_of(page, {})}
     ids, dates, names, doms = _lists(f"f.id,f.mtime,{'f.name' if pattern else 'NULL'},{'f.dom' if near or sort == 'color' else 'NULL'}",
                                      f"FROM files f WHERE {' AND '.join(where)} ORDER BY {order}, f.id", args)
@@ -626,21 +697,25 @@ def files(root: int | None = None, kind: str | None = None, project: int | None 
 
 _COLOUR_KEYS = {k for k, *_ in colors_mod.SWATCHES}
 _folds: dict[tuple, tuple] = {}
+_folds_lock = threading.Lock()
 
 
 def _folded(ordered: str, args: tuple, keep: bool) -> tuple[list[int], dict[int, list[int]], dict[int, float]]:
     """(the files a list shows, their stacks, every file with its date). The whole list has to be read to fold it, so what was
     just read is used again for its next pages: a few seconds, and only while nothing in the library changed."""
     key, stack, tags = (ordered, args, _library_generation()), stacks_mod.of(), _file_tags()
+    keep = keep and key[-1] is not None
     if keep and (hit := _folds.get(key)) and hit[1] is stack and hit[2] is tags and time.monotonic() - hit[0] < 5:
         return hit[3]
     ids, dates = _lists("f.id,f.mtime", ordered, args)
     made = dict(zip(ids, dates))
     out = (*stacks_mod.fold(ids, _take_rank), made)
     if keep:
-        while len(_folds) >= 4:
-            _folds.pop(next(iter(_folds)), None)
-        _folds[key] = time.monotonic(), stack, tags, out
+        # Concurrent requests can finish folding at the same time. Only serialize publication.
+        with _folds_lock:
+            if key not in _folds and len(_folds) >= 4:
+                _folds.pop(next(iter(_folds)))
+            _folds[key] = time.monotonic(), stack, tags, out
     return out
 
 
@@ -910,7 +985,7 @@ def tags_delete(name: str):
     return tags_list()
 
 
-_SCOPE_KEYS = ("root", "directory", "kind", "project", "unassigned", "color", "near", "source", "pattern", "discover", "tag", "label", "media")
+_SCOPE_KEYS = ("extension", "root", "directory", "kind", "project", "unassigned", "color", "near", "source", "pattern", "discover", "tag", "label", "media")
 
 
 @app.post("/api/facets")
@@ -1336,7 +1411,8 @@ def _search_filter(body):
     group = discover_mod.file_ids(str(body["discover"])) if body.get("discover") else None
     directory = os.path.normcase(body.get("directory") or "")
     pattern = body.get("pattern")
-    if not (pattern or directory or color or source or project or tagged is not None or labelled is not None or hidden or group is not None or any(value is not None for value in filters.values())):
+    extension = (body.get("extension") or "").lower()
+    if not (extension or pattern or directory or color or source or project or tagged is not None or labelled is not None or hidden or group is not None or any(value is not None for value in filters.values())):
         return None
     members = None
     if project:
@@ -1345,6 +1421,8 @@ def _search_filter(body):
             members = {r[0] for r in db.conn().execute("SELECT file_id FROM project_files WHERE project_id=?", (project,))}
 
     def keep(r):
+        if extension and os.path.splitext(r["path"])[1].lower() != extension:
+            return False
         if pattern and (names_mod.source_of_row(r) or names_mod.signature(r["name"]) != pattern):
             return False
         if directory and os.path.normcase(os.path.dirname(r["path"])) != directory:
@@ -1390,6 +1468,8 @@ def _search_filter(body):
         where, args, left = ["f.status='done'"], [], None
         if color:
             where.append(f"instr(f.pal, '\"{color}\"')>0 AND {_share_sql(color)}>={colors_mod.MIN_SHARE}" if color in _COLOUR_KEYS else "0")
+        if extension:
+            where.append("f.ext=? COLLATE NOCASE"); args.append(extension)
         if directory and _parents_ready(_library_generation()):
             where.append("f.parent=?"); args.append(directory)
         if len(where) > 1:
@@ -1744,9 +1824,23 @@ async def voice_stream_ws(ws: WebSocket):
         await ws.close(code=1008)
         return
     await ws.accept()
-    voice_warm()                                  # loads while the first words are being spoken, not after them
     try:
-        await voice_stream.run(ws, lambda text, ctx: understand_mod.understand(text, **_ask_context(ctx)), prepare_fn=_prepare_search)
+        options = {}
+        if "tiny" in ws.query_params:
+            from . import tiny_asr
+            import asyncio
+            lang = ws.query_params["tiny"]
+            try:
+                await asyncio.to_thread(tiny_asr.read, lang)
+            except Exception:
+                await ws.send_json({"type": "error", "code": "tiny_unavailable",
+                                    "message": "TinyASR unavailable. Choose Windows speech in Settings."})
+                return
+            options = dict(make_recogniser=lambda: tiny_asr.Recogniser(lang), require_model=False)
+        else:
+            voice_warm()
+        await voice_stream.run(ws, lambda text, ctx: understand_mod.understand(text, **_ask_context(ctx)),
+                               prepare_fn=_prepare_search, **options)
     finally:
         try:
             await ws.close()                      # a proper close, so the app still receives the last message

@@ -48,6 +48,55 @@ class KeptTests(unittest.TestCase):
     def folder(self, *parts):
         return os.path.join(self.root, *parts)
 
+    def test_page_count_tracks_commit_rollback_and_external_deletion(self):
+        import sqlite3
+        self.add(1, "a.png")
+        self.assertEqual(main.files()["total"], 1)
+        self.c.execute("DELETE FROM files")
+        self.assertEqual(main.files()["total"], 0)
+        self.c.rollback()
+        self.assertEqual(main.files()["total"], 1)
+        self.add(2, "b.png")
+        self.assertEqual(main.files()["total"], 2)
+        other = sqlite3.connect(db.DB_PATH)
+        self.addCleanup(other.close)
+        with other:
+            other.execute("DELETE FROM files WHERE id=1")
+        self.assertEqual(main.files()["total"], 1)
+
+    def test_path_search_literals_and_paging(self):
+        for i, name in enumerate(["100%_takeA", "100xaTake", "100%_takeB"], 1):
+            self.add(i, "shots", name + ".png")
+        page = main.files(name="100%_take shots", root=1, sort="name", limit=1, offset=1)
+        self.assertEqual(page["total"], 2)
+        self.assertEqual([x["id"] for x in page["files"]], [3])
+
+    def test_tail_pages_keep_ties_and_partial_pages_in_order(self):
+        for i in range(1, 10):
+            self.add(i, str(i) + ".png")
+        self.c.execute("UPDATE files SET mtime=100")
+        self.c.commit()
+        for sort in ("mtime", "size"):
+            for offset in (5, 7, 9, 12):
+                page = main.files(media=True, sort=sort, offset=offset, limit=3)
+                self.assertEqual([x["id"] for x in page["files"]], list(range(1, 10))[offset:offset+3])
+
+    def test_format_menu_matches_browse_and_search(self):
+        self.add(1, "frame.PNG")
+        self.add(2, "frame.png.jpg")
+        self.add(3, "frame.png")
+        self.assertEqual(main.formats()["formats"], {".png": 2, ".jpg": 1})
+        self.assertEqual(sorted(main.files(extension=".PNG", ids_only=True)["ids"]), [1, 3])
+        self.assertEqual(main.files(extension=".png", kind="video")["total"], 0)
+        keep = main._search_filter({"extension": ".png"})
+        self.assertTrue(keep(self.c.execute("SELECT * FROM files WHERE id=1").fetchone()))
+        self.assertEqual(keep.only(), {1, 3})
+
+    def test_first_year_keeps_month_boundaries(self):
+        import time
+        stamps = [time.mktime((1970, m, 15, 12, 0, 0, 0, 0, -1)) for m in (1, 2, 3)]
+        self.assertEqual(main._months(stamps), [[1970, m, 1] for m in (3, 2, 1)])
+
     # ---- folders left out
     def test_a_folder_can_be_left_out_and_one_inside_it_stays(self):
         self.add(1, "a.png"); self.add(2, "Comfy", "x.png"); self.add(3, "Comfy", "nodes", "y.png"); self.add(4, "Comfy", "output", "z.png"); self.add(5, "Comfy2", "q.png")

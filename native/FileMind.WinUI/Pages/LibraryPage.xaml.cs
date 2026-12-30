@@ -49,12 +49,16 @@ public sealed partial class LibraryPage : Page
     public void DevScrollExercise()
     {
         var step = 0;
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(Environment.GetEnvironmentVariable("FILEMIND_DEV_STEPS") == "fast" ? 140 : 700) };
         timer.Tick += (_, _) =>
         {
             var reach = Math.Max(0, TileScroll.ScrollableHeight);
             if (reach < 200) return;                       // tiles are not in yet
             var stops = 16;
+            var pictures = Layout.Built.Where(i => i < _tiles.Count && _tiles[i].HasThumb && !_tiles[i].IsWord).ToList();
+            var waiting = pictures.Where(i => !_tiles[i].PictureReady).ToList();
+            int missing = waiting.Count(i => TileRepeater.TryGetElement(i) is not Pressable { Background: ImageBrush });
+            App.Log("previews", null, $"step {step}: {pictures.Count - waiting.Count}/{pictures.Count} decoded, {missing} without preview");
             if (step >= stops * 2) { timer.Stop(); FrameWatch.Mark("scroll done"); return; }
             var at = step < stops ? step : stops * 2 - step;
             FrameWatch.Mark($"scroll {at}/{stops}");
@@ -161,14 +165,22 @@ public sealed partial class LibraryPage : Page
         _filtersStack.Children.Clear();
         var byKey = new Dictionary<string, UIElement>
         {
-            ["types"] = SecTypes, ["sources"] = SecSources, ["palette"] = QuickColours,
+            ["formats"] = _formatSection, ["types"] = SecTypes, ["sources"] = SecSources, ["palette"] = QuickColours,
             ["refine"] = SecDetails, ["colours"] = SecColours, ["moods"] = SecMoods, ["folders"] = SecFolders,
         };
         // Colour shortcuts share the same query as the full palette in Filters.
         foreach (var key in OrderedSectionKeys())
         {
             byKey[key].Visibility = Visibility.Visible;
-            SectionStack.Children.Add(byKey[key]);
+            if (key != "formats" || Settings.SidebarFilters.Contains(key)) SectionStack.Children.Add(byKey[key]);
+            if (key == "palette") SectionStack.Children.Add(_pins);
+        }
+        RefreshPins();
+        SectionStack.Children.Add(_sideFacets);
+        _filtersStack.Children.Add(SidebarOptions());
+        void Place(string key, UIElement part)
+        {
+            (Settings.SidebarFilters.Contains(key) ? SectionStack : _filtersStack).Children.Add(part);
         }
         FiltersBtn.Visibility = Visibility.Visible;
         var media = new ToggleSwitch { Header = "Only pictures and videos on All", IsOn = FileQuery.DefaultMediaOnly, OnContent = "", OffContent = "" };
@@ -193,35 +205,50 @@ public sealed partial class LibraryPage : Page
         foreach (var key in new[] { "refine", "colours", "moods", "folders" })
         {
             byKey[key].Visibility = Visibility.Visible;
-            _filtersStack.Children.Add(byKey[key]);
+            Place(key, byKey[key]);
         }
         SecLabels.Visibility = Visibility.Visible;
-        _filtersStack.Children.Add(SecLabels);
-        DispatcherQueue.TryEnqueue(() => FitSidebar(true));
+        Place("labels", SecLabels);
     }
 
 
     // The detailed filters (Refine, Colours, Looks & moods, Folders) open from the Filters button in the toolbar.
-    private readonly HidePanel _hidePanel = new();
+    private readonly HidePanel _hidePanel = new(false);
+    private readonly StackPanel _formatSection = new() { Spacing = 6 };
     private readonly StackPanel _filtersStack = new() { Spacing = 18, Padding = new Thickness(4, 4, 8, 8), Width = 340 };
+
+    private readonly Button ClearFiltersBtn = new() { Content = "Clear filters", FontSize = 12, Height = 28,
+        Padding = new Thickness(10, 0, 10, 0), Visibility = Visibility.Collapsed };
 
     private void BuildFiltersFlyout()
     {
+        var content = new Grid { RowSpacing = 8 };
+        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        content.RowDefinitions.Add(new RowDefinition());
+        var bar = new Grid();
+        bar.Children.Add(new TextBlock { Text = "Filters", FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        ClearFiltersBtn.Style = Ui.Style("GlassButton");
+        ClearFiltersBtn.Click += ClearFilters_Click;
+        ClearFiltersBtn.HorizontalAlignment = HorizontalAlignment.Right;
+        bar.Children.Add(ClearFiltersBtn);
+        content.Children.Add(bar);
         var scroll = new ScrollViewer { Content = _filtersStack, MaxHeight = 640, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        FiltersBtn.Flyout = new Flyout { Content = scroll, Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight }.Inside();
+        Grid.SetRow(scroll, 1);
+        content.Children.Add(scroll);
+        FiltersBtn.Flyout = new Flyout { Content = content, AreOpenCloseAnimationsEnabled = false, Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight }.Inside();
         FiltersBtn.Flyout.Opening += (_, _) => Filters_Opening();
         FiltersBtn.Flyout.Closed += (_, _) => _filtersOpen = false;
     }
 
     /// <summary>How many of the Filters-panel filters are on: Refine choices, a colour, a folder.</summary>
-    private int FilterCount() => _q.DetailFilters().Count + (_q.Color is not null ? 1 : 0) + (_q.Near is not null ? 1 : 0) + (_q.Root is not null || _q.DirectoryPath is not null ? 1 : 0) + (_q.Tag is null ? 0 : 1) + ActiveLabels().Count;
+    private int FilterCount() => (_q.Kind == "all" ? 0 : 1) + (_q.Source == null ? 0 : 1) + (_q.Pattern == null ? 0 : 1) + (_q.Extension == null ? 0 : 1) + _q.DetailFilters().Count + (_q.Color is not null ? 1 : 0) + (_q.Near is not null ? 1 : 0) + (_q.Root is not null || _q.DirectoryPath is not null ? 1 : 0) + (_q.Tag is null ? 0 : 1) + ActiveLabels().Count;
 
     /// <summary>The sidebar sections in the default order, with their names for Settings.</summary>
     public static (string Key, string Name)[] SidebarSections => BarSections;
 
     private static readonly (string Key, string Name)[] BarSections =
     [
-        ("types", "File types"), ("sources", "Sources"), ("palette", "Colours"),
+        ("types", "Media categories"), ("sources", "Sources"), ("palette", "Colours"), ("formats", "File types"),
     ];
 
     /// <summary>The order chosen in Settings; sections it doesn't mention keep their default place after it.</summary>
@@ -257,7 +284,7 @@ public sealed partial class LibraryPage : Page
         var header = (FrameworkElement)sec.Children[0];
         sec.Children.Clear();
         var none = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        if (key is "sources" or "palette")
+        if (key is "sources" or "palette" or "formats")
         {
             var toggle = new Button
             {
@@ -277,7 +304,6 @@ public sealed partial class LibraryPage : Page
                 var folded = body.Visibility == Visibility.Visible;
                 SetFolded(key, folded);
                 Apply(folded);
-                DispatcherQueue.TryEnqueue(() => FitSidebar(true));
             };
             sec.Children.Add(toggle);
             sec.Children.Add(body);
@@ -327,7 +353,6 @@ public sealed partial class LibraryPage : Page
     public LibraryPage()
     {
         InitializeComponent();
-        _rest.Tick += (_, _) => PicturesNow();
         TileRepeater.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(120) };
         SortMenu.Inside(); LayoutMenu.Inside();
         foreach (var (sec, key) in new (StackPanel, string)[] { (SecLabels, "labels"), (SecSources, "sources"), (QuickColours, "palette"), (SecDetails, "refine"),
@@ -335,10 +360,20 @@ public sealed partial class LibraryPage : Page
             MakeCollapsible(sec, key);
         Current = this;
         KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
-        SideScroll.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(() => FitSidebar(true));
+        _formatSection.Children.Add(new TextBlock { Text = "File types", Style = Ui.Style("SectionLabel") });
+        _formatSection.Children.Add(_hidePanel.TypeChips);
+        _formatSection.Children.Add(_hidePanel.ToggleTypes);
+        _formatSection.Children.Add(_hidePanel.MoreTypes);
+        MakeCollapsible(_formatSection, "formats");
         BuildFiltersFlyout();
         ApplySections();
         ApplySurface();
+        SearchBox.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (Settings.SearchSuggestions && _historyList == null && SearchBox.Text.Length == 0 &&
+                e.GetCurrentPoint(SearchBox).Properties.IsLeftButtonPressed)
+                _ = HistoryAsync();
+        }), true);
         SearchPill.SizeChanged += (_, e) => ChipScroll.MaxWidth = Math.Max(48, e.NewSize.Width * .48);
         QueryTags.SizeChanged += (_, _) => ChipScroll.ChangeView(ChipScroll.ScrollableWidth, null, null, true);
         AddAccelerator(VirtualKey.J, VirtualKeyModifiers.Control, () => { Workspace_Click(ToolsBtn, new RoutedEventArgs()); return Task.CompletedTask; }, true);
@@ -354,8 +389,8 @@ public sealed partial class LibraryPage : Page
             TileRepeater.ElementPrepared += (_, _) => ClickBench.Tiles++;
             _tiles.CollectionChanged += (_, _) => ClickBench.Changed();
         }
-        Layout.Racing = ColoursFirst;
         Layout.Target = Settings.TileSize; Layout.Gap = Settings.TileGap;
+        Layout.HeadersChanged += DrawHeaders;
         Layout.Mode = ParseMode(Settings.Layout);
         _timer.Tick += async (_, _) => { if (App.Window is not { Resting: true }) await PollAsync(); };
         _goneTimer.Tick += async (_, _) => await HideGoneAsync();
@@ -365,6 +400,14 @@ public sealed partial class LibraryPage : Page
         _detailDebounce.Tick += async (_, _) => { _detailDebounce.Stop(); await ApplyDetailFieldsAsync(); };
 
         AddAccelerator(VirtualKey.A, VirtualKeyModifiers.Control, async () => await SelectAllAsync(), false);
+        AddAccelerator(VirtualKey.F6, VirtualKeyModifiers.None, () =>
+        {
+            var focus = FocusManager.GetFocusedElement(XamlRoot);
+            if (ReferenceEquals(focus, SearchBox)) FiltersBtn.Focus(FocusState.Keyboard);
+            else if (ReferenceEquals(focus, FiltersBtn) && _hidePanel.TypeChips.Children.FirstOrDefault() is Control chip && chip.Focus(FocusState.Keyboard)) { }
+            else SearchBox.Focus(FocusState.Keyboard);
+            return Task.CompletedTask;
+        }, true);
         AddAccelerator(VirtualKey.F, VirtualKeyModifiers.Control, () => { SearchBox.Focus(FocusState.Programmatic); return Task.CompletedTask; }, true);
         // Single keys (never while typing in a box): / search, F favourite, 1-7 colour label, 0 no label for the selected files.
         AddAccelerator((VirtualKey)191, VirtualKeyModifiers.None, () => { SearchBox.Focus(FocusState.Programmatic); return Task.CompletedTask; }, false);
@@ -427,7 +470,6 @@ public sealed partial class LibraryPage : Page
             Busy.IsActive = false;
             StopScrub();
             CancelVoice();
-            PicturesNow();
         };
     }
 
@@ -494,7 +536,7 @@ public sealed partial class LibraryPage : Page
     {
         var strip = SuggestStrip.Visibility == Visibility.Visible ? SuggestStrip.ActualHeight + 8 : 0;
         SuggestStrip.Margin = new Thickness(0, _bandH + 4, 0, 0);
-        TileRepeater.Margin = new Thickness(0, _bandH + 4 + strip, 0, 24);
+        DateHeaders.Margin = TileRepeater.Margin = new Thickness(0, _bandH + 4 + strip, 0, 24);
         Rail.Margin = new Thickness(0, _bandH + 12, -12, 18);
     }
 
@@ -563,11 +605,11 @@ public sealed partial class LibraryPage : Page
             for (var i = 0; i <= 180; i++) { Rail.DevPoint(i <= 120 ? i / 120.0 : 1 - (i - 120) / 120.0, true); await Task.Delay(16); }
             while (_jumping) await Task.Delay(10);
             var built = Layout.Built.Where(i => i < _tiles.Count).ToList();
-            App.Log("timeline-drag", null, $"stopped with {built.Count} tiles, colours only {TileVm.ColoursOnly}, pictures in {built.Count(i => _tiles[i].ThumbOpacity > 0)}");
+            App.Log("timeline-drag", null, $"stopped with {built.Count} tiles, pictures in {built.Count(i => _tiles[i].PictureReady)}");
             await Task.Delay(700);
             FrameWatch.Mark("drag done");
             built = Layout.Built.Where(i => i < _tiles.Count).ToList();
-            App.Log("timeline-drag", null, $"0.7 s later {built.Count} tiles, colours only {TileVm.ColoursOnly}, with a picture {built.Count(i => _tiles[i].Item.HasThumb && !_tiles[i].IsWord)}, faded in {built.Count(i => _tiles[i].ThumbOpacity > 0)}");
+            App.Log("timeline-drag", null, $"0.7 s later {built.Count} tiles, with a picture {built.Count(i => _tiles[i].Item.HasThumb && !_tiles[i].IsWord)}, decoded {built.Count(i => _tiles[i].PictureReady)}");
             return;
         }
         var auto = App.Window!.AutoScroll;
@@ -601,6 +643,7 @@ public sealed partial class LibraryPage : Page
             var stats = Api.GetStatsAsync(); var roots = Api.GetRootsAsync(); var colors = Api.GetColorsAsync(); var moods = Api.GetMoodsAsync();
             var projects = Api.GetProjectsAsync(); var tags = Api.GetTagsAsync(); var labels = Api.GetLabelsAsync();
             await Task.WhenAll(stats, roots, colors, moods, projects, tags, labels);
+            _ = _hidePanel.FillAsync();
             _stats = stats.Result; _roots = roots.Result; LeaveOut.Roots = _roots.Select(r => r.Path).ToList(); WatchRoots(); _colors = colors.Result; _moods = moods.Result;
             App.Window?.SetCount("library", _stats.Total > 0 ? _stats.Total.ToString("N0") : "");
             _projects = projects.Result; _tagList = tags.Result.Tags; _labelList = labels.Result.Labels;
@@ -622,6 +665,7 @@ public sealed partial class LibraryPage : Page
 
     private async Task RefreshHiddenAsync()
     {
+        _ = _hidePanel.FillAsync();
         try { _stats = await Api.GetStatsAsync(); RebuildPanels(); UpdateTitle(); }
         catch (Exception ex) { App.Log("hidden", ex, ex.Message); }
     }
@@ -796,29 +840,9 @@ public sealed partial class LibraryPage : Page
     }
 
     /// <summary>Goes to a place in the list. Everything up to it is fetched first, in big pages; while that happens the newest wish wins.</summary>
-    private readonly DispatcherTimer _rest = new() { Interval = TimeSpan.FromMilliseconds(80) };
-
-    /// <summary>The ruler is moving far, or the list flies by: tiny pictures only. Once it rests, the sharp ones of where it stopped fade in.</summary>
-    private void ColoursFirst()
-    {
-        TileVm.ColoursOnly = true;
-        _rest.Stop();
-        _rest.Start();
-    }
-
-    private void PicturesNow()
-    {
-        _rest.Stop();
-        if (!TileVm.ColoursOnly) return;
-        TileVm.ColoursOnly = false;
-        foreach (var i in Layout.Built.Where(i => i < _tiles.Count).ToList()) _tiles[i].ShowPicture();
-        TileRepeater.InvalidateMeasure();        // and the rows just outside the window
-    }
-
     private async void Rail_Jump(int index)
     {
         _jumpTo = index;
-        ColoursFirst();
         if (_jumping) return;
         _jumping = true;
         try
@@ -1064,8 +1088,11 @@ public sealed partial class LibraryPage : Page
         catch (Exception ex) { App.Log("quiet-refresh", ex, ex.Message); }
     }
 
+    private long _lastScroll;
     private void TileScroll_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
     {
+        if (Layout.Headers.Count > 0) DrawHeaders();
+        _lastScroll = Environment.TickCount64;
         if (_behind && TileScroll.VerticalOffset < 40) _ = RefreshQuietlyAsync();
         FollowTimeline(true);
         _guides?.Pause();
@@ -1542,6 +1569,13 @@ public sealed partial class LibraryPage : Page
     {
         if (e.Key == VirtualKey.Escape && _historyList != null) { CloseHistory(); e.Handled = true; return; }
         if (e.Key == VirtualKey.Down && _historyList == null) { e.Handled = true; await HistoryAsync(); return; }
+        if (_historyList != null && e.Key == VirtualKey.Tab) return;
+        if (_historyList != null && e.Key == VirtualKey.Down)
+        {
+            e.Handled = true;
+            FocusManager.TryMoveFocus(FocusNavigationDirection.Next, new FindNextElementOptions { SearchRoot = _historyList });
+            return;
+        }
         CloseHistory();
         var text = SearchBox.Text.Trim();
         if (e.Key == VirtualKey.Enter && text.Length > 0)
@@ -1585,6 +1619,7 @@ public sealed partial class LibraryPage : Page
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
+        if (SearchBox.Text.Length > 0) CloseHistory();
         SearchHint.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         SearchClear.Visibility = SearchBox.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -1793,14 +1828,7 @@ public sealed partial class LibraryPage : Page
                 ShowToast("Windows speech needs 'Online speech recognition' turned on. Opening Windows settings…");
                 await Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:privacy-speech"));
                 break;
-            case "model_missing":
-                try
-                {
-                    await Api.PrepareVoiceModelAsync();
-                    ShowToast("Voice needs a one-time download (about 485 MB). It will be ready in a minute or two, or pick Windows speech in Settings.");
-                }
-                catch (Exception e) { App.Log("voice-model", e, e.Message); ShowToast("Couldn't start the voice download."); }
-                break;
+            case "model_missing": ShowToast("Reinstall File Mind to restore TinyASR or choose Windows speech in Settings."); break;
             default: ShowToast("Voice search didn't work this time."); break;
         }
     }
@@ -1864,6 +1892,7 @@ public sealed partial class LibraryPage : Page
             item.IsChecked = item.GroupName switch
             {
                 "sort" => (string)item.Tag == _q.Sort,
+                "dates" => (string)item.Tag == Layout.Dates,
                 "layout" => ParseMode((string)item.Tag) == Layout.Mode,
                 _ => (string)item.Tag == (Settings.TileGap <= 6 ? "compact" : "comfortable"),
             };
@@ -1875,6 +1904,32 @@ public sealed partial class LibraryPage : Page
         await GoAsync(() => _q.Sort = sort);
     }
 
+
+    private async void Dates_Click(object sender, RoutedEventArgs e)
+    {
+        Settings.GroupDates = (string)((MenuFlyoutItem)sender).Tag;
+        Settings.Save(AppRuntime.Current.Paths);
+        if (Settings.GroupDates != "none" && !IsPlainBrowse) ShowToast("Date dividers appear when browsing by Newest.");
+        if (Settings.GroupDates != "none" && _q.Sort != "mtime") await GoAsync(() => _q.Sort = "mtime");
+        Layout.Dates = IsPlainBrowse && _q.Sort == "mtime" ? Settings.GroupDates : "none";
+    }
+
+    private void DrawHeaders()
+    {
+        var top = TileScroll.VerticalOffset - TileRepeater.Margin.Top;
+        int used = 0;
+        foreach (var (y, text) in Layout.Headers)
+        {
+            if (y < top - 100) continue;
+            if (y > top + TileScroll.ViewportHeight + 100) break;
+            if (used == DateHeaders.Children.Count)
+                DateHeaders.Children.Add(new TextBlock { FontSize = 17, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            var label = (TextBlock)DateHeaders.Children[used++];
+            if (label.Text != text) label.Text = text;
+            if (Canvas.GetTop(label) != y + 8) Canvas.SetTop(label, y + 8);
+        }
+        while (DateHeaders.Children.Count > used) DateHeaders.Children.RemoveAt(used);
+    }
 
     private void Layout_Click(object sender, RoutedEventArgs e)
     {
@@ -2063,32 +2118,8 @@ public sealed partial class LibraryPage : Page
         return new SolidColorBrush(Color.FromArgb(Convert.ToByte(hex[..2], 16), Convert.ToByte(hex[2..4], 16), Convert.ToByte(hex[4..6], 16), Convert.ToByte(hex[6..8], 16)));
     }
 
-    private int _sideRows = 3;
+    private const int _sideRows = 3;
     private bool _expandedSources;
-    private void FitSidebar(bool reset)
-    {
-        if (SideScroll.ViewportHeight <= 0 || SectionStack.ActualHeight <= 0) return;
-        // Filters always retains the full palette, even on short displays.
-        if (reset && _sideRows < 3) { _sideRows = 3; BuildSourceChips(); }
-        QuickColours.Visibility = Visibility.Visible;
-        if (_expandedSources || NameRows.Visibility == Visibility.Visible)
-        {
-            // Only the overflow list can pan on short displays. Keep navigation fixed.
-            SectionStack.UpdateLayout();
-            var fixedHeight = SectionStack.ActualHeight - ExtraViewport.ActualHeight;
-            ExtraViewport.MaxHeight = Math.Max(64, SideScroll.ActualHeight - fixedHeight - 2);
-        }
-        SectionStack.UpdateLayout();
-        if (SectionStack.ActualHeight > SideScroll.ViewportHeight + 1)
-            QuickColours.Visibility = Visibility.Collapsed;
-        for (var i = 0; i < 3; i++)
-        {
-            SectionStack.UpdateLayout();
-            if (SectionStack.ActualHeight <= SideScroll.ViewportHeight + 1 || _sideRows <= 1) break;
-            _sideRows--;
-            BuildSourceChips();
-        }
-    }
 
     private readonly Dictionary<string, object> _drawn = [];
 
@@ -2107,17 +2138,15 @@ public sealed partial class LibraryPage : Page
         try
         {
             RebuildTags();
+            Layout.Dates = IsPlainBrowse && _q.Sort == "mtime" ? Settings.GroupDates : "none";
             SortText.Text = SortNames.GetValueOrDefault(_q.Sort, "Newest");
 
             UpdateTypes();
-
-            var had = SourceChips.Children.Count;
             BuildQuickColours();
             BuildSourceChips();
-            if (SourceChips.Children.Count != had) DispatcherQueue.TryEnqueue(() => FitSidebar(false));
 
             // Behind the Filters button: only while it is open (see Filters_Opening).
-            if (_filtersOpen)
+            if (FiltersNeeded)
             {
                 BuildPalette();
                 if (!Drawn("moods", string.Join('|', _moods.Select(m => m.Key + _tags.Any(t => t.Query == m.Query)))))
@@ -2139,7 +2168,7 @@ public sealed partial class LibraryPage : Page
             }
 
             // folders
-            if (_filtersOpen && !Drawn("folders", string.Join('|', _roots.Select(r => $"{r.Id}{r.Path}{r.Files}")) + "#" + _q.Root))
+            if (FiltersNeeded && !Drawn("folders", string.Join('|', _roots.Select(r => $"{r.Id}{r.Path}{r.Files}")) + "#" + _q.Root))
             {
                 FolderList.Children.Clear();
                 foreach (var r in _roots)
@@ -2258,7 +2287,18 @@ public sealed partial class LibraryPage : Page
         _similarTo = 0; _imagePath = null; _title = "";
     });
 
-    private async void ClearFilters_Click(object sender, RoutedEventArgs e) => await ClearAllAsync();
+    private async void ClearFilters_Click(object sender, RoutedEventArgs e)
+    {
+        _detailDebounce.Stop();
+        ExactToggle.IsChecked = false;
+        ExactPanel.Visibility = Visibility.Collapsed;
+        await GoAsync(() =>
+        {
+            _q = new FileQuery { Sort = _q.Sort };
+            _title = "";
+            SyncDetailFields();
+        });
+    }
 
     private void Exact_Click(object sender, RoutedEventArgs e) => ExactPanel.Visibility = ExactToggle.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
 
@@ -2288,7 +2328,6 @@ public sealed partial class LibraryPage : Page
         if (NameRows.Visibility == Visibility.Visible)
         {
             NameRows.Visibility = Visibility.Collapsed;
-            FitSidebar(true);
             return;
         }
         if (_expandedSources) { _expandedSources = false; BuildSourceChips(); }
@@ -2306,7 +2345,6 @@ public sealed partial class LibraryPage : Page
                     _title = "";
                 }), count: g.Count, tooltip: string.Join(", ", g.Names), compact: true));
         NameRows.Visibility = Visibility.Visible;
-        FitSidebar(true);
     }
 
     // ------------------------------------------------------------------ refine
@@ -2361,9 +2399,7 @@ public sealed partial class LibraryPage : Page
             _sources = found;
             if (!_fromSnapshot && IsPlainBrowse && !_q.IsNarrowed && _tiles.Count > 0)
                 SaveSnapshot(_tiles.Where(t => !t.Loose).Take(LibrarySnapshot.MaxItems).Select(t => t.Item).ToList());
-            var had = SourceChips.Children.Count;
             BuildSourceChips();
-            if (SourceChips.Children.Count != had) DispatcherQueue.TryEnqueue(() => FitSidebar(false));
         }
         catch (Exception ex) { App.Log("sources", ex, null); }
     }
@@ -2457,6 +2493,8 @@ public sealed partial class LibraryPage : Page
 
     private void SyncDetailFields()
     {
+        _detailDebounce.Stop();
+        RangeWarning.Visibility = Visibility.Collapsed;
         var was = _syncing;
         _syncing = true;
         try
@@ -2486,8 +2524,8 @@ public sealed partial class LibraryPage : Page
         static string? Tag(ComboBox c) => (c.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } t ? t : null;
         void Fill(FileQuery q)
         {
-            q.After = FFrom.Date is { } f ? f.LocalDateTime.Date.Subtract(DateTime.UnixEpoch.ToLocalTime()).TotalSeconds : null;
-            q.Before = FThrough.Date is { } t ? t.LocalDateTime.Date.AddDays(1).Subtract(DateTime.UnixEpoch.ToLocalTime()).TotalSeconds : null;
+            q.After = FFrom.Date is { } f ? new DateTimeOffset(f.LocalDateTime.Date).ToUnixTimeSeconds() : null;
+            q.Before = FThrough.Date is { } t ? new DateTimeOffset(t.LocalDateTime.Date.AddDays(1)).ToUnixTimeSeconds() : null;
             q.MinSize = N(FMinMb) is { } a ? (long)(a * 1e6) : null;
             q.MaxSize = N(FMaxMb) is { } b ? (long)(b * 1e6) : null;
             q.MinWidth = N(FMinW) is { } w ? (int)w : null;
@@ -2500,6 +2538,10 @@ public sealed partial class LibraryPage : Page
         }
         // Controls announce themselves when the sidebar first shows them; nothing changed, so nothing to reload.
         var probe = _q.Clone(); Fill(probe);
+        var warning = probe.InvalidRange;
+        RangeWarning.Text = warning ?? "";
+        RangeWarning.Visibility = warning == null ? Visibility.Collapsed : Visibility.Visible;
+        if (warning != null) return;
         if (probe.DetailFilters().Count == _q.DetailFilters().Count && probe.DetailFilters().All(kv => _q.DetailFilters().TryGetValue(kv.Key, out var v) && Equals(v, kv.Value))) return;
         await GoAsync(() => Fill(_q));
     }
@@ -2523,6 +2565,7 @@ public sealed partial class LibraryPage : Page
         if (Vm(sender) is not { } t) return;
         if (_hovered != t) StopScrub();
         t.Hover = true; _hovered = t;
+        if (t.Item.Kind == "video" && Environment.TickCount64 - _lastScroll > 180) ViewerPage.WarmVideo();
         if (!Settings.PointerGuides) Anim.Lift(sender as UIElement, up: true);      // the lines mark it instead
     }
 
@@ -2845,6 +2888,10 @@ public sealed partial class LibraryPage : Page
             foreach (var p in paths) if (await FileAsync(p) is { } f) files.Add(f);
             if (files.Count == 0) { args.Cancel = true; return; }
             args.Data.SetStorageItems(files);
+            _dragKey = Guid.NewGuid().ToString();
+            _dragIds = tile.Checked && _sel.Count > 1 ? _sel.ToArray() : [tile.Item.Id];
+            args.Data.Properties["FileMindSelection"] = _dragKey;
+            args.AllowedOperations = DataPackageOperation.Copy | DataPackageOperation.Move;
             args.Data.RequestedOperation = DataPackageOperation.Copy;
         }
         finally { deferral.Complete(); }

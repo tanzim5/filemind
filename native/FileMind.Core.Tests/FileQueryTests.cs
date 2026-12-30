@@ -6,6 +6,29 @@ namespace FileMind.Core.Tests;
 
 public class FileQueryTests
 {
+    [Fact] public void FormatsFollowSearchAndNavigation()
+    {
+        var q = new FileQuery { Extension = ".pdf" };
+        Assert.True(q.IsNarrowed);
+        Assert.False(q.MediaOnlyActive);
+        Assert.Contains("extension=.pdf", q.ToQueryString(10, 0));
+        Assert.Equal(".pdf", q.Clone().ToSearchBody(["brief"], 10, 0)["extension"]);
+    }
+
+    [Fact] public void InvalidRangesDoNotReplaceResults()
+    {
+        var q = new FileQuery { MinSize = 80, MaxSize = 12 };
+        Assert.NotNull(q.InvalidRange);
+        q.MaxSize = 80;
+        Assert.Null(q.InvalidRange);
+        q.MinDuration = 5; q.MaxDuration = 2;
+        Assert.NotNull(q.InvalidRange);
+        q.ClearDetailFilters();
+        Assert.Null(q.InvalidRange);
+        q.After = 100; q.Before = 100;
+        Assert.NotNull(q.InvalidRange);
+    }
+
     [Fact] public void DirectoryScopesBothBrowseAndSearch()
     {
         var q = new FileQuery { DirectoryPath = "C:/Work & art/100%_A" };

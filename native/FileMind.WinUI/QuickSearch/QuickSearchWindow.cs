@@ -580,31 +580,9 @@ public sealed class QuickSearchWindow : Window
                 _statusAction = () => _ = Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:privacy-speech"));
                 break;
             case "starting": _status.Text = "File Mind is still starting. Try again in a moment."; break;
-            case "model_missing":
-                _status.Text = "Voice needs a one-time download (about 485 MB). Click here to start it, or pick Windows speech in Settings.";
-                _statusAction = () => _ = DownloadVoiceAsync();
-                break;
+            case "model_missing": _status.Text = "Reinstall File Mind to restore TinyASR or choose Windows speech."; break;
             default: _status.Text = "Voice search didn't work this time."; break;
         }
-    }
-
-    private async Task DownloadVoiceAsync()
-    {
-        var api = AppRuntime.Current.Api;
-        if (api is null) return;
-        _statusAction = null;
-        try
-        {
-            var s = await api.PrepareVoiceModelAsync();
-            while (s.Running)
-            {
-                _status.Text = $"Downloading the voice model… {Math.Min(100, s.Done * 100 / Math.Max(1, s.Total))} %";
-                await Task.Delay(1000);
-                s = await api.GetVoiceModelAsync();
-            }
-            _status.Text = s.Ready ? "Voice is ready. Press Alt+V and ask." : "The download didn't finish: " + s.Error;
-        }
-        catch (Exception ex) { App.Log("voice-model", ex, ex.Message); _status.Text = "The voice download didn't work."; }
     }
 
     private async void Box_KeyDown(object sender, KeyRoutedEventArgs e)

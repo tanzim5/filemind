@@ -23,7 +23,7 @@ DIST = ROOT / "dist"
 OUT = DIST / "engine"
 
 COLLECT_ALL = ["transformers", "sentence_transformers", "tokenizers", "safetensors", "huggingface_hub",
-               "accelerate", "librosa", "soundfile", "uvicorn", "faster_whisper", "ctranslate2", "av", "onnxruntime"]
+               "accelerate", "librosa", "soundfile", "uvicorn", "av"]
 METADATA = ["numpy", "tqdm", "regex", "requests", "packaging", "filelock", "pyyaml", "pillow", "scipy",
             "scikit-learn"]
 EXCLUDE = ["tkinter", "matplotlib", "IPython", "jupyter", "notebook", "pytest",
@@ -89,6 +89,13 @@ def main():
 
     app = OUT / "FileMind"
     (app / "_internal" / "runtime-windows.json").rename(app / "_internal" / "runtime.json")
+    # Only trim test fixtures from generated package output. Keep tests used at runtime
+    # (notably numpy.testing), metadata and all licence files.
+    for package in ("sympy", "networkx", "sklearn", "mpmath"):
+        for folder in list((app / "_internal" / package).rglob("tests")):
+            if folder.is_dir() and not folder.is_symlink() and folder.resolve().is_relative_to(app.resolve()):
+                if not any(f.name.lower().startswith(("license", "licence", "copying", "notice")) for f in folder.rglob("*")):
+                    shutil.rmtree(folder)
     shutil.copy(ROOT / "README.md", app / "README.md")
     for name in ("LICENSE", "THIRD-PARTY-NOTICES.md"):
         if not (ROOT / name).is_file():

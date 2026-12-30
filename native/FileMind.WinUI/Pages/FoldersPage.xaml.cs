@@ -159,6 +159,7 @@ public sealed partial class FoldersPage : Page
         Item(pinned ? "Unpin folder" : "Pin folder", pinned ? "\uE77A" : "\uE718", () =>
         {
             if (pinned) Preferences.PinnedFolders.Remove(card.Location); else Preferences.PinnedFolders.Add(card.Location);
+            LibraryPage.Current?.RefreshPins();
             Preferences.Save(AppRuntime.Current.Paths);
             Refresh();
         });

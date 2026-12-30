@@ -15,14 +15,32 @@ permissions:
 
 jobs:
   windows:
+    if: github.ref != 'refs/tags/v0.99.0' # Coordinated 0.99 uploads use the verified local Windows build and Mac CI artifact.
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
+
+      - name: Verify publication target and signing credentials
+        shell: pwsh
+        env:
+          TARGET_TAG: ${{ inputs.release_tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || '' }}
+          HAS_SIGNING: ${{ secrets.FILEMIND_PFX != '' && secrets.FILEMIND_PFX_PASSWORD != '' }}
+        run: |
+          if (!$env:TARGET_TAG) { return }
+          $ver = ([xml](Get-Content native/FileMind.WinUI/FileMind.WinUI.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          if ($env:TARGET_TAG -cne "v$ver" -or $ver -notmatch '^\d+\.\d+\.\d+$') { throw "Expected v$ver" }
+          if ($env:HAS_SIGNING -ne 'true') { throw "Configure Windows signing before publishing. Leave the tag blank to test." }
+          git fetch origin "refs/tags/$env:TARGET_TAG"
+          if ($LASTEXITCODE -or (git rev-parse 'FETCH_HEAD^{commit}') -ne (git rev-parse HEAD)) { throw "Tag must point to the exact build commit" }
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
+      - name: Build pinned TinyASR and verify language packs
+        run: ./packaging/tinyasr.ps1
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "9.0.x"
@@ -36,12 +54,19 @@ jobs:
       - name: Get ffmpeg
         shell: pwsh
         run: |
-          Invoke-WebRequest https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip -OutFile ffmpeg.zip
+          Invoke-WebRequest https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-29-12-42/ffmpeg-N-131092-gd54a7f7220-win64-gpl.zip -OutFile ffmpeg.zip
+          if ((Get-FileHash ffmpeg.zip).Hash -ne "99a79bd29b4d06eae56e630cac3f12c4674ec9130723bd8b6ecb80a90e93ae6b") { throw "Unexpected FFmpeg package" }
           Expand-Archive ffmpeg.zip ffmpeg-dl
           New-Item -ItemType Directory ffbin | Out-Null
           Get-ChildItem ffmpeg-dl -Recurse -Include ffmpeg.exe,ffprobe.exe | Copy-Item -Destination ffbin
           (Resolve-Path ffbin).Path >> $env:GITHUB_PATH
           if (-not (& .\ffbin\ffmpeg.exe -hide_banner -encoders | Select-String ' libx264 ')) { throw "Missing H.264 encoder" }
+          foreach ($tool in 'ffmpeg.exe','ffprobe.exe') {
+            $terms = (& (Join-Path ffbin $tool) -hide_banner -L 2>&1 | Out-String)
+            if ($LASTEXITCODE -ne 0 -or $terms -notmatch 'GNU General Public License' -or $terms -notmatch 'either version 3 of the License' -or $terms -notmatch 'any later version') {
+              throw "Review $tool licence and update third-party notices"
+            }
+          }
 
       - name: Check app behavior
         run: |
@@ -57,9 +82,16 @@ jobs:
       - name: Build the native app and put the engine inside it
         shell: pwsh
         run: |
-          dotnet publish native/FileMind.WinUI -c Release -r win-x64 -p:Platform=x64 -p:PublishReadyToRun=true -o dist/app/FileMind
+          dotnet publish native/FileMind.WinUI -c Release -r win-x64 -p:Platform=x64 -p:PublishReadyToRun=true -p:DebugType=None -p:DebugSymbols=false -o dist/app/FileMind
           Copy-Item -Recurse dist/engine/FileMind dist/app/FileMind/engine
-          Compress-Archive -Path dist/app/FileMind -DestinationPath dist/FileMind-Windows.zip
+      - name: Sign Windows executables when configured
+        env:
+          FILEMIND_PFX: ${{ secrets.FILEMIND_PFX }}
+          FILEMIND_PFX_PASSWORD: ${{ secrets.FILEMIND_PFX_PASSWORD }}
+        run: ./packaging/sign.ps1 dist/app/FileMind/FileMind.exe,dist/app/FileMind/engine/FileMind.exe,dist/app/FileMind/TinyASR/tinyasr.dll
+
+      - name: Archive Windows application
+        run: Compress-Archive -Path dist/app/FileMind -DestinationPath dist/FileMind-Windows.zip
 
       - name: Validate test MSIX (manual builds only)
         if: github.event_name == 'workflow_dispatch' && inputs.release_tag == ''
@@ -80,16 +112,23 @@ jobs:
           wix extension add -g WixToolset.Util.wixext/5.0.2
           $ver = ([xml](Get-Content native/FileMind.WinUI/FileMind.WinUI.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
           if ($ver -notmatch '^\d+\.\d+\.\d+$') { throw "csproj Version '$ver' must look like 1.2.3" }
-          $tag = if ('${{ inputs.release_tag }}') { '${{ inputs.release_tag }}' } elseif ('${{ github.ref }}' -like 'refs/tags/*') { '${{ github.ref_name }}' } else { '' }
-          if ($tag -and $tag.TrimStart('v') -ne $ver) { throw "Tag $tag does not match the csproj Version $ver; bump <Version> before tagging." }
           $root = (Get-Location).Path
           wix build -ext WixToolset.Util.wixext -arch x64 -d Version=$ver -d "SourceDir=$root\dist\app\FileMind" -d "IconFile=$root\packaging\filemind.ico" -d "MarkerFile=$root\packaging\msi\installed-by-msi.txt" -o dist/FileMind-x64.msi packaging/msi/FileMind.wxs
+
+      - name: Sign Windows installer when configured
+        env:
+          FILEMIND_PFX: ${{ secrets.FILEMIND_PFX }}
+          FILEMIND_PFX_PASSWORD: ${{ secrets.FILEMIND_PFX_PASSWORD }}
+        run: ./packaging/sign.ps1 dist/FileMind-x64.msi
 
       - name: Validate the download
         run: python packaging/validate_build.py windows
 
       - name: Smoke test (engine on CPU; downloads PyTorch and the model, indexes a photo, a video and a sound)
-        run: python packaging/smoke_test.py dist/engine/FileMind/FileMind.exe --ffmpeg ffbin
+        env:
+          FILEMIND_ACCEL: cpu
+          FILEMIND_ASR: ${{ github.workspace }}/dist/app/FileMind/TinyASR
+        run: python packaging/smoke_test.py dist/app/FileMind/engine/FileMind.exe --ffmpeg ffbin
 
       - uses: actions/upload-artifact@v4
         with:
@@ -131,17 +170,17 @@ jobs:
           body: |
             ## File Mind ${{ inputs.release_tag || github.ref_name }}
 
-            Quick Search answers while you type: a name match in about 11 ms, the meaning search behind it. Results show a preview and the folder, and Ctrl+K opens actions. The model is ready at 8.4 s instead of 16, and searches land in 58-82 ms once it is.
+            The Library now keeps file types in the sidebar with four compact rows. Expand the list for less common formats. Search suggestions are optional. Discover groups supported media and utilities by category.
 
-            Right-click an image and choose Copy text to read it with the OCR built into Windows. Viewer, Discover and Folders no longer flash or jump. File Mind is MIT licensed and ships its notices beside the executable.
+            Review the [Windows release notes and recovery steps](https://github.com/tanzim5/filemind/blob/${{ github.sha }}/docs/RELEASE-0.99.md) before upgrading.
 
-            **Apple Silicon preview** · No Mac build ships with this release. The current Mac download is [FileMind-AppleSilicon.dmg from 0.97.0](https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-AppleSilicon.dmg), which requires macOS 15 or later, uses MLX, and is ad hoc signed without Apple notarization, so Gatekeeper may block launch. [Mac setup and limitations](https://github.com/tanzim5/filemind/blob/feature/macos-native/native/FileMind.Mac/README.md)
+            **Apple Silicon preview** · The current Mac download is [FileMind-AppleSilicon.dmg from 0.99.0](https://github.com/tanzim5/filemind/releases/download/v0.99.0/FileMind-AppleSilicon.dmg), which requires macOS 15 or later, uses MLX, and is ad hoc signed without Apple notarization, so Gatekeeper may block launch. [Mac setup and limitations](https://github.com/tanzim5/filemind/blob/feature/macos-native/native/FileMind.Mac/README.md)
 
             ## Download `FileMind-x64.msi` (64-bit Windows 10/11)
 
             Choose the per-user MSI for automatic updates. File Mind checks GitHub every 12 hours, verifies the download and installs on quit. Manage checks in Settings → Updates.
 
-            For portable use, extract FileMind-Windows.zip into its own folder. Start updates from Settings. Both builds are unsigned and include SHA-256 checksums on this page.
+            For portable use, extract FileMind-Windows.zip into its own folder. Start updates from Settings. Verify the SHA-256 checksums on this page before installing.
 
             See the [README](https://github.com/tanzim5/filemind#readme) for screenshots, features and upgrade instructions.
 
@@ -162,6 +201,8 @@ jobs:
     needs: [release]
     if: startsWith(github.ref, 'refs/tags/') && vars.WINGET_ENABLED == 'true'
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
       - uses: vedantmgoyal9/winget-releaser@v2
         with:

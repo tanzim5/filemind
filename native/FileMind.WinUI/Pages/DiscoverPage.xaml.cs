@@ -33,11 +33,108 @@ public sealed partial class DiscoverPage : Page
             App.Window?.SetTitle("Discover");
             _cts = new();
             var life = _cts.Token;
-            await LoadAsync(life);
-            await Breath();
-            await LoadSpacesAsync(life);
+            await Task.WhenAll(LoadAsync(life), LoadSpacesAsync(life), LoadCollectionsAsync(life));
         };
         Unloaded += (_, _) => _cts.Cancel();
+    }
+
+    private readonly HashSet<string> _collapsed = [];
+
+    private async Task LoadCollectionsAsync(CancellationToken life, bool retry = true)
+    {
+        try
+        {
+            var stats = Api.GetStatsAsync(life);
+            var sources = Api.GetSourcesAsync(life);
+            var tags = Api.GetTagsAsync(life);
+            var formats = Api.GetFormatsAsync(life);
+            await Task.WhenAll(stats, sources, tags, formats);
+            if (life.IsCancellationRequested) return;
+            Collections.Children.Clear();
+            var utilities = new WrapPanel();
+            var media = utilities;
+            void Add(WrapPanel group, string label, string glyph, int? count, FileQuery? query)
+            {
+                if (count is <= 0) return;
+                var row = new Grid { ColumnSpacing = 10 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.Children.Add(new FontIcon { Glyph = glyph, FontSize = 16, Width = 20, Foreground = Ui.Brush("GlassTextSecondaryBrush") });
+                var text = new TextBlock { Text = label, FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+                Grid.SetColumn(text, 1);
+                row.Children.Add(text);
+                var number = new TextBlock { Text = count?.ToString("N0") ?? "", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextSecondaryBrush") };
+                Grid.SetColumn(number, 2);
+                row.Children.Add(number);
+                var button = new Button { Style = Ui.Style("GlassButton"), Content = row, Height = 42,
+                    HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 0, 12, 0) };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
+                Ui.Tip(button, label);
+                button.Click += (_, _) =>
+                {
+                    if (query == null) App.Window?.ShowPage("duplicates");
+                    else Open(new LibraryRequest(query.Clone(), ""));
+                };
+                group.Children.Add(button);
+            }
+            void Section(string title, WrapPanel group)
+            {
+                if (group.Children.Count == 0) return;
+                var caret = new LineIcon { Size = 12, Foreground = Ui.Brush("AccentBrush") };
+                var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+                header.Children.Add(new TextBlock { Text = title, FontSize = 19, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+                header.Children.Add(caret);
+                var toggle = new Button { Content = header, Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0), Padding = new Thickness(0) };
+                void Update()
+                {
+                    bool closed = _collapsed.Contains(title);
+                    group.Visibility = closed ? Visibility.Collapsed : Visibility.Visible;
+                    caret.Kind = closed ? "chevup" : "chevdown";
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, (closed ? "Expand " : "Collapse ") + title);
+                }
+                toggle.Click += (_, _) => { if (!_collapsed.Add(title)) _collapsed.Remove(title); Update(); };
+                Update();
+                group.Spacing = 8;
+                group.Columns = 2;
+                group.SizeChanged += (_, e) =>
+                {
+                    var columns = Math.Clamp((int)(e.NewSize.Width / 185), 1, Math.Min(6, group.Children.Count));
+                    if (group.Columns != columns) { group.Columns = columns; group.InvalidateMeasure(); }
+                };
+                Collections.Children.Add(new StackPanel { Spacing = 8, Children = { toggle, group } });
+            }
+            var kinds = stats.Result.Kinds;
+            Add(utilities, "Favourites", "\uEB51", tags.Result.Tags.FirstOrDefault(t => t.Name == TagInfo.Favourite)?.Count ?? 0, new() { Tag = TagInfo.Favourite });
+            Add(utilities, "Duplicates", "\uE8C8", null, null);
+            Add(utilities, "Documents", "\uE8A5", kinds.GetValueOrDefault("doc"), new() { Kind = "doc" });
+            Add(utilities, "Text files", "\uE8D2", kinds.GetValueOrDefault("text"), new() { Kind = "text" });
+            foreach (var source in sources.Result.Where(s => s.Key is "downloads" or "attachments" or "camera" or "screenshot" or "screenrec"))
+                Add(source.Key is "downloads" or "attachments" ? utilities : media, source.Label,
+                    source.Key switch { "downloads" => "\uE896", "attachments" => "\uE723", "camera" => "\uE722", "screenshot" => "\uE722", _ => "\uE7C8" },
+                    source.Count, new() { Source = source.Key });
+            Add(media, "Photos", "\uEB9F", kinds.GetValueOrDefault("image"), new() { Kind = "image" });
+            Add(media, "Videos", "\uE714", kinds.GetValueOrDefault("video"), new() { Kind = "video" });
+            Add(media, "Audio", "\uE8D6", kinds.GetValueOrDefault("audio"), new() { Kind = "audio" });
+            foreach (var (ext, n) in formats.Result)
+                if (ext is ".gif" or ".heic" or ".mov" or ".pdf" or ".dng" or ".cr2" or ".nef" or ".arw" or ".webp")
+                    Add(media, ext[1..].ToUpperInvariant(), ext == ".mov" ? "\uE714" : ext == ".pdf" ? "\uE8A5" : "\uEB9F", n, new() { Extension = ext });
+            Add(media, "Vertical", "\uE8A7", null, new() { Aspect = "portrait" });
+            Add(media, "Square", "\uE739", null, new() { Aspect = "square" });
+            Add(media, "Widescreen", "\uE7F4", null, new() { Aspect = "wide" });
+            Add(media, "4K width", "\uE7F8", null, new() { MinWidth = 3840 });
+            Add(media, "Last 7 days", "\uE787", null, new() { After = DateTimeOffset.Now.AddDays(-7).ToUnixTimeSeconds() });
+            Add(media, "High frame rate", "\uE916", null, new() { Kind = "video", MinFps = 60 });
+            Section("Quick filters", utilities);
+            if (ClickBench.Wanted) App.Log("collections", null, $"{utilities.Children.Count} utilities, {media.Children.Count} media types");
+        }
+        catch (OperationCanceledException) { }
+        catch (System.Net.Http.HttpRequestException ex) when (retry && ex.StatusCode is null)
+        {
+            if (!life.IsCancellationRequested) await LoadCollectionsAsync(life, false);
+        }
+        catch (Exception ex) { App.Log("collections", ex, ex.Message); }
     }
 
     private List<ProjectEntry> _spaces = [], _allSpaces = [];
@@ -57,6 +154,8 @@ public sealed partial class DiscoverPage : Page
             People.Children.Clear();
             foreach (var p in spaces.Where(s => s.Person).OrderByDescending(s => s.Count))
                 People.Children.Add(SpacesPage.Card(p.Name, p.Count, p.Cover.Take(3).Select(x => x.Id).ToList(), LibraryPage.SpaceRing(p.Id), () => SpacesPage.Open(p)));
+            PeopleBox.Visibility = spaces.Any(s => s.Person) || _themes.Any(t => t.Key == LibraryPage.PeopleKey)
+                ? Visibility.Visible : Visibility.Collapsed;
             _shown = -1;
             SpaceHint.Text = "Create a space to collect related files.";
             SpaceHint.Visibility = _spaces.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -236,6 +335,13 @@ public sealed partial class DiscoverPage : Page
 
         var menu = new MenuFlyout().Inside();
         void Item(string text, string glyph, Action act) { var m = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } }; m.Click += (_, _) => act(); menu.Items.Add(m); }
+        var prefs = AppRuntime.Current.Settings;
+        Item(prefs.SidebarProjects.ContainsKey(g.Key) ? "Unpin project" : "Pin project", "\uE718", () =>
+        {
+            if (!prefs.SidebarProjects.Remove(g.Key)) prefs.SidebarProjects[g.Key] = g.Title;
+            prefs.Save(AppRuntime.Current.Paths);
+            LibraryPage.Current?.RefreshPins();
+        });
         Item("Rename", "\uE8AC", () => AskName(card, g));
         Item("Keep as a space", "\uE710", async () => await KeepAsync(g));
         if (g.Detail.Length > 0) Item("Open the folder", "\uE838", () => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(g.Detail) { UseShellExecute = true }); } catch (Exception ex) { App.Log("open-folder", ex, ex.Message); } });

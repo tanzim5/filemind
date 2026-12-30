@@ -20,7 +20,7 @@ public sealed partial class MonthRail : Grid
     private readonly Canvas _years = new() { IsHitTestVisible = false, Opacity = 0 };
     private readonly Border _shade = new() { IsHitTestVisible = false, Opacity = 0, Width = 118, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, -12, 0, -18) };
     private readonly Border _here = new() { Width = 11, Height = 2, CornerRadius = new CornerRadius(1), IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, Edge - 1, 0) };
-    private readonly TextBlock _text = new() { FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+    private readonly TextBlock _text = new() { FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
     private readonly Border _pill = new() { CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1), Padding = new Thickness(9, 3, 9, 4), IsHitTestVisible = false, Opacity = 0, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 20, 0) };
     private readonly Border _hit = new() { Width = HitClosed, HorizontalAlignment = HorizontalAlignment.Right, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
     private readonly DispatcherTimer _still = new() { Interval = TimeSpan.FromMilliseconds(900) };
@@ -38,7 +38,7 @@ public sealed partial class MonthRail : Grid
 
     public MonthRail()
     {
-        Width = 130;
+        Width = 165;
         HorizontalAlignment = HorizontalAlignment.Right;
         Visibility = Visibility.Collapsed;
         ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.Hand);
@@ -98,7 +98,7 @@ public sealed partial class MonthRail : Grid
     private void Label(string text, double y)
     {
         if (_text.Text != text) _text.Text = text;
-        _pill.Translation = new Vector3(0, (float)Math.Clamp(y - 13, 0, Math.Max(0, ActualHeight - 26)), 0);
+        _pill.Translation = new Vector3(0, (float)Math.Clamp(y - 17, 0, Math.Max(0, ActualHeight - 34)), 0);
     }
 
     private void Show()

@@ -19,6 +19,7 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
         Recency.Clear();
         Brushes.Clear();
         _onDisk = null;
+        _onDiskFor = null;
         _bytes = 0;
     }
 
@@ -107,7 +108,7 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
     public Microsoft.UI.Xaml.Media.Brush LabelBrush => HexBrush(LabelInfo.Hex(Item.Label));
     /// <summary>What fills the tile until its picture arrives: a tiny blurred version of it, or its main colour when there is none yet.</summary>
     public Microsoft.UI.Xaml.Media.Brush Placeholder => Item.Has(TagInfo.Rejected) ? HexBrush("#101012")
-        : Item.HasThumb && !_pictureIn && !IsWord ? TinyPictures.Under(Item.Id, Item.ThumbFile, MainColour)! : MainColour;
+        : Item.HasThumb && !IsWord && !PictureReady ? TinyPictures.Under(Item.Id, Item.ThumbFile, MainColour)! : MainColour;
     private Microsoft.UI.Xaml.Media.Brush MainColour => Item.Dominant is { Length: 7 } d && d[0] == '#' ? HexBrush(d) : (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["GlassFillBrush"];
     public void SetLabel(string? label) { Item.Label = label; Raise(nameof(HasLabel), nameof(LabelBrush)); }
     // ---- Kept or rejected in the viewer
@@ -122,7 +123,7 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
     private bool _open, _loose;
     public bool IsStack => Item.Takes is { Count: > 1 };
     /// <summary>The badge comes with the picture: while tiles fly by as plain colours nobody can read it.</summary>
-    public bool StackShown => IsStack && (_pictureIn || !ColoursOnly);
+    public bool StackShown => IsStack;
     public string StackText => $"{Item.Takes?.Count ?? 0:N0}";
     /// <summary>Frame sequences that belong to one shot are its layers (diffuse, shadow, depth), not takes of a picture.</summary>
     public string TakesWord => Item.Seq is null ? "takes" : "layers";
@@ -174,7 +175,18 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
     public Microsoft.UI.Xaml.Media.Brush CheckBrush => _checked ? Accent : Clear;
 
     /// <summary>Where the engine keeps previews, when that folder is known (set at start-up).</summary>
-    public static string? DiskThumbs { get; set; }
+    private static string? _diskThumbs;
+    public static string? DiskThumbs
+    {
+        get => _diskThumbs;
+        set
+        {
+            if (_diskThumbs == value) return;
+            _diskThumbs = value;
+            DropCache();
+            TinyPictures.Warm();
+        }
+    }
     /// <summary>How many pixels of this screen make one unit of the layout.</summary>
     public static double Scale { get; set; } = 1;
 
@@ -219,7 +231,8 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
     /// <summary>0 = as large as the preview is: asking for more than it has would only blow it up.</summary>
     private int Pixels(int need) => need >= (Item.ThumbWidth is > 0 and var w ? w : Whole) ? 0 : need;
 
-    private string Key => $"{Item.Path}|{Item.Mtime}|{Item.Size}";
+    private string? _key;
+    private string Key => _key ??= $"{Item.Path}|{Item.Mtime}|{Item.Size}|{Item.ThumbFile}";
 
     private void Keep(BitmapImage image, int width)
     {
@@ -245,41 +258,40 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
         file is { Length: > 0 } f && DiskThumbs is { } dir && PreviewOnDisk(dir, f)
             ? new Uri(System.IO.Path.Combine(dir, f)) : api?.ThumbUri(id);
 
-    /// <summary>While the month ruler is dragged across thousands of files, a tile is the tiny version of its picture and nothing is
-    /// read or decoded for it. The sharp ones follow where the drag comes to rest (<see cref="ShowPicture"/>).</summary>
-    public static bool ColoursOnly { get; set; }
-
-    private bool _pictureIn;
-    /// <summary>0 until the picture is decoded, so it fades in over its own colour instead of popping.</summary>
-    public double ThumbOpacity => !_pictureIn ? 0 : Item.Has(TagInfo.Rejected) ? 0.35 : 1;
-    public void ShowPicture() { if (!_pictureIn) Raise(nameof(Thumb), nameof(ThumbOpacity), nameof(StackShown)); }
-
-    private BitmapImage FadeIn(BitmapImage image)
-    {
-        if (image.PixelWidth > 0) { if (!_pictureIn) { _pictureIn = true; Raise(nameof(ThumbOpacity)); } return image; }
-        image.ImageOpened += (_, _) => { if (!_pictureIn) { _pictureIn = true; Raise(nameof(ThumbOpacity)); } };
-        return image;
-    }
+    // The Image control displays the bitmap as soon as it is ready. Never retain a
+    // per-tile "loaded" flag across eviction, recycling or a decoder failure.
+    public double ThumbOpacity => Item.Has(TagInfo.Rejected) ? 0.35 : 1;
+    internal bool PictureReady => Cache.TryGetValue(Key, out var hit) && hit.Image.PixelWidth > 0;
 
     public BitmapImage? Thumb
     {
         get
         {
             if (IsWord || !Item.HasThumb) return null;
-            if (Cache.TryGetValue(Key, out var hit) && (hit.Width >= _need || ColoursOnly))
+            if (Cache.TryGetValue(Key, out var hit))
             {
                 Recency.Remove(hit.Node);
                 Recency.AddFirst(hit.Node);
                 _have = hit.Width;
-                return FadeIn(hit.Image);
+                if (_have < _need) _ = SharperAsync();
+                return hit.Image;
             }
-            if (ColoursOnly) return null;
             var uri = PreviewUri(Item, api ?? AppRuntime.Current.Api);
             if (uri is null) return null;   // launch snapshot and no preview file on disk: the dominant colour stands in
             ClickBench.Decodes++;
             var image = new BitmapImage { DecodePixelWidth = Pixels(_need), UriSource = uri };
             Keep(image, _have = _need);
-            return FadeIn(image);
+            var key = Key;
+            image.ImageFailed += (sender, _) =>
+            {
+                if (Cache.TryGetValue(key, out var bad) && ReferenceEquals(sender, bad.Image))
+                {
+                    Cache.Remove(key);
+                    Recency.Remove(bad.Node);
+                    _bytes -= bad.Cost;
+                }
+            };
+            return image;
         }
     }
 }

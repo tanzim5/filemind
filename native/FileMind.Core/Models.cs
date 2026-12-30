@@ -223,7 +223,7 @@ public sealed class FacetResult
     [JsonPropertyName("facets")] public List<Facet> Facets { get; set; } = [];
 }
 
-/// <summary>The on-device voice model (Whisper): whether it is downloaded, and download progress.</summary>
+/// <summary>The on-device voice model (TinyASR): whether it is downloaded, and download progress.</summary>
 public sealed class VoiceModelState
 {
     [JsonPropertyName("ready")] public bool Ready { get; set; }

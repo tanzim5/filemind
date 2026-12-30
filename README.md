@@ -8,20 +8,22 @@ Search photos, videos, sounds and documents on your computer. No account or uplo
 
 <p align="center">
   <a href="https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-24s.mp4"><strong>▶ Full film with sound · 24s</strong></a> &nbsp; · &nbsp;
-  <a href="docs/RELEASE-0.98.md">What’s new in 0.98.0</a>
+  <a href="docs/RELEASE-0.99.md">What’s new in 0.99.0</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/tanzim5/filemind/releases/download/v0.98.0/FileMind-x64.msi"><strong>Windows x64 · MSI</strong></a> &nbsp; · &nbsp;
-  <a href="https://github.com/tanzim5/filemind/releases/download/v0.98.0/FileMind-Windows.zip">Portable ZIP</a> &nbsp; · &nbsp;
-  <a href="https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-AppleSilicon.dmg"><strong>Apple Silicon · Preview</strong></a>
+  <a href="https://github.com/tanzim5/filemind/releases/download/v0.99.0/FileMind-x64.msi"><strong>Windows x64 · MSI</strong></a> &nbsp; · &nbsp;
+  <a href="https://github.com/tanzim5/filemind/releases/download/v0.99.0/FileMind-Windows.zip">Portable ZIP</a> &nbsp; · &nbsp;
+  <a href="https://github.com/tanzim5/filemind/releases/download/v0.99.0/FileMind-AppleSilicon.dmg"><strong>Apple Silicon · Preview</strong></a>
 </p>
 
 <p align="center">
   <a href="#features">Features</a> &nbsp; · &nbsp; <a href="#get-started">Setup</a> &nbsp; · &nbsp;
   <a href="#privacy">Privacy</a> &nbsp; · &nbsp; <a href="#build-and-run-from-source">Build from source</a> &nbsp; · &nbsp;
-  <a href="https://github.com/tanzim5/filemind/releases/tag/v0.98.0">Checksums</a>
+  <a href="https://github.com/tanzim5/filemind/releases/tag/v0.99.0">Checksums</a>
 </p>
+
+[Windows 0.99 notes and recovery](docs/RELEASE-0.99.md) · [Release checks](docs/V1-READINESS.md)
 
 ## Search your library
 
@@ -35,7 +37,7 @@ The features below describe the Windows app. See the [Mac preview guide](https:/
 
 ### 🔎 Find anything
 - **Search in plain language.** Stack several searches as tags to narrow down.
-- **Search by voice.** Press the microphone and speak. A Whisper model on this PC turns your voice into text (it downloads once) and stops listening when you pause. Settings can switch to Windows speech recognition instead.
+- **Search by voice.** Press the microphone and speak. New Windows profiles use local TinyASR. Choose English, Bengali, Spanish, Italian or Portuguese under Settings > Search & voice. Windows speech remains optional.
 - **Search with a reference.** Open any image, video or audio file and choose *Search with this file*, optionally adding words.
 - **Search from memory.** Type or say everything you remember in one go. Dates and colours normally lift likely matches, while “only red photos” and manually chosen filters narrow the results. Every search is a new one; Back returns to the last.
 - **Find by details.** "4K videos of motorcycles", "vertical clips under 30 seconds", "images larger than 20 MB": media details become exact filters, the rest searches by meaning.
@@ -101,9 +103,9 @@ Press **Space** to preview a selected or hovered file and again to return. Hover
 
 ## Get started
 
-**Apple Silicon preview** · [Download the macOS 15+ DMG](https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-AppleSilicon.dmg) · [Setup and limitations](https://github.com/tanzim5/filemind/blob/feature/macos-native/native/FileMind.Mac/README.md)
+**Apple Silicon preview** · [Download the macOS 15+ DMG](https://github.com/tanzim5/filemind/releases/download/v0.99.0/FileMind-AppleSilicon.dmg) · [Setup and limitations](https://github.com/tanzim5/filemind/blob/feature/macos-native/native/FileMind.Mac/README.md)
 
-The native Mac preview uses MLX on M-series chips. It is ad hoc signed and not notarized. Gatekeeper may prevent launch. The 0.97.0 DMG is the current Mac build; 0.98.0 is Windows only.
+The native Mac preview uses MLX on M-series chips. It is ad hoc signed and not notarized. Gatekeeper may prevent launch. The current Apple Silicon preview is 0.99.0.
 
 
 ### Windows x64
@@ -132,10 +134,10 @@ Python and FFmpeg are bundled. Initial setup downloads the model and runtime. Lo
 <summary><b>Windows steps</b></summary>
 
 1. Run `FileMind-x64.msi` (or unzip the portable zip anywhere and double-click **`FileMind.exe`**).
-2. The builds are unsigned. Compare the download with its published SHA-256 before running it. See [verification and updates](docs/RELEASE-0.98.md).
+2. The 0.99 Windows builds are unsigned. Install subsequent versions manually until you have a trusted signed build. Compare the download with its published SHA-256 before running it. See [verification and updates](docs/RELEASE-0.99.md).
 3. While it reads your files, the banner shows what it runs on (for example *on NVIDIA GeForce RTX 3060 (CUDA)* or *on CPU*). To watch the card work, open Task Manager → Performance → your NVIDIA GPU and switch a graph from *3D* to *Cuda*.
 
-**Requirements:** Windows 10/11 (64-bit), 8 GB RAM; 16 GB is comfortable next to other heavy apps. No graphics card needed. File Mind itself uses about 2.5 GB with an NVIDIA card (plus 1.6 GB on the card) and about 4.5 GB without one while it reads new files. Searching is instant; reading a new library is a one-time job of a few seconds per photo (more for videos), you can keep using the app meanwhile, and it resumes where it left off.
+**Requirements:** Windows 10/11 (64-bit), 8 GB RAM; 16 GB is comfortable next to other heavy apps. No graphics card needed. File Mind itself uses about 2.5 GB with an NVIDIA card (plus 1.6 GB on the card) and about 4.5 GB without one while it reads new files. Search speed depends on the library, hardware and whether the model has loaded. Reading a new library is a one-time job of a few seconds per photo (more for videos), you can keep using the app meanwhile, and it resumes where it left off.
 
 **Uninstall:** Quit File Mind. For the MSI, use Windows Settings → Apps. For a portable copy, remove the extracted application folder after saving any personal files there.
 
@@ -145,7 +147,7 @@ Python and FFmpeg are bundled. Initial setup downloads the model and runtime. Lo
 ## Privacy
 
 - Everything runs on your computer. Your files, the index and every search stay there.
-- Workspace tools run locally. Model and runtime setup can require downloads. You can disable GitHub update checks in Settings. Keep Whisper selected for local voice recognition. Optional Windows speech may send audio to Microsoft. See [Privacy](PRIVACY.md).
+- Workspace tools run locally. Model and runtime setup can require downloads. You can disable GitHub update checks in Settings. Choose TinyASR for local voice recognition. Optional Windows speech may send audio to Microsoft. See [Privacy](PRIVACY.md).
 - Indexing only reads your folders. Your tags are written into JPEG and PNG files only if you turn that on. Staged renames and moves happen when you press commit and can be undone. Copy, Move and Delete act immediately; deleted files go to the Recycle Bin.
 - Installed builds store the index under %LOCALAPPDATA%\File Mind\data. Source checkouts use the repository’s data folder by default. Forgetting a folder removes its index entries and cached thumbnails. Originals stay on disk.
 
@@ -163,19 +165,20 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 # NVIDIA card: replace the CPU PyTorch with the CUDA build
 .venv\Scripts\python.exe -m pip install --force-reinstall --no-deps torch==2.11.0+cu128 torchvision==0.26.0+cu128 --index-url https://download.pytorch.org/whl/cu128
+# Windows x64 with Rust stable (MSVC), C++ Build Tools and Git
+pwsh -File packaging/tinyasr.ps1
 cd native
 dotnet build FileMind.WinUI -c Release -p:Platform=x64
 ```
 
-Run `native\FileMind.WinUIind\Release
-et9.0-windows10.0.22621.0\win-x64\FileMind.exe`. Next to a source checkout it starts `filemind.py` from `.venv` by itself. The first run downloads the model once.
+Run `native\FileMind.WinUI\bin\x64\Release\net9.0-windows10.0.22621.0\win-x64\FileMind.exe`. Next to a source checkout it starts `filemind.py` from `.venv` by itself. The first run downloads the model once.
 
 Tests: `.venv\Scripts\python.exe -m unittest discover -s tests` and `dotnet test native/FileMind.Core.Tests`.
 
 <details>
 <summary><b>Audio transcription and other details</b></summary>
 
-**Audio transcription.** EmbeddingGemma 2 understands audio for search without turning speech into text. The optional **Transcribe audio** action uses a separate multilingual speech model for a copyable, timestamped transcript. Its first use downloads the model; later runs are offline. Music and sound effects may have no usable transcript.
+**Audio transcription.** EmbeddingGemma 2 understands audio for search without turning speech into text. The optional **Transcribe audio** action uses a separate multilingual speech model for a copyable, timestamped transcript. It uses bundled TinyASR. Restart after changing the transcription language. Music and sound effects may have no usable transcript.
 
 Set `FILEMIND_MODELS` to put the model elsewhere and `FILEMIND_DATA` for the index. You can also place model files in `models/embeddinggemma-2/` yourself.
 

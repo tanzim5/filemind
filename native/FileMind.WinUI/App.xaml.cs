@@ -92,6 +92,7 @@ public partial class App : Application
             Launcher = new QuickSearch.QuickSearchWindow();
             Launcher.AppWindow.Hide();
             _native = new NativeHost(Launcher.Hwnd);
+            if (DriveCatalogue.Drive != null) return; // Device notifications only. Global shortcuts belong to the main library.
             _native.HotkeyPressed += () => Launcher.DispatcherQueue.TryEnqueue(Launcher.Toggle);
             _native.VoiceHotkeyPressed += () => Launcher.DispatcherQueue.TryEnqueue(() => _ = Launcher.ListenFromHotkeyAsync());
             _native.OpenRequested += () => Window?.DispatcherQueue.TryEnqueue(ShowMain);

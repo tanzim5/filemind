@@ -193,6 +193,13 @@ public static class UpdateService
     public const string MsiScript = """
         param($ProcId, $Msi, $Launch, $Exe)
         try { Wait-Process -Id $ProcId -Timeout 60 -ErrorAction SilentlyContinue } catch {}
+        $publisher = Get-AuthenticodeSignature -LiteralPath $Exe
+        $candidate = Get-AuthenticodeSignature -LiteralPath $Msi
+        if ($publisher.Status -ne 'Valid' -or $candidate.Status -ne 'Valid' -or
+            $candidate.SignerCertificate.Subject -cne $publisher.SignerCertificate.Subject) {
+            if ($Launch -eq '1' -and $publisher.Status -eq 'Valid') { Start-Process -FilePath $Exe }
+            exit 1
+        }
         # Only stop this installation’s engine.
         if ($Exe) {
             $dir = Split-Path $Exe -Parent
@@ -214,6 +221,15 @@ public static class UpdateService
     public const string SwapScript = """
         param($ProcId, $Target, $Next, $Exe)
         try { Wait-Process -Id $ProcId -Timeout 120 -ErrorAction SilentlyContinue } catch {}
+        $publisher = Get-AuthenticodeSignature -LiteralPath (Join-Path $Target $Exe)
+        if ($publisher.Status -ne 'Valid') { exit 1 }
+        foreach ($file in @($Exe, 'engine\FileMind.exe', 'TinyASR\tinyasr.dll')) {
+            $candidate = Get-AuthenticodeSignature -LiteralPath (Join-Path $Next $file)
+            if ($candidate.Status -ne 'Valid' -or $candidate.SignerCertificate.Subject -cne $publisher.SignerCertificate.Subject) {
+                Start-Process -FilePath (Join-Path $Target $Exe)
+                exit 1
+            }
+        }
         $old = "$Target.old-" + [guid]::NewGuid().ToString("N")
         $leaf = Split-Path $Target -Leaf
         try {
