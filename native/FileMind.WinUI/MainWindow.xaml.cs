@@ -11,6 +11,28 @@ namespace FileMind;
 
 public sealed partial class MainWindow : Window
 {
+    internal void DismissUpdate() => UpdateBanner.IsOpen = false;
+
+    internal void OfferUpdate(string version)
+    {
+        if (!AppRuntime.Current.Settings.CheckUpdates || Updater.Pending?.Version != version) return;
+        UpdateBanner.Title = $"File Mind {version} is available";
+        UpdateBanner.Message = Updater.ManualDownload ? "Review the release and download the update from GitHub." : "An update is available in Settings.";
+        UpdateBanner.IsOpen = true;
+    }
+
+    private async void ViewUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (Updater.Pending is not { } pending) return;
+        try
+        {
+            if (Updater.ManualDownload) await Updater.InstallAsync(pending, null);
+            else OpenSettings("Updates");
+            UpdateBanner.IsOpen = false;
+        }
+        catch (Exception) { UpdateBanner.Message = "Could not open the update. Try Settings > Updates."; }
+    }
+
     public MainWindow()
     {
         InitializeComponent();

@@ -625,7 +625,7 @@ public sealed partial class SettingsPage : Page
     private void Updates_Toggled(object sender, RoutedEventArgs e)
     {
         if (!_ready) return;
-        St.CheckUpdates = UpdatesSwitch.IsOn; Save();
+        St.CheckUpdates = UpdatesSwitch.IsOn; Save(); Updater.PreferenceChanged();
     }
 
     private void ShowUpdate(UpdateInfo info)
@@ -637,7 +637,7 @@ public sealed partial class SettingsPage : Page
             return;
         }
         UpdateStatus.Text = $"Version {info.Version} is available.";
-        UpdateInstallBtn.Content = Updater.ReadyMsi is not null ? "Restart to update" : Updater.Mode switch { InstallMode.Winget => "Update with winget", _ => "Download and install" };
+        UpdateInstallBtn.Content = Updater.ReadyMsi is not null ? "Restart to update" : Updater.ManualDownload ? "View release on GitHub" : Updater.Mode switch { InstallMode.Winget => "Update with winget", _ => "Download and install" };
         if (Updater.ReadyMsi is not null) UpdateStatus.Text = $"Version {info.Version} is downloaded. It installs when you close File Mind, or now.";
         UpdateInstallBtn.Visibility = Updater.Mode == InstallMode.Store ? Visibility.Collapsed : Visibility.Visible;
         if (Updater.Mode == InstallMode.Store) UpdateStatus.Text += " The Microsoft Store will install it.";

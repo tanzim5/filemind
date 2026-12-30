@@ -18,14 +18,18 @@ public static class Updater
     public static event Action? Changed;
     private static string? _readyVersion;
     private static DispatcherTimer? _timer;
+    private static string? _shown;
+    public static bool ManualDownload => CurrentVersion.StartsWith("0.99.", StringComparison.Ordinal) && Mode is InstallMode.Msi or InstallMode.Zip;
 
-    /// <summary>Asks GitHub for the latest release. Automatic checks happen at most every 12 hours and only when the setting is on.</summary>
+
+    /// <summary>Asks GitHub for the latest release. Automatic checks happen at most every six hours and only when the setting is on.</summary>
     public static async Task<UpdateInfo?> CheckAsync(bool manual)
     {
         var rt = AppRuntime.Current;
         if (!Available || Mode == InstallMode.Store) return null;
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        if (!manual && (!rt.Settings.CheckUpdates || now - rt.Settings.LastUpdateCheck < 43200)) return Pending;
+        if (!manual && !rt.Settings.CheckUpdates) return null;
+        if (!manual && Pending != null && now - rt.Settings.LastUpdateCheck < 21600) return Pending;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         Pending = await UpdateService.CheckAsync(rt.Http, CurrentVersion, timeout.Token, reportFailure: manual);
         rt.Settings.LastUpdateCheck = now;
@@ -33,13 +37,20 @@ public static class Updater
         return Pending;
     }
 
-    /// <summary>Checks 20 seconds after start and every 12 hours. A newer MSI is downloaded and verified quietly, then installs when the app is
+    /// <summary>Checks 10 seconds after start and every six hours. A newer MSI is downloaded and verified quietly, then installs when the app is
     /// closed; there is one small toast per version and no dialog.</summary>
+    public static void PreferenceChanged()
+    {
+        _shown = null;
+        if (!AppRuntime.Current.Settings.CheckUpdates) App.Window?.DismissUpdate();
+        else if (Available && Mode != InstallMode.Store) _ = RunOnceAsync(TimeSpan.Zero);
+    }
+
     public static void StartBackground()
     {
-        if (Mode == InstallMode.Store) return;
-        _ = RunOnceAsync(TimeSpan.FromSeconds(20));
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromHours(12) };
+        if (!Available || Mode == InstallMode.Store || _timer != null) return;
+        _ = RunOnceAsync(TimeSpan.FromSeconds(10));
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromHours(6) };
         _timer.Tick += (_, _) => _ = RunOnceAsync(TimeSpan.Zero);
         _timer.Start();
     }
@@ -53,7 +64,16 @@ public static class Updater
             var info = await CheckAsync(false);
             if (!rt.Settings.CheckUpdates || info is null || info.Version == rt.Settings.SkipVersion || ReadyMsi is not null) return;
             if (!UpdateService.HasInstaller(Mode, info)) return;
-            if (CurrentVersion == "0.99.0" || Mode != InstallMode.Msi) { Changed?.Invoke(); return; }
+            if (ManualDownload || Mode != InstallMode.Msi)
+            {
+                Changed?.Invoke();
+                if (_shown != info.Version && App.Window is { } window)
+                {
+                    _shown = info.Version;
+                    window.DispatcherQueue.TryEnqueue(() => window.OfferUpdate(info.Version));
+                }
+                return;
+            }
             var downloaded = await UpdateService.DownloadMsiAsync(rt.Http, info, Path.Combine(Path.GetTempPath(), "filemind-update"), null, CancellationToken.None);
             if (!rt.Settings.CheckUpdates || rt.Settings.SkipVersion == info.Version || Pending != info)
             {
@@ -92,7 +112,7 @@ public static class Updater
     public static async Task InstallAsync(UpdateInfo info, IProgress<double>? progress)
     {
         var rt = AppRuntime.Current;
-        if (CurrentVersion == "0.99.0" && Mode is InstallMode.Msi or InstallMode.Zip)
+        if (ManualDownload)
         {
             Process.Start(new ProcessStartInfo("https://github.com/tanzim5/filemind/releases/latest") { UseShellExecute = true });
             return;

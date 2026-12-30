@@ -32,6 +32,9 @@ public class UpdateServiceTests
     }
 
     [Theory]
+    [InlineData("0.99.0", "v0.99.1", true)]
+    [InlineData("0.99.1", "v0.99.1", false)]
+    [InlineData("0.99.1", "v0.99.2", true)]
     [InlineData("0.9.0", "v0.10.0", true)]
     [InlineData("0.10.0", "v0.9.9", false)]
     [InlineData("0.12.0", "0.12.0", false)]

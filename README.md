@@ -8,19 +8,19 @@ Search photos, videos, sounds and documents on your computer. No account or uplo
 
 <p align="center">
   <a href="https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-24s.mp4"><strong>▶ Full film with sound · 24s</strong></a> &nbsp; · &nbsp;
-  <a href="docs/RELEASE-0.99.md">What’s new in 0.99.0</a>
+  <a href="docs/RELEASE-0.99.1.md">What’s new in 0.99.1</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/tanzim5/filemind/releases/download/v0.99.0/FileMind-x64.msi"><strong>Windows x64 · MSI</strong></a> &nbsp; · &nbsp;
-  <a href="https://github.com/tanzim5/filemind/releases/download/v0.99.0/FileMind-Windows.zip">Portable ZIP</a> &nbsp; · &nbsp;
+  <a href="https://github.com/tanzim5/filemind/releases/download/v0.99.1/FileMind-x64.msi"><strong>Windows x64 · MSI</strong></a> &nbsp; · &nbsp;
+  <a href="https://github.com/tanzim5/filemind/releases/download/v0.99.1/FileMind-Windows.zip">Portable ZIP</a> &nbsp; · &nbsp;
   <a href="https://github.com/tanzim5/filemind/releases/download/v0.99.0/FileMind-AppleSilicon.dmg"><strong>Apple Silicon · Preview</strong></a>
 </p>
 
 <p align="center">
   <a href="#features">Features</a> &nbsp; · &nbsp; <a href="#get-started">Setup</a> &nbsp; · &nbsp;
   <a href="#privacy">Privacy</a> &nbsp; · &nbsp; <a href="#build-and-run-from-source">Build from source</a> &nbsp; · &nbsp;
-  <a href="https://github.com/tanzim5/filemind/releases/tag/v0.99.0">Checksums</a>
+  <a href="https://github.com/tanzim5/filemind/releases/tag/v0.99.1">Checksums</a>
 </p>
 
 [Windows 0.99 notes and recovery](docs/RELEASE-0.99.md) · [Release checks](docs/V1-READINESS.md)
@@ -57,7 +57,7 @@ The features below describe the Windows app. See the [Mac preview guide](https:/
 - **Image sequences as one clip.** A folder of numbered frames (`render_0001.png`… PNG, JPG, TIFF, EXR, DPX, TGA) shows as one item with its frame count, searchable by a few sample frames and playable as a video with a speed menu. Delete, copy and move act on every frame. The render layers of one shot (diffuse, shadow, depth…) stack into a single tile.
 - **Hide small pictures.** Settings > Library can leave out anything under 256 to 1080 px. Nothing is deleted.
 - **See where your data is.** Settings > Storage lists everything File Mind keeps (index, previews, models, engine, logs), what it is for, how big it is, and lets you clear the safe parts.
-- **Updates.** Installed builds can check GitHub every 12 hours. Turn checks off in Settings. MSI and portable installations use their respective verified downloads. Store-managed WindowsApps copies leave updates to Microsoft Store.
+- **Updates.** Installed and portable builds check GitHub at startup and every six hours. A banner links to the release. Install this unsigned build manually and verify its SHA-256. Turn checks off in Settings. Store-managed WindowsApps copies leave updates to Microsoft Store.
 
 ### 🖱️ Work with your files
 

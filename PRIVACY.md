@@ -10,9 +10,9 @@ Finding and showing your files only reads them. They change when you do somethin
 
 **Downloading the models, once.** On first run File Mind downloads the model it searches with from Hugging Face (huggingface.co). The Windows build also downloads the PyTorch runtime from PyTorch's download server (download.pytorch.org); choosing the NVIDIA engine downloads the GPU version. These are plain file downloads, the same as saving a file from a website: nothing about you or your files goes with them.
 
-**Checking for a new version.** Installed and portable copies ask GitHub every 12 hours whether there is a newer release. Turn it off in Settings > Updates. Microsoft Store copies are updated by the Store instead.
+**Checking for a new version.** Installed and portable copies ask GitHub at startup and every six hours whether there is a newer release. Turn it off in Settings > Updates. Microsoft Store copies are updated by the Store instead.
 
-**Windows speech, only if you turn it on.** TinyASR processes voice on this PC. TinyASR is bundled. If you switch to Windows speech in Settings, Windows' own speech service handles your voice and may send the audio to Microsoft, under Microsoft's privacy statement. That is the one feature that sends anything about you off this PC, and it is off unless you choose it.
+**Windows speech, only if you turn it on.** TinyASR processes voice on this PC. TinyASR is bundled. If you approve a repair, File Mind downloads only missing or damaged model data from GitHub and verifies its checksum. No recordings are uploaded for repair. If you switch to Windows speech in Settings, Windows' own speech service handles your voice and may send the audio to Microsoft, under Microsoft's privacy statement. That is the one feature that sends anything about you off this PC, and it is off unless you choose it.
 
 Like any download, each of these tells that service your IP address, because that is how the internet works. None of them is told who you are or what is on your PC.
 

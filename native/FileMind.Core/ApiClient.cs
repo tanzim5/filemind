@@ -26,7 +26,7 @@ public sealed class ApiClient(Uri baseUri, string token = "") : IDisposable
     /// <summary>Where live dictation connects (a WebSocket; the token proves it is this app).</summary>
     public Uri VoiceStreamUri => new UriBuilder(baseUri) { Scheme = "ws", Path = "/api/voice/stream", Query = "fm_token=" + Uri.EscapeDataString(token) }.Uri;
     public Task<VoiceModelState> GetVoiceModelAsync(CancellationToken ct = default) => GetAsync<VoiceModelState>("/api/voice/model", ct);
-    public Task<VoiceModelState> PrepareVoiceModelAsync(CancellationToken ct = default) => PostAsync<VoiceModelState>("/api/voice/model", null, ct);
+    public Task<VoiceModelState> PrepareVoiceModelAsync(string language, bool repair, CancellationToken ct = default) => PostAsync<VoiceModelState>($"/api/voice/model?lang={Uri.EscapeDataString(language)}&repair={(repair ? 1 : 0)}", null, ct);
     /// <summary>Tells the engine someone is about to speak. Answers at once; the model loads behind the scenes.</summary>
     public Task WarmVoiceAsync(CancellationToken ct = default) => PostAsync<JsonElement>("/api/voice/warm", null, ct);
     // Pictures and media are fetched by Windows itself (no custom headers), so their addresses carry the token.

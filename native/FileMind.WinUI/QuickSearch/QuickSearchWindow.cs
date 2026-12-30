@@ -36,6 +36,7 @@ public sealed class QuickSearchWindow : Window
     private readonly StackPanel _info;
     // Short: the name pass costs about 11 ms and needs no model, so there is little to gain by waiting.
     private readonly DispatcherTimer _debounce = new() { Interval = TimeSpan.FromMilliseconds(90) };
+    private readonly SpokenWords _spoken = new();
     private readonly SpeechInput _speech = new();
     private readonly GlassBackdrop _glass = new();
     private CancellationTokenSource? _searchCts;
@@ -204,7 +205,7 @@ public sealed class QuickSearchWindow : Window
         _speech.Partial += (stable, tentative) => DispatcherQueue.TryEnqueue(() =>
         {
             if (!_listening) return;
-            if ((stable + " " + tentative).Trim() is { Length: > 0 } words) _box.Text = words;
+            if ((stable + " " + tentative).Trim() is { Length: > 0 } words) _spoken.Show(_box, words);
             _box.SelectionStart = _box.Text.Length;
             SearchWhileSpeaking(stable);
         });
@@ -448,6 +449,7 @@ public sealed class QuickSearchWindow : Window
     /// <summary>One finished sentence: a new search, or something said to File Mind ("start over").</summary>
     private async Task TakeThoughtAsync(SpeechResult thought)
     {
+        _spoken.Stop();
         var said = thought.Text.Trim().TrimEnd('.', ' ');
         if (said.Length == 0) return;
         switch (thought.Understood?.Command)
@@ -541,7 +543,7 @@ public sealed class QuickSearchWindow : Window
         _status.Text = "Say it as it comes to you. Pauses are fine, Esc stops.";
         Resize(true);
         SpeechResult? result = null;
-        try { result = await _speech.ListenAsync(keep: true); }
+        try { result = await _speech.ListenAsync(_box.XamlRoot, text => _status.Text = text, keep: true); }
         catch (SpeechException ex) { VoiceProblem(ex); }
         catch (Exception ex)
         {
@@ -551,6 +553,7 @@ public sealed class QuickSearchWindow : Window
         }
         finally
         {
+            _spoken.Stop();
             _listening = false;
             Anim.Voice(_micGlow, null);
             _mic.Background = new SolidColorBrush(Colors.Transparent);
@@ -580,6 +583,7 @@ public sealed class QuickSearchWindow : Window
                 _statusAction = () => _ = Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:privacy-speech"));
                 break;
             case "starting": _status.Text = "File Mind is still starting. Try again in a moment."; break;
+            case "download": case "runtime": case "language": case "repaired": _status.Text = ex.Message; break;
             case "model_missing": _status.Text = "Reinstall File Mind to restore TinyASR or choose Windows speech."; break;
             default: _status.Text = "Voice search didn't work this time."; break;
         }
