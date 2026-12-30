@@ -14,7 +14,7 @@ public sealed class SpeechException(string code, string message) : Exception(mes
 
 public sealed record SpeechResult(string Text, Understood? Understood);
 
-/// <summary>Talk to search. The microphone is streamed to the engine, which reads it with Whisper on this PC: the words
+/// <summary>Talk to search. The microphone is streamed to the engine, which reads it with TinyASR on this PC: the words
 /// appear while you speak (<see cref="Partial"/>), and when you pause the final text comes back already understood
 /// (dates, colours, sizes...). Nothing leaves the PC.</summary>
 public sealed class SpeechInput : IDisposable
@@ -41,6 +41,7 @@ public sealed class SpeechInput : IDisposable
     public static void GetReady(bool certain = true)
     {
         if (!certain && !_usedBefore || AppRuntime.Current.Settings.VoiceEngine == "windows" || AppRuntime.Current.Api is not { } api) return;
+        if (AppRuntime.Current.Settings.TinyLanguage == "bn") return;
         _ = Task.Run(async () => { try { await api.WarmVoiceAsync(); } catch (Exception) { /* it loads when needed instead */ } });
     }
 
@@ -74,7 +75,11 @@ public sealed class SpeechInput : IDisposable
         try
         {
             var opening = mic.StartAsync();
-            var connecting = ws.ConnectAsync(api.VoiceStreamUri, timeout.Token);
+            var settings = AppRuntime.Current.Settings;
+            var uri = api.VoiceStreamUri;
+            if (settings.VoiceEngine == "tinyasr")
+                uri = new Uri(uri.AbsoluteUri + "&tiny=" + Uri.EscapeDataString(settings.TinyLanguage));
+            var connecting = ws.ConnectAsync(uri, timeout.Token);
             await opening;                                    // a microphone that is missing or off is the more useful thing to say
             try { await connecting; }
             catch (Exception ex) when (!_cancelled && ex is WebSocketException or HttpRequestException)

@@ -102,4 +102,11 @@ class DiscoverPersistenceTests(unittest.TestCase):
             c.commit()
             stale = d.request_groups()
             wait_for_build()
-            self.assertTrue(stale["building"] and stale.get("stale"))
+            self.assertTrue(stale["stale"])
+            self.assertFalse(stale["building"])                      # what is on the page stays; the new one is for the next visit
+            self.assertEqual(stale["groups"], again["groups"])
+            d.freshen(wait=False)
+            self.assertEqual(next(g for g in d.request_groups()["groups"] if g["key"] == "type:image")["count"], 2)
+            c.execute("DELETE FROM files WHERE id=2"); c.commit()    # gone at once, without working anything out
+            with patch.object(d, "_built_at", time.monotonic()):
+                self.assertEqual(next(g for g in d.request_groups()["groups"] if g["key"] == "type:image")["count"], 1)

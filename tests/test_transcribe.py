@@ -24,12 +24,11 @@ class TranscriptionTests(unittest.TestCase):
         self.db.execute("INSERT INTO files VALUES (1, ?, 'audio', 10, 42)", (str(self.audio),))
         for obj, name, value in ((transcribe.db, "conn", lambda: self.db),
                                  (transcribe.db, "DATA_DIR", root),
-                                 (transcribe, "MODEL_DIR", root / "model")):
+                                 ):
             p = patch.object(obj, name, value)
             p.start()
             self.addCleanup(p.stop)
         transcribe._jobs.clear()
-        transcribe._model = None
 
     def test_cached_transcript_and_invalid_audio(self):
         self.assertEqual(transcribe.status(1)["status"], "idle")
@@ -40,13 +39,7 @@ class TranscriptionTests(unittest.TestCase):
             transcribe.status(99)
 
     def test_worker_saves_copyable_segments(self):
-        class Model:
-            def __init__(self, *args, **kwargs):
-                self.kwargs = kwargs
-            def transcribe(self, path, **kwargs):
-                return [SimpleNamespace(start=1.2, end=2.3, text=" Hello world ")], SimpleNamespace(language="en")
-        module = SimpleNamespace(WhisperModel=Model)
-        with patch.object(transcribe, "_ensure_model"), patch.dict(sys.modules, {"faster_whisper": module}):
+        with patch.object(transcribe, "_segments", return_value=[dict(start=1.2,end=2.3,text="Hello world")]):
             transcribe._run(1, str(self.audio), transcribe._cache_path(1, transcribe._row(1)))
         result = transcribe.status(1)
         self.assertEqual(result["status"], "done")

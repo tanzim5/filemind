@@ -10,6 +10,9 @@ from PIL import Image
 
 from .db import DATA_DIR
 
+# For programs that do background work (ffmpeg while files are read or converted): whatever a person is doing comes first.
+QUIET = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+
 THUMB_DIR = DATA_DIR / "thumbs"
 THUMB_DIR.mkdir(exist_ok=True)
 TMP_DIR = DATA_DIR / "tmp"
@@ -136,12 +139,12 @@ def make_thumb(path: Path, kind: str, keep: bool = False) -> str | None:
             subprocess.run(
                 ["ffmpeg", "-y", "-loglevel", "error", "-ss", "1", "-i", str(path),
                  "-frames:v", "1", "-vf", "scale=480:-2", str(out)],
-                capture_output=True, timeout=60)
+                capture_output=True, timeout=60, creationflags=QUIET)
             if not out.exists():  # clip shorter than 1s
                 subprocess.run(
                     ["ffmpeg", "-y", "-loglevel", "error", "-i", str(path),
                      "-frames:v", "1", "-vf", "scale=480:-2", str(out)],
-                    capture_output=True, timeout=60)
+                    capture_output=True, timeout=60, creationflags=QUIET)
             return out.name if out.exists() else None
         if path.suffix.lower() == ".pdf":
             import pypdfium2 as pdfium
@@ -234,7 +237,7 @@ def video_frames(path: Path, n: int = VIDEO_FRAMES, duration: float | None = Non
             probe = subprocess.run(
                 ["ffprobe", "-v", "error", "-show_entries", "format=duration",
                  "-of", "default=nw=1:nk=1", str(path)],
-                capture_output=True, text=True, timeout=30)
+                capture_output=True, text=True, timeout=30, creationflags=QUIET)
             dur = float(probe.stdout.strip() or 0)
         except Exception:
             dur = 0
@@ -250,7 +253,7 @@ def video_frames(path: Path, n: int = VIDEO_FRAMES, duration: float | None = Non
             subprocess.run(
                 ["ffmpeg", "-y", "-loglevel", "error", *near, "-ss", f"{t:.2f}", "-i", str(path),
                  "-frames:v", "1", "-vf", "scale=-2:448", str(f)],
-                capture_output=True, timeout=60)
+                capture_output=True, timeout=60, creationflags=QUIET)
         except Exception as e:
             print(f"File Mind: could not grab a frame from {path.name}: {e}", flush=True)
         return str(f) if f.exists() else None
@@ -268,7 +271,7 @@ def audio_clip(path: Path, seconds: int = AUDIO_SECONDS) -> str | None:
         subprocess.run(
             ["ffmpeg", "-y", "-loglevel", "error", "-i", str(path), "-t", str(seconds),
              "-ac", "1", "-ar", "16000", str(out)],
-            capture_output=True, timeout=120)
+            capture_output=True, timeout=120, creationflags=QUIET)
         return str(out) if out.exists() else None
     except Exception:
         return None

@@ -35,6 +35,8 @@ public sealed class CoverRef
 {
     [JsonPropertyName("id")] public int Id { get; set; }
     [JsonPropertyName("kind")] public string Kind { get; set; } = "";
+    /// <summary>The preview's file, so it can be read from the disk instead of asked for.</summary>
+    [JsonPropertyName("thumb")] public string? ThumbFile { get; set; }
 }
 
 /// <summary>Tags written into the pictures themselves (from /api/tags/in-files): switched on or not, and how far that is.</summary>
@@ -82,6 +84,9 @@ public sealed class DiscoverGroup
     [JsonPropertyName("sample")] public List<CoverRef> Sample { get; set; } = [];
     /// <summary>For a found project: when it was last worked on (Unix seconds), its tags, and whether the user hid it.</summary>
     [JsonPropertyName("last")] public double Last { get; set; }
+    /// <summary>On how many days it was worked on, and whether it still is.</summary>
+    [JsonPropertyName("days")] public int Days { get; set; }
+    [JsonPropertyName("now")] public bool Now { get; set; }
     [JsonPropertyName("tags")] public List<GroupTag> Tags { get; set; } = [];
     [JsonPropertyName("hidden")] public bool Hidden { get; set; }
 
@@ -148,6 +153,8 @@ public sealed class DuplicatesResponse
     [JsonPropertyName("stale")] public bool Stale { get; set; }
     /// <summary>When the scan was made (Unix seconds).</summary>
     [JsonPropertyName("scanned")] public double Scanned { get; set; }
+    /// <summary>What all the extra exact copies take up together.</summary>
+    [JsonPropertyName("waste")] public long Waste { get; set; }
 }
 
 public sealed class ProjectRef

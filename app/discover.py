@@ -1,15 +1,17 @@
 """Browsable, read-only groups derived from indexed files and their metadata."""
 from collections import defaultdict
 from functools import lru_cache
+import hashlib
 import json
 import sqlite3
 import threading
 import time
+import traceback
 
 import numpy as np
 from PIL import Image
 
-from . import autoprojects, db, embedder, hide, names, prompts
+from . import autoprojects, db, embedder, hide, memory, names, opened, prompts
 
 
 CATEGORIES = (
@@ -69,6 +71,10 @@ def _camera(r):
 _cache = {"key": None, "groups": [], "ids": {}}
 _building = False
 _build_lock = threading.Lock()
+_AGAIN = 90                       # seconds between two rebuilds, however often the library changes
+_built_at = 0.0
+_kept = {"stamp": None, "saved": None}
+_seen = {"key": None, "groups": []}
 _preview = {"key": None, "groups": [], "ids": {}}
 
 
@@ -104,16 +110,35 @@ def _index_gen():
 def _saved():
     """The last result kept in the index, or None. It survives a restart, so opening Discover costs nothing."""
     try:
-        row = db.conn().execute("SELECT gen, model_ready, shown, groups, ids FROM discover_cache WHERE id=1").fetchone()
-    except sqlite3.OperationalError:
+        c = db.conn()
+        row = c.execute("SELECT gen, model_ready, shown, created FROM discover_cache WHERE id=1").fetchone()
+        if not row:
+            return None
+        stamp = (str(db.DB_PATH), *tuple(row))
+        if _kept["stamp"] != stamp:                     # a megabyte of numbers: read once, not on every visit
+            text = c.execute("SELECT groups, ids FROM discover_cache WHERE id=1").fetchone()
+            _kept.update(saved={"gen": row["gen"], "ready": row["model_ready"], "shown": row["shown"], "groups": json.loads(text["groups"]),
+                                "ids": {k: set(v) for k, v in json.loads(text["ids"]).items()}}, stamp=stamp)
+        return _kept["saved"]
+    except (sqlite3.OperationalError, ValueError):
         return None
-    if not row:
-        return None
-    try:
-        return {"gen": row["gen"], "ready": row["model_ready"], "shown": row["shown"], "groups": json.loads(row["groups"]),
-                "ids": {k: set(v) for k, v in json.loads(row["ids"]).items()}}
-    except ValueError:
-        return None
+
+
+def _now_shown(saved, gen, shown) -> list[dict]:
+    """The kept groups without the files that are gone, hidden or left out since: right numbers without working anything out."""
+    if saved["gen"] == gen and saved["shown"] == shown:
+        return saved["groups"]
+    key = (_kept["stamp"], gen, shown)
+    if _seen["key"] != key:
+        there = {r[0] for r in db.conn().execute(f"SELECT f.id FROM files f WHERE f.status='done'{' AND ' + shown if shown else ''}")}
+        out = []
+        for g in saved["groups"]:
+            count = len(saved["ids"].get(g["key"], set()) & there)
+            if count:
+                tags = [t | {"count": n} for t in g.get("tags", []) if (n := len(saved["ids"].get(t["key"], set()) & there))]
+                out.append(g | {"count": count, "sample": [s for s in g["sample"] if s["id"] in there]} | ({"tags": tags} if "tags" in g else {}))
+        _seen.update(key=key, groups=out)
+    return _seen["groups"]
 
 
 def _save(gen, groups_, ids, shown):
@@ -133,6 +158,9 @@ def request_groups():
     out = _request_groups()
     said = _said()
     out["groups"] = [g | said.get(g["key"], {}) if g["key"].startswith("project:") else g for g in out["groups"]]
+    ids = [s["id"] for g in out["groups"] for s in g["sample"]]
+    thumbs = {r["id"]: r["thumb"] for r in db.conn().execute("SELECT id, thumb FROM files WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(ids),))}
+    out["groups"] = [g | {"sample": [s | {"thumb": thumbs.get(s["id"])} for s in g["sample"]]} for g in out["groups"]]
     return out
 
 
@@ -178,14 +206,15 @@ def has_projects() -> bool:
 def _projects(rows, roots):
     """Groups and id sets of the projects found in these files (see autoprojects)."""
     from . import indexer, tags
-    looks = None
+    looks, before = None, _saved()
+    covers = {g["key"]: [s["id"] for s in g["sample"]] for g in before["groups"] if g["key"].startswith("project:")} if before else {}
     if embedder.ready():
         ids, mat = indexer.matrix()
         if len(ids) >= 8:
             looks = (tags.TAGS, tags._vecs(), *tags._stats(ids, mat))
     kinds = {int(r["id"]): r["kind"] for r in rows}
     groups_, sets = [], {}
-    for p in autoprojects.find(rows, indexer.matrix(), roots, looks):
+    for p in autoprojects.find(rows, indexer.matrix(), roots, looks, opened.times(), covers):
         sets[p["key"]] = p["ids"]
         tags_ = []
         for word, ids in p["tags"]:
@@ -194,25 +223,22 @@ def _projects(rows, roots):
             tags_.append({"key": tag, "title": word, "count": len(ids)})
         groups_.append({"key": p["key"], "title": p["name"], "detail": p["folder"] or "", "icon": "folder" if p["by"] == "folder" else "sparkle",
                         "count": len(p["ids"]), "sample": [{"id": i, "kind": kinds[i]} for i in p["cover"]],
-                        "first": p["first"], "last": p["last"], "tags": tags_})
+                        "first": p["first"], "last": p["last"], "days": p["days"], "now": p["now"], "tags": tags_})
     return groups_, sets
 
 
 def _request_groups():
-    """Return immediately. The last result is kept in the index; it is rebuilt in the background only when the library changed."""
+    """Return immediately. The last result is kept in the index and stays what the page shows; when the library changed it is
+    made again behind the scenes, and the page has the new one the next time it opens."""
     global _building
     gen, shown = _index_gen(), hide.sql()
     saved = _saved() if gen is not None else None
-    if saved and saved["gen"] == gen and saved["ready"] == int(bool(embedder.ready())) and saved["shown"] == shown:
-        _cache.update(key=("saved", gen), groups=saved["groups"], ids=saved["ids"])
-        return {"groups": saved["groups"], "building": False}
-    if saved:                                           # out of date: show it now, refresh behind it
+    if saved:
         _cache.update(groups=saved["groups"], ids=saved["ids"])
-        with _build_lock:
-            if not _building:
-                _building = True
-                threading.Thread(target=_build_async, daemon=True).start()
-        return {"groups": saved["groups"], "building": True, "stale": True}
+        stale = _out_of_date(saved, gen, shown)
+        if stale and time.monotonic() - _built_at > _AGAIN:
+            threading.Thread(target=freshen, daemon=True).start()
+        return {"groups": _now_shown(saved, gen, shown), "building": False, "stale": stale}
     r = db.conn().execute("SELECT COUNT(*) AS n, SUM(id) AS ids, SUM(CAST(mtime AS INTEGER)) AS modified FROM files WHERE status='done'").fetchone()
     key = (r["n"], r["ids"] or 0, r["modified"] or 0, embedder.ready(), shown)
     with _build_lock:
@@ -224,6 +250,34 @@ def _request_groups():
     return {"groups": _cache["groups"] or _quick_groups(key), "building": True}
 
 
+def _out_of_date(saved, gen, shown) -> bool:
+    return saved["gen"] != gen or saved["ready"] != int(bool(embedder.ready())) or saved["shown"] != shown \
+        or any("days" not in g for g in saved["groups"] if g["key"].startswith("project:"))      # kept by an older version
+
+
+def freshen(wait: bool = True) -> None:
+    """Makes the kept result again if the library changed, in a moment when nobody is using the app."""
+    global _building
+    from . import indexer
+    with _build_lock:
+        if _building:
+            return
+        _building = True
+    try:
+        for _ in range(120 if wait else 0):                       # at most two minutes: somebody may never stop scrolling
+            if not indexer.state["running"] and memory.quiet_for() > 4:
+                break
+            time.sleep(1)
+        saved = _saved()
+        if saved is None or _out_of_date(saved, _index_gen(), hide.sql()):
+            groups()
+    except Exception:
+        traceback.print_exc()
+    finally:
+        with _build_lock:
+            _building = False
+
+
 def _build_async():
     global _building
     try:
@@ -233,7 +287,23 @@ def _build_async():
             _building = False
 
 
+def _theme_vectors() -> np.ndarray:
+    """The themes as the model understands them. They never change, so they are kept and the model is not waited for again."""
+    asked = [query for _, _, _, query in CATEGORIES]
+    key = "themes:" + hashlib.sha1(("\n".join(asked) + "|" + str(embedder.MODEL_ID)).encode()).hexdigest()[:12]
+    c = db.conn()
+    c.execute("CREATE TABLE IF NOT EXISTS kept_vectors (key TEXT PRIMARY KEY, rows INTEGER, data BLOB)")
+    if row := c.execute("SELECT rows, data FROM kept_vectors WHERE key=?", (key,)).fetchone():
+        return np.frombuffer(row[1], dtype=np.float32).reshape(row[0], -1)
+    out = np.vstack([embedder.embed_query(query) for query in asked]).astype(np.float32)
+    c.execute("INSERT OR REPLACE INTO kept_vectors(key, rows, data) VALUES(?, ?, ?)", (key, len(out), out.tobytes()))
+    c.commit()
+    return out
+
+
 def groups():
+    global _built_at
+    _built_at = time.monotonic()
     gen = _index_gen()
     try:
         rows = db.conn().execute(
@@ -267,7 +337,7 @@ def groups():
     images = [r for r in rows if r["kind"] == "image" and r["vec"] is not None]
     if len(images) >= 8 and embedder.ready():
         mat = np.vstack([np.frombuffer(r["vec"], dtype=np.float32) for r in images])
-        scores = np.vstack([mat @ embedder.embed_query(query) for _, _, _, query in CATEGORIES])
+        scores = _theme_vectors() @ mat.T
         # Normalize each prompt's score range, then assign an image only to its strongest
         # theme. The margin excludes images that are weak matches for every theme.
         normalized = (scores - scores.mean(axis=1, keepdims=True)) / (scores.std(axis=1, keepdims=True) + 1e-6)
@@ -313,7 +383,7 @@ def groups():
 def file_ids(key: str) -> set[int]:
     if key.startswith("prompt:"):                       # everything made from the prompt of this picture
         return prompts.same(int(key[7:])) if key[7:].isdigit() else set()
-    if not _cache["ids"] and (saved := _saved()):       # after a restart the sets come from the index
+    if (not _cache["ids"] or key not in _cache["ids"]) and (saved := _saved()):       # after a restart the sets come from the index
         _cache["ids"] = saved["ids"]
     if key in _cache["ids"]:
         return set(_cache["ids"][key])

@@ -135,21 +135,10 @@ class ListeningTests(unittest.TestCase):
         self.assertEqual(len(u.buf), voice_stream.BUFFER_CAP)
 
 
-class SharedModelTests(unittest.TestCase):
-    def test_dictation_and_file_transcription_share_the_weights_but_not_the_window(self):
-        from types import SimpleNamespace
-        from unittest.mock import patch
-        from faster_whisper.feature_extractor import FeatureExtractor
-        seen = []
-        shared = SimpleNamespace(model=object(), feature_extractor=FeatureExtractor(), encode=lambda f: seen.append(f.shape[-1]))
-        with patch.object(voice_stream.transcribe, "model", lambda: shared):
-            view = voice_stream._load()
-            self.assertIs(view, voice_stream._load())
-        self.assertIs(view.model, shared.model)
-        self.assertEqual(shared.feature_extractor.nb_max_frames, 3000)
-        self.assertEqual(view.feature_extractor.nb_max_frames, voice_stream.WINDOW * 100)
-        view.encode(np.zeros((80, 3000), np.float32))          # the library always pads to 30 s; only 15 s may reach the model
-        self.assertEqual(seen, [voice_stream.WINDOW * 100])
+class EndpointTests(unittest.TestCase):
+    def test_silence_and_speech(self):
+        self.assertFalse(voice_stream.speech_segments(np.zeros(SR)))
+        self.assertTrue(voice_stream.speech_segments(np.full(SR, 0.1)))
 
 
 class SocketTests(unittest.TestCase):
@@ -231,6 +220,16 @@ class SessionFlowTests(unittest.IsolatedAsyncioTestCase):
         ws = FakeSocket(incoming)
         await voice_stream.run(ws, lambda text, ctx: {"text": text}, make_recogniser=recogniser, vad_fn=energy_vad, **kw)
         return ws.sent
+
+    async def test_immediate_stop_keeps_first_words_without_download(self):
+        class Fake:
+            def partial(self, audio):
+                return "full" if len(audio) > 2 * SR else "truncated"
+            final = partial
+
+        sent = await self.session([{"bytes": pcm(3, True)}, {"text": '{"type":"stop"}'}],
+                                  Fake, require_model=False)
+        self.assertEqual(sent[-1]["text"], "full")
 
     async def test_a_slow_reader_never_makes_the_listener_deaf(self):
         import time

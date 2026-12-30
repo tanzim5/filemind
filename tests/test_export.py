@@ -210,6 +210,36 @@ class RunTests(unittest.TestCase):
         with Image.open(done[0]["output"]) as im:
             self.assertEqual((im.size, im.mode, im.format), ((200, 150), "RGB", "JPEG"))
 
+    def test_many_pictures_are_made_side_by_side_and_each_gets_its_own_file(self):
+        ids = list(range(10, 22))
+        for i in ids:
+            path = self.root / f"p{i}.png"
+            Image.new("RGB", (300 + i, 200), (i * 10, 0, 0)).save(path)
+            self.db.execute("INSERT INTO files VALUES (?, ?, ?, 'image', ?, 200, NULL)", (i, str(path), path.name, 300 + i))
+        self.db.commit()
+        out = self.root / "out"
+        out.mkdir()
+        together, most, real = 0, 0, export._image
+        gate = export.threading.Lock()
+
+        def image(job, part):
+            nonlocal together, most
+            with gate:
+                together += 1
+                most = max(most, together)
+            time.sleep(0.03)
+            real(job, part)
+            with gate:
+                together -= 1
+        with patch.object(export, "_image", side_effect=image), patch.object(export, "PICTURES_AT_ONCE", 3):
+            done = self.finish(export.submit(ids, spec(format="webp"), str(out)))
+        self.assertEqual([j["status"] for j in done], ["done"] * 12)
+        self.assertEqual(most, 3)
+        for job, i in zip(done, ids):
+            with Image.open(job["output"]) as im:
+                self.assertEqual((im.format, im.width), ("WEBP", 300 + i))
+        self.assertEqual(len(list(out.iterdir())), 12)
+
     def test_wrong_type_is_refused_before_anything_is_queued(self):
         with self.assertRaises(ValueError):
             export.submit([1, 2], spec(format="mp4"), None)

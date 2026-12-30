@@ -44,6 +44,8 @@ def allow_windows(on: bool) -> None:
 
 
 def _windows_allowed() -> bool:
+    if os.environ.get("FILEMIND_PORTABLE_DRIVE"):
+        return False
     global use_windows
     if use_windows is None:
         row = db.conn().execute("SELECT value FROM meta WHERE key='windows_recent'").fetchone()

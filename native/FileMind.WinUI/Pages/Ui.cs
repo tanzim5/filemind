@@ -7,6 +7,39 @@ namespace FileMind.Pages;
 /// <summary>Resource lookups that cannot throw. A missing key gives null (and a log line) instead of a crash.</summary>
 internal static class Ui
 {
+    /// <summary>Lets what was just drawn reach the screen before the next part is built, so opening a page never holds a frame up.</summary>
+    public static Task Breath(DependencyObject on)
+    {
+        var done = new TaskCompletionSource();
+        if (!on.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, done.SetResult)) done.SetResult();
+        return done.Task;
+    }
+
+    /// <summary>Puts these in a panel, from the top down and a few at a time. Pieces that are there already stay the same objects.
+    /// Returns false when a newer call for the same panel took over.</summary>
+    public static async Task<bool> FillAsync<T>(Panel panel, IReadOnlyList<T> items, Func<T, (UIElement Piece, bool New)> piece, int atOnce = 2)
+    {
+        var turn = new object();
+        Turns.AddOrUpdate(panel, turn);
+        var made = 0;
+        for (var i = 0; i < items.Count; i++)
+        {
+            var (e, isNew) = piece(items[i]);
+            if (i >= panel.Children.Count || !ReferenceEquals(panel.Children[i], e))
+            {
+                if (panel.Children.IndexOf(e) is >= 0 and var was) panel.Children.RemoveAt(was);
+                else if (VisualTreeHelper.GetParent(e) is Panel other) other.Children.Remove(e);
+                panel.Children.Insert(Math.Min(i, panel.Children.Count), e);
+            }
+            if (!isNew || ++made % atOnce != 0) continue;
+            await Breath(panel);
+            if (!Turns.TryGetValue(panel, out var latest) || !ReferenceEquals(latest, turn)) return false;
+        }
+        while (panel.Children.Count > items.Count) panel.Children.RemoveAt(panel.Children.Count - 1);
+        return true;
+    }
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Panel, object> Turns = [];
+
     public static T? Get<T>(string key) where T : class
     {
         try

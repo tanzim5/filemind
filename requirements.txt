@@ -3,6 +3,7 @@ uvicorn[standard]
 python-multipart
 Send2Trash>=1.8,<2
 sentence-transformers>=5.0
+setuptools==78.1.0
 torchvision
 transformers
 accelerate
@@ -13,5 +14,4 @@ scikit-learn
 numpy
 soundfile
 librosa
-faster-whisper==1.2.1
 av==15.1.0

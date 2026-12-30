@@ -52,6 +52,7 @@ internal static class OneCopy
     /// that can go wrong for good: once a PDF was shown, the graphics driver waits for a thread that is already gone.</summary>
     public static void Leave()
     {
+        try { FileMind.Core.AppSettings.Flush(); } catch (Exception) { }          // the end is sudden: nothing below this waits for the disk
         try { File.Delete(_note); } catch (Exception) { }
         TerminateProcess(GetCurrentProcess(), 0);
     }

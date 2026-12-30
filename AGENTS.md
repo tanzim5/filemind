@@ -3,7 +3,7 @@
 Local multimodal file-search app for Windows. Repo: tanzim5/filemind.
 
 ## Layout
-- app/ : Python FastAPI engine (entry filemind.py; faster-whisper for voice)
+- app/ : Python FastAPI engine (entry filemind.py; TinyASR for voice)
 - native/FileMind.WinUI : WinUI 3 app (.NET 9); native/FileMind.Core : shared library
 - native/FileMind.Core.Tests : C# tests; tests/ : Python tests
 - packaging/ + .github/workflows/release.yml : release build

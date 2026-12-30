@@ -112,6 +112,7 @@ def hls(hexcolor: str):
     return h * 360, l, s
 
 
+@lru_cache(maxsize=65536)
 def rainbow_key(hexcolor: str | None):
     """Chromatic colours first, around the colour wheel; then greys/blacks/whites by lightness."""
     if not hexcolor or len(hexcolor) != 7:
@@ -129,3 +130,15 @@ def distance(a: str | None, b: str) -> float:
     rb, gb, bb = _rgb(b)
     rm = (ra + rb) / 2
     return ((2 + rm / 256) * (ra - rb) ** 2 + 4 * (ga - gb) ** 2 + (2 + (255 - rm) / 256) * (ba - bb) ** 2) ** 0.5
+
+
+def distances(many: list, b: str):
+    """distance() from many colours to one, all at once. A file without a colour is as far away as can be."""
+    import numpy as np
+    good = [bool(a) and len(a) == 7 for a in many]
+    raw = "".join(a[1:] if ok else "000000" for a, ok in zip(many, good))
+    rgb = np.frombuffer(bytes.fromhex(raw), np.uint8).reshape(-1, 3).astype(np.float32)
+    away = rgb - np.asarray(_rgb(b), np.float32)
+    mean = (rgb[:, 0] + _rgb(b)[0]) / 2
+    out = np.sqrt((2 + mean / 256) * away[:, 0] ** 2 + 4 * away[:, 1] ** 2 + (2 + (255 - mean) / 256) * away[:, 2] ** 2)
+    return np.where(good, out, 1e9)

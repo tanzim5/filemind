@@ -1,5 +1,7 @@
 # File Mind for Windows · Store readiness
 
+**Windows 1.0 candidate**. Local test MSIX only. Confirm the Partner Center identity, licensing, runtime delivery and certification before submission. See [release evidence](V1-READINESS.md).
+
 **Decision for v0.95.0 — hold submission.** File Mind is a Windows x64 desktop app. Microsoft accepts both MSIX and a direct MSI/EXE submission for PC. Choose one product route before reserving the listing. A WinGet manifest does not create a Store listing.
 
 ## What changed in 0.98.0
@@ -30,7 +32,7 @@ After the Windows workflow stages the native publish and its engine under `dist/
 
 For a submission candidate replace `--test` with `--name "IDENTITY_NAME" --publisher "CN=PUBLISHER_ID" --display "PUBLISHER_DISPLAY_NAME"`. Use exact Partner Center identity values. The output is `dist/FileMind-store.msix`. Both outputs are unsigned. Never submit the test identity. Use a matching development certificate only for local installation on a test machine.
 
-The [Store package version](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/package-version-numbering?pivots=store-installer-msix) adds one to the product major and reserves the fourth component for Microsoft. Product 0.95.0 maps to 1.95.0.0. Increment the product version for each new submission. The package includes a Store channel marker that disables external update checks independently of installation path.
+The [Store package version](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/package-version-numbering?pivots=store-installer-msix) uses a minimum major of 1 and reserves the fourth component. The local 1.0.0 test package uses 1.0.0.0. Before submission compare it with the highest version already submitted for the real identity. If a 1.95.x or 1.98.x package has already been submitted, choose a higher package version first. Increment the product version for each new submission. The package includes a Store channel marker that disables external update checks independently of installation path.
 
 ## Recommended route — Store MSIX
 

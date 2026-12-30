@@ -9,7 +9,7 @@ import sqlite3
 from collections import defaultdict
 from functools import lru_cache
 
-from . import db
+from . import db, leftout
 
 # ---------------------------------------------------------------- textures
 # The maps a 3D material is made of, by the last word of the file name: wood_basecolor_2k.png, T_Rock_N.tga.
@@ -157,13 +157,16 @@ def _parts(r: dict) -> list[str]:
 
 
 def sql() -> str:
-    """The condition for files (as f) that may be shown, or '' when nothing is hidden."""
-    if _revealed:
-        return ""
-    r = rules()
-    if r["textures"]:
-        _classify_now(db.conn())
-    parts = _parts(r)
+    """The condition for files (as f) that may be shown, or '' when nothing is hidden. A folder that was left out stays out,
+    also while the rest is shown for now."""
+    parts = []
+    if not _revealed:
+        r = rules()
+        if r["textures"]:
+            _classify_now(db.conn())
+        parts = _parts(r)
+    if away := leftout.sql():
+        parts.append(f"({away})")
     return f"NOT ({' OR '.join(parts)})" if parts else ""
 
 
@@ -176,7 +179,8 @@ def count() -> int:
     parts = _parts(rules())
     if not parts:
         return 0
-    return db.conn().execute(f"SELECT COUNT(*) FROM files f WHERE f.status='done' AND ({' OR '.join(parts)})").fetchone()[0]
+    away = leftout.sql()
+    return db.conn().execute(f"SELECT COUNT(*) FROM files f WHERE f.status='done' AND ({' OR '.join(parts)}){f' AND NOT ({away})' if away else ''}").fetchone()[0]
 
 
 def ids() -> frozenset:

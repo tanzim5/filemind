@@ -24,6 +24,6 @@ SOFTWARE.
 
 The File Mind source in this repository is under the MIT licence above. The
 Windows download also contains FFmpeg, built with libx264 and therefore under
-the GNU GPL v2 or later, and other third-party components under their own
+the GNU GPL v3 or later, and other third-party components under their own
 terms. THIRD-PARTY-NOTICES.md lists all of them, and tells you where to get
 the source for the GPL parts.

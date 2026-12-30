@@ -42,6 +42,18 @@ class OcrTests(unittest.TestCase):
         c.execute("UPDATE files SET mtime=10 WHERE id=1"); c.commit()                      # the file changed: read again
         self.assertEqual([f["id"] for f in main.ocr_pending(mode="screens")["files"]], [1])
 
+    def test_a_picture_with_a_real_date_is_read_once(self):
+        """Dates on disk have seven digits after the point. SQLite writes fewer of them than Python: the same pictures were read for ever."""
+        c = db.conn()
+        c.execute("UPDATE files SET size=19433, mtime=1798162890.5269396 WHERE id=1")
+        c.execute("UPDATE files SET size=235036, mtime=1784282509.909547 WHERE id=2"); c.commit()
+        main.ocr_store({"read": [{"id": 1, "text": ""}, {"id": 2, "text": "Hello there"}, {"id": 99, "text": "deleted meanwhile"}]})
+        self.assertEqual(main.ocr_pending(mode="all")["files"], [])
+        c.execute("UPDATE files SET ocr_key=(size || ':' || mtime)"); c.commit()             # as marked by an earlier version
+        self.assertEqual(main.ocr_pending(mode="all")["files"], [])
+        c.execute("UPDATE files SET mtime=mtime+0.02 WHERE id=2"); c.commit()                # written again
+        self.assertEqual([f["id"] for f in main.ocr_pending(mode="all")["files"]], [2])
+
     def test_words_in_the_picture_are_found(self):
         main.ocr_store({"id": 2, "text": "Quarterly report totals"})
         self.assertEqual(main._ocr_matches(["quarterly", "report"]), [2])

@@ -26,6 +26,7 @@ public static class StorageInfo
         {
             new() { Name = "Search index", Purpose = "Everything File Mind knows about your files: names, sizes, colours, labels and the vectors that make search work. Forgetting a folder removes its part.", Path = data,
                     ClearPaths = [] },
+            new() { Name = "Catalogue backups", Purpose = "Up to three database snapshots. Older metadata can remain here after files are removed.", Path = d("backups") },
             new() { Name = "Thumbnails", Purpose = "Small previews shown in the library. They are made again when a file is read again.", Path = d("thumbs") },
             new() { Name = "Waveforms and transcripts", Purpose = "Sound pictures and speech-to-text results for audio and video.", Path = data,
                     ClearPaths = [d("waves"), d("transcripts")], ClearNote = "Made again the next time you open the file." },

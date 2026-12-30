@@ -44,7 +44,7 @@
               <Grid>
                 <StackPanel VerticalAlignment="Center">
                   <TextBlock Text="Pointer light"/>
-                  <TextBlock Text="Edges near the pointer light up" Style="{StaticResource SecondaryText}"/>
+                  <TextBlock Text="A soft light on the button under the pointer" Style="{StaticResource SecondaryText}"/>
                 </StackPanel>
                 <ToggleSwitch x:Name="HoverSwitch" HorizontalAlignment="Right" AutomationProperties.Name="Pointer light"
                               OnContent="" OffContent="" Toggled="HoverSwitch_Toggled"/>
@@ -99,15 +99,15 @@
             </Grid>
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Stack takes of the same picture"/><TextBlock Text="Nearly the same and made within minutes of each other: one tile with a number, the best on top. The number opens it." Style="{StaticResource Helper}"/></StackPanel>
-              <ToggleSwitch x:Name="StacksSwitch" AutomationProperties.Name="Stack takes of the same picture" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Stacks_Toggled"/>
+              <StackPanel Spacing="2"><TextBlock Text="Stack takes and layers"/><TextBlock Text="Takes that look nearly the same, and the render layers (EXR and other frames) of one shot: one tile with a number, the best on top. The number opens it." Style="{StaticResource Helper}"/></StackPanel>
+              <ToggleSwitch x:Name="StacksSwitch" AutomationProperties.Name="Stack takes and layers" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Stacks_Toggled"/>
             </Grid>
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <StackPanel Spacing="2"><TextBlock Text="Show file names"/><TextBlock Text="Under every tile." Style="{StaticResource Helper}"/></StackPanel>
               <ToggleSwitch x:Name="NamesSwitch" AutomationProperties.Name="Show file names" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Names_Toggled"/>
             </Grid>
-            <local:HidePanel/>
+            <local:HidePanel x:Name="GalleryRules"/>
           </StackPanel>
         </Border>
 
@@ -142,6 +142,7 @@
         <Border x:Name="SecSearch" Style="{StaticResource GlassCard}">
           <StackPanel Spacing="14">
             <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="search" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Search &amp; voice" Style="{StaticResource CardTitle}"/></StackPanel>
+            <ToggleSwitch x:Name="SuggestionSwitch" Header="Suggest searches when I click the search box" Toggled="Suggestions_Toggled"/>
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <StackPanel Spacing="2"><TextBlock Text="Shortcut"/><TextBlock Text="Opens over any app, anywhere in Windows. Type, or press Alt+V to talk." Style="{StaticResource Helper}"/></StackPanel>
@@ -157,9 +158,13 @@
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <StackPanel Spacing="2"><TextBlock Text="Voice engine"/><TextBlock x:Name="VoiceEngineNote" Style="{StaticResource Helper}" TextWrapping="Wrap"/></StackPanel>
               <ComboBox x:Name="VoiceEngineBox" AutomationProperties.Name="Voice engine" Grid.Column="1" MinWidth="190" SelectionChanged="VoiceEngine_Changed">
-                <ComboBoxItem Content="Whisper (on this PC)"/><ComboBoxItem Content="Windows speech"/>
+                <ComboBoxItem Content="TinyASR (on this PC)"/><ComboBoxItem Content="Windows speech"/>
               </ComboBox>
             </Grid>
+            <ComboBox x:Name="VoiceLanguage" Header="TinyASR language" AutomationProperties.Name="TinyASR language" SelectionChanged="Language_Changed">
+              <ComboBoxItem Content="English"/><ComboBoxItem Content="Bengali"/><ComboBoxItem Content="Spanish"/><ComboBoxItem Content="Italian"/><ComboBoxItem Content="Portuguese"/>
+            </ComboBox>
+            <ToggleSwitch x:Name="Economy" Header="Quiet indexing on battery" Toggled="Economy_Toggled"/>
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <StackPanel Spacing="2"><TextBlock Text="Keep running in the tray"/><TextBlock Text="When the window is closed, so the shortcut keeps working." Style="{StaticResource Helper}"/></StackPanel>
@@ -227,6 +232,10 @@
           <StackPanel Spacing="14">
             <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="f-spaces" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Folders" Style="{StaticResource CardTitle}"/></StackPanel>
             <TextBlock Text="Where File Mind looks for files. Removing one forgets it in File Mind and never touches the files." Style="{StaticResource Helper}"/>
+            <Button x:Name="DriveOpen" Content="Open a separate drive catalogue" Click="Drive_Click"/>
+            <TextBlock Text="Use a trusted drive. Quit its window before ejecting. Existing local files stay in the local index." TextWrapping="Wrap" Style="{StaticResource Helper}"/>
+            <Button Content="Back up catalogue now" Click="Backup_Click"/>
+            <TextBlock x:Name="BackupResult" Text="Automatic daily database snapshots. The latest three stay in data/backups. Original media is excluded." TextWrapping="Wrap" Style="{StaticResource Helper}" AutomationProperties.LiveSetting="Polite"/>
             <ItemsControl x:Name="Roots" IsTabStop="False">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="x:String">
@@ -234,11 +243,14 @@
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
+            <local:LeftOutPanel/>
           </StackPanel>
         </Border>
 
         <Border x:Name="SecPrivacy" Style="{StaticResource GlassCard}">
           <StackPanel x:Name="PrivacyBody" Spacing="10">
+            <Button Content="Export anonymous diagnostics" Click="Diagnostics_Click"/>
+            <TextBlock Text="Includes app and Windows versions, display scale and memory totals only." TextWrapping="Wrap" Style="{StaticResource Helper}"/>
             <TextBlock Text="Privacy" Style="{StaticResource CardTitle}" Margin="0,0,0,2"/>
           </StackPanel>
         </Border>

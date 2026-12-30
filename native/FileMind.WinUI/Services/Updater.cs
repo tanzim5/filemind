@@ -11,7 +11,7 @@ public static class Updater
     public static string CurrentVersion => typeof(Updater).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
     public static InstallMode Mode => UpdateService.DetectMode(AppContext.BaseDirectory);
     /// <summary>A working copy used for development is never replaced.</summary>
-    public static bool Available => AppRuntime.Current.SourceLabel is null;
+    public static bool Available => DriveCatalogue.Drive == null && AppRuntime.Current.SourceLabel is null;
     public static UpdateInfo? Pending { get; private set; }
     /// <summary>The verified installer, downloaded quietly and waiting for the app to close (or for "Restart to update").</summary>
     public static string? ReadyMsi { get; private set; }
@@ -53,7 +53,7 @@ public static class Updater
             var info = await CheckAsync(false);
             if (!rt.Settings.CheckUpdates || info is null || info.Version == rt.Settings.SkipVersion || ReadyMsi is not null) return;
             if (!UpdateService.HasInstaller(Mode, info)) return;
-            if (Mode != InstallMode.Msi) { Changed?.Invoke(); return; }
+            if (CurrentVersion == "0.99.0" || Mode != InstallMode.Msi) { Changed?.Invoke(); return; }
             var downloaded = await UpdateService.DownloadMsiAsync(rt.Http, info, Path.Combine(Path.GetTempPath(), "filemind-update"), null, CancellationToken.None);
             if (!rt.Settings.CheckUpdates || rt.Settings.SkipVersion == info.Version || Pending != info)
             {
@@ -92,6 +92,11 @@ public static class Updater
     public static async Task InstallAsync(UpdateInfo info, IProgress<double>? progress)
     {
         var rt = AppRuntime.Current;
+        if (CurrentVersion == "0.99.0" && Mode is InstallMode.Msi or InstallMode.Zip)
+        {
+            Process.Start(new ProcessStartInfo("https://github.com/tanzim5/filemind/releases/latest") { UseShellExecute = true });
+            return;
+        }
         switch (Mode)
         {
             case InstallMode.Store: return;

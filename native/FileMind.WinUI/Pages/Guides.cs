@@ -12,10 +12,9 @@ namespace FileMind.Pages;
 /// <summary>Something with edges the pointer can light up. <paramref name="Note"/> is shown under its corner (a picture's size).</summary>
 internal readonly record struct GuideBox(Rect Area, float Radius, string? Note = null);
 
-/// <summary>The light around the pointer. The edges of whatever is near it light up as it passes, across every picture and button at
-/// once, so the light travels with the pointer instead of hopping from one to the next. That alone is the pointer light
-/// (<see cref="Plain"/>). Guide lines add what the canvas of a design tool has: small handles on the corners, dashed lines that run on
-/// past them, and how big a picture is. The lines are drawn once and only the light moves, on Windows' composition thread, so following the pointer costs next to nothing and standing still nothing.</summary>
+/// <summary>Guide lines around the pointer. The edges of whatever is near it light up as it passes, with what the canvas of a design
+/// tool has: small handles on the corners, dashed lines that run on past them, and how big a picture is.
+/// <see cref="Plain"/> is only the light, and only on the one thing the pointer is on. The lines are drawn once and only the light moves, on Windows' composition thread, so following the pointer costs next to nothing and standing still nothing.</summary>
 internal sealed class Guides
 {
     private const float Reach = 250, CornerReach = 130, Run = 340;
@@ -43,7 +42,7 @@ internal sealed class Guides
     private Rect _active;
     private bool _shown, _pausing, _dark, _lit, _plain;
 
-    /// <summary>Only the light on the edges, without lines, handles and sizes.</summary>
+    /// <summary>Only the light on the edge of what the pointer is on, without lines, handles and sizes.</summary>
     public bool Plain
     {
         get => _plain;
@@ -51,7 +50,7 @@ internal sealed class Guides
         {
             if (_plain == value) return;
             _plain = value;
-            _edge.EllipseRadius = new Vector2(value ? 210 : Reach);
+            _edge.EllipseRadius = new Vector2(value ? 110 : Reach);
             if (_shown && !_pausing) Find();
         }
     }
@@ -178,6 +177,11 @@ internal sealed class Guides
         _boxes.Clear();
         try { _find(new Rect(_at.X - Reach - 60, _at.Y - Reach - 60, 2 * Reach + 120, 2 * Reach + 120), _boxes); }
         catch (Exception ex) { App.Log("guides", ex, ex.Message); }
+        if (_plain)
+        {
+            var under = _boxes.Where(b => b.Area.Contains(_at)).OrderBy(b => b.Area.Width * b.Area.Height).Take(1).ToList();
+            _boxes.Clear(); _boxes.AddRange(under);
+        }
         // On whole pixels of the screen, or a one-pixel line turns into two faint ones.
         var scale = _host.XamlRoot?.RasterizationScale ?? 1;
         double Px(double v) => Math.Round(v * scale) / scale;

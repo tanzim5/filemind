@@ -1,4 +1,5 @@
-"""Takes of one picture, folded into a stack: made within a quarter of an hour of each other and nearly the same.
+"""Takes of one picture, folded into a stack: made within a quarter of an hour of each other and nearly the same. The frame
+sequences that are layers of one shot (see layers) are a stack too.
 
 Which files belong together is worked out behind the scenes and kept with each file (files.stack = the take on top), so showing
 a page only folds a list. Nothing is moved or changed, and a list that shows only some takes folds just those."""
@@ -7,7 +8,7 @@ import threading
 
 import numpy as np
 
-from . import db, duplicates, indexer
+from . import db, duplicates, indexer, layers, looks, sequences
 
 SIMILAR = 0.95
 WITHIN = 15 * 60
@@ -61,7 +62,7 @@ def _find(c) -> list[list[int]]:
     if not len(ids):
         return []
     at = {int(i): k for k, i in enumerate(ids)}
-    rows = [tuple(r) for r in c.execute(f"SELECT id, mtime, kind, COALESCE(duration, 0) FROM files WHERE status='done' AND kind IN ({','.join('?' * len(KINDS))}) ORDER BY kind, mtime, id", KINDS)]
+    rows = [tuple(r) for r in c.execute(f"SELECT id, mtime, kind, COALESCE(duration, 0) FROM files WHERE status='done' AND seq_json IS NULL AND kind IN ({','.join('?' * len(KINDS))}) ORDER BY kind, mtime, id", KINDS)]
     out, done = [], {}
     for run in _stretches(r for r in rows if r[0] in at):
         if len(run) < 2:
@@ -74,6 +75,17 @@ def _find(c) -> list[list[int]]:
         out += found
     _done = done
     return out
+
+
+def _layers(c) -> dict[int, int]:
+    """{sequence: the layer that stands for its shot}: the one that looks most like a finished picture, not a matte or a render on black."""
+    found, facts = [], {}
+    for r in c.execute("SELECT id, seq_json, look, mtime FROM files WHERE status='done' AND seq_json IS NOT NULL ORDER BY id"):
+        if info := sequences.load(r["seq_json"]):
+            found.append((r["id"], info["dir"], info["prefix"], info["count"]))
+            m = dict(zip(looks.PARTS, looks.row(r["look"])))
+            facts[r["id"]] = (round(min(max(m["C"], 0), 40) / 40 + 1 - m["dark"], 1), r["mtime"] or 0, r["id"])
+    return {i: top for g in layers.group(found) for top in [max(g, key=facts.get)] for i in g}
 
 
 def _tops(c, groups: list[list[int]]) -> dict[int, int]:
@@ -92,7 +104,7 @@ def refresh(wait=None) -> int:
     c = db.conn()
     with _lock:
         groups = _find(c)
-        _write(c, _tops(c, groups))
+        _write(c, _tops(c, groups) | _layers(c))
     if wait is not None and _measuring.acquire(blocking=False):          # one at a time is enough
         try:
             _measure(c, groups, wait)
@@ -117,7 +129,7 @@ def _measure(c, groups, wait) -> None:
                 wait()
     if changed:
         with _lock:
-            _write(c, _tops(c, groups))
+            _write(c, _tops(c, groups) | _layers(c))
 
 
 def _write(c, now: dict[int, int]) -> None:

@@ -39,7 +39,7 @@ Right-click any image and choose **Copy text**. File Mind uses the OCR built int
 
 ## Licence and notices
 
-File Mind is **MIT** licensed. The app ships `LICENSE` and `THIRD-PARTY-NOTICES.md` beside the executable, covering 83 Python packages and the bundled components, and **Settings → About** can show both. The Windows download also contains GPL FFmpeg; the release page carries the source offer.
+File Mind is **MIT** licensed. The app ships `LICENSE` and `THIRD-PARTY-NOTICES.md` beside the executable, covering 83 Python packages and the bundled components, and **Settings → About** can show both. The Windows download also contains GPL FFmpeg; the bundled FFmpeg and ffprobe binaries report GPL-3.0-or-later. The original Windows notices incorrectly said GPL-2.0-or-later.
 
 PyMuPDF was replaced with pypdfium2, which is permissively licensed. PDF text and covers are unchanged and covers now render in 4.6 ms instead of 10.5 ms.
 
@@ -47,7 +47,7 @@ PyMuPDF was replaced with pypdfium2, which is permissively licensed. PDF text an
 
 Scrolling a large gallery still produces occasional long frames. They are measured and real; the cause is not yet isolated.
 
-No new Apple Silicon build ships with 0.98.0. The [0.97.0 preview](https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-AppleSilicon.dmg) remains the current Mac download.
+The [0.98.0 Apple Silicon preview](https://github.com/tanzim5/filemind/releases/download/v0.98.0/FileMind-AppleSilicon.dmg) requires macOS 15 or later. It is ad hoc signed and has no Apple notarization.
 
 ## Install and update
 

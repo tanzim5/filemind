@@ -38,17 +38,14 @@ class ModelIdleTests(unittest.TestCase):
             t.join()
         self.assertEqual(self.loads, 1)
 
-    def test_transcription_model_follows_the_same_rule(self):
-        transcribe._model, transcribe._model_used = object(), 100.0
-        self.assertFalse(transcribe.unload_if_idle(now=100.0 + transcribe.IDLE_SECONDS - 1))
-        self.assertTrue(transcribe.unload_if_idle(now=100.0 + transcribe.IDLE_SECONDS + 1))
-        self.assertIsNone(transcribe._model)
-
-    def test_one_small_speech_model(self):
-        from app import voice_stream
-        self.assertEqual(transcribe.REPO, "Systran/faster-whisper-small")
-        self.assertEqual(voice_stream.REPO, transcribe.REPO)
-        self.assertTrue(str(voice_stream.MODEL_DIR).endswith("faster-whisper-small"))
+    def test_idle_asr_releases_native_memory(self):
+        from app import tiny_asr
+        from unittest.mock import Mock, patch
+        fake = Mock()
+        with patch.object(tiny_asr, "_model", fake), patch.object(tiny_asr, "_timer", threading.current_thread()):
+            tiny_asr._expire()
+            fake.lib.tinyasr_free.assert_called_once_with(fake.handle)
+            self.assertIsNone(tiny_asr._model)
 
 
 if __name__ == "__main__":

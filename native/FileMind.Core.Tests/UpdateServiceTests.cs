@@ -100,6 +100,17 @@ public class UpdateServiceTests
     }
 
     [Fact]
+    public void BothUpdatePathsRequireMatchingTrustedPublisher()
+    {
+        foreach (var script in new[] { UpdateService.MsiScript, UpdateService.SwapScript })
+        {
+            Assert.Contains("Get-AuthenticodeSignature", script);
+            Assert.Contains("$candidate.Status -ne 'Valid'", script);
+            Assert.Contains("$candidate.SignerCertificate.Subject -cne $publisher.SignerCertificate.Subject", script);
+        }
+    }
+
+    [Fact]
     public void MsiScript_relaunches_only_when_asked()
     {
         Assert.Contains("param($ProcId, $Msi, $Launch, $Exe)", UpdateService.MsiScript);

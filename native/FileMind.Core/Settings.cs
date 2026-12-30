@@ -11,8 +11,15 @@ public sealed class AppSettings
     public int ThumbnailMB { get; set; } = 128;
     public string FolderSort { get; set; } = "priority";
     public Dictionary<string, int> FolderVisits { get; set; } = [];
+    /// <summary>When a folder was last opened in File Mind (Unix seconds).</summary>
+    public Dictionary<string, double> FolderSeen { get; set; } = [];
     public List<string> RecentQueries { get; set; } = [];
     public List<string> RecentPaths { get; set; } = [];
+    public List<string> SidebarFilters { get; set; } = [];
+    public Dictionary<string,string> SidebarProjects { get; set; } = [];
+    public Dictionary<string,string> PinIcons { get; set; } = [];
+    public Dictionary<string,string> PinColors { get; set; } = [];
+    public string GroupDates { get; set; } = "none";
     public List<string> PinnedFolders { get; set; } = [];
     public List<string> PinnedQueries { get; set; } = [];
     public double TileSize { get; set; } = 260;
@@ -36,9 +43,12 @@ public sealed class AppSettings
     public string QuickSearchHotkey { get; set; } = "Ctrl+Shift+Space";
     /// <summary>Opens Quick Search already listening: say "find me files from last week" and it searches.</summary>
     public string VoiceHotkey { get; set; } = "Ctrl+Alt+Space";
-    /// <summary>"whisper" (on this PC, a one-time download of about 145 MB) or "windows" (Windows speech: no download, but Windows may send the audio to Microsoft).</summary>
-    public string VoiceEngine { get; set; } = "whisper";
+    /// <summary>"tinyasr" (local) or "windows" (Windows speech: no download, but Windows may send the audio to Microsoft).</summary>
+    public string VoiceEngine { get; set; } = "tinyasr";
+    public string TinyLanguage { get; set; } = "en";
+    public bool BatterySaver { get; set; } = true;
     /// <summary>The window is glass (the desktop shows through); off makes it solid.</summary>
+    public bool SearchSuggestions { get; set; } = true;
     public bool GlassHover { get; set; } = true;
     /// <summary>Guide lines: edges, corners and picture sizes light up around the pointer.</summary>
     public bool PointerGuides { get; set; }
@@ -86,21 +96,54 @@ public sealed class AppSettings
 
     public static AppSettings Load(AppPaths paths)
     {
+        Flush();
         foreach (var file in new[] { paths.SettingsFile, paths.SettingsFile + ".bak" })
         {
-            try { if (File.Exists(file) && JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(file)) is { } s) return s; }
+            try { if (File.Exists(file) && JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(file)) is { } s) { if (s.VoiceEngine != "windows") s.VoiceEngine = "tinyasr"; return s; } }
             catch { /* unreadable: try the previous copy */ }
         }
         return new();
     }
 
-    /// <summary>Writes to a temporary file and swaps it in, keeping the previous copy as .bak, so a crash never leaves half a file.</summary>
+    private static readonly JsonSerializerOptions Readable = new() { WriteIndented = true };
+    private static readonly object Gate = new();
+    private static readonly Dictionary<string, string> Waiting = [];
+    private static Task _writing = Task.CompletedTask;
+
+    static AppSettings() => AppDomain.CurrentDomain.ProcessExit += (_, _) => Flush();
+
+    /// <summary>Remembers the settings. The disk is written to behind the scenes, so a click never waits for it; when several
+    /// things change at once only the last state is written. Loading and closing the app wait for it.</summary>
     public void Save(AppPaths paths)
     {
-        var json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
-        var tmp = paths.SettingsFile + ".tmp";
-        File.WriteAllText(tmp, json);
-        if (File.Exists(paths.SettingsFile)) File.Replace(tmp, paths.SettingsFile, paths.SettingsFile + ".bak");
-        else File.Move(tmp, paths.SettingsFile);
+        var json = JsonSerializer.Serialize(this, Readable);
+        lock (Gate)
+        {
+            Waiting[paths.SettingsFile] = json;
+            _writing = _writing.ContinueWith(_ => Write(paths.SettingsFile), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        }
+    }
+
+    /// <summary>Waits until everything that was saved is on the disk.</summary>
+    public static void Flush()
+    {
+        Task writing;
+        lock (Gate) writing = _writing;
+        writing.Wait(3000);
+    }
+
+    /// <summary>Writes to a temporary file and swaps it in, keeping the previous copy as .bak, so a crash never leaves half a file.</summary>
+    private static void Write(string file)
+    {
+        string? json;
+        lock (Gate) if (!Waiting.Remove(file, out json)) return;        // a later save took this one along
+        try
+        {
+            var tmp = file + ".tmp";
+            File.WriteAllText(tmp, json);
+            if (File.Exists(file)) File.Replace(tmp, file, file + ".bak");
+            else File.Move(tmp, file);
+        }
+        catch (Exception ex) { Diag.Log("settings", ex); }
     }
 }

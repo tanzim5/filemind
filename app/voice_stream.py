@@ -6,7 +6,6 @@ reading is done (the words two readings agree on become "stable", the rest is "t
 careful final reading starts at once; by the time the pause is long enough to be the end of the question, it is ready.
 Nothing leaves this PC."""
 import asyncio
-import copy
 import json
 import logging
 import threading
@@ -14,7 +13,7 @@ import time
 
 import numpy as np
 
-from . import transcribe
+from . import tiny_asr
 
 log = logging.getLogger("filemind.voice")
 
@@ -31,17 +30,10 @@ MAX_SECONDS = 15.0             # one question is never longer
 THINKING = 6.0                 # seconds of quiet in which the next thought may still come, when the app keeps listening
 MAX_THOUGHTS = 40              # nobody means to say more than this in one go: a radio in the room, perhaps
 BUFFER_CAP = 25 * SR
-WINDOW = 15                    # seconds the model looks at. Half its usual 30 is half the work, with not one word different over
-                               # 40 test questions; at the length of the sound plus 2 s, one word in fourteen was wrong
-LIVE_WINDOW_CPU = 8            # live words without a GPU: a brief wrong word is better than a long wait
-PROMPT = "Searching my files: photos, videos, screenshots, songs, 4K, sunset, interview, Midjourney, ChatGPT, Veo, Kling, Runway, Sora."
-HOTWORDS = "Midjourney ChatGPT Veo Kling Runway Sora ComfyUI 4K 1080p"
 # A question does not end on one of these: the person is looking for the next word.
 OPEN_ENDS = frozenset("a an the of in on at from with without and or but for to by like about my me find show that than "
                       "where which who is are was were between before after during near only just some any".split())
 
-REPO, MODEL_DIR = transcribe.REPO, transcribe.MODEL_DIR                                      # one model ("small") for live words and final text
-FILES = transcribe.FILES
 
 
 def common_prefix(a: list[str], b: list[str]) -> int:
@@ -193,124 +185,36 @@ class Utterance:
         return self._early[1] if self._read_ahead() else self._final(self.last_speech)
 
 
-# ---- the models -------------------------------------------------------------------------------------------------
-_use_lock = threading.Lock()
 _active = False
 
-state = {"running": False, "done": 0, "total": 485_000_000, "error": ""}   # the one "small" model
+
+def ready_partial():
+    folder = tiny_asr.assets()
+    return all((folder / name).is_file() for name in [tiny_asr.library(), *tiny_asr.HASHES])
 
 
-def ready_partial() -> bool:
-    return all((MODEL_DIR / n).exists() for n in FILES)
-
-
-def ready_final() -> bool:
-    return ready_partial()
-
-
-def status() -> dict:
-    return {**state, "ready": ready_partial(), "final_ready": ready_final()}
+def status():
+    ready = ready_partial()
+    return dict(running=False, ready=ready, final_ready=ready, done=0, total=0,
+                error="" if ready else "TinyASR is missing. Repair the installation.")
 
 
 def prepare():
-    """Downloads the voice model (the one "small" model, about 485 MB) in the background; safe to call repeatedly."""
-    if state["running"] or ready_partial():
-        return status()
-    state.update(running=True, done=0, error="")
-
-    def run():
-        try:
-            import requests     # only for this download
-            with requests.Session() as session:
-                session.headers["User-Agent"] = "FileMind"
-                for repo, folder in ((REPO, MODEL_DIR),):
-                    folder.mkdir(parents=True, exist_ok=True)
-                    for name in FILES:
-                        out = folder / name
-                        if out.exists():
-                            continue
-                        part = out.with_name(name + ".part")
-                        with session.get(f"https://huggingface.co/{repo}/resolve/main/{name}", stream=True, timeout=90) as r:
-                            r.raise_for_status()
-                            with part.open("wb") as dest:
-                                for chunk in r.iter_content(1 << 20):
-                                    state["done"] += len(chunk)
-                                    dest.write(chunk)
-                        part.replace(out)
-        except Exception as exc:                      # network trouble is reported to the app, never raised into the server
-            state["error"] = str(exc)
-        finally:
-            state["running"] = False
-    threading.Thread(target=run, daemon=True).start()
     return status()
 
 
-def _load():
-    """The app's one Whisper model, set to read short questions. Transcribing a file uses the same weights at the same time."""
-    from faster_whisper.feature_extractor import FeatureExtractor
-    shared = transcribe.model()
-    view = getattr(shared, "_filemind_voice", None)
-    if view is None:
-        view = copy.copy(shared)                    # shares the weights; only the window it cuts sound into is its own
-        old = shared.feature_extractor
-        view.feature_extractor = FeatureExtractor(feature_size=old.mel_filters.shape[0], sampling_rate=old.sampling_rate,
-                                                  hop_length=old.hop_length, chunk_length=WINDOW, n_fft=old.n_fft)
-        # The library cuts sound into windows but then pads each one back to 30 s, so the shorter window has to be
-        # enforced here, right before the expensive part.
-        view.frames = WINDOW * 100
-        view.encode = lambda features: shared.encode(features[..., : view.frames])
-        shared._filemind_voice = view
-    return view
-
-
 def warm():
-    """Gets everything ready to listen (about a second the first time, nothing after that). Called the moment someone
-    looks about to speak, so the first words do not wait for the model."""
-    if not ready_partial():
-        return
-    with _use_lock:
-        view = _load()
-        speech_segments(np.zeros(SR, np.float32))
-        if not getattr(view, "_filemind_warm", False):
-            _read(view, np.zeros(SR // 2, np.float32), 1, "en")
-            view._filemind_warm = True
+    if ready_partial():
+        tiny_asr.read("en")
 
 
-def _read(model, audio, beam, language):
-    # On near silence the model can ramble on for hundreds of words, which without a GPU takes half a minute. Nobody
-    # speaks more than about 8 word pieces a second, so it never needs to write more than that.
-    longest = 6 + int(8 * len(audio) / SR)
-    short = beam == 1 and model.model.device == "cpu" and len(audio) < (LIVE_WINDOW_CPU - 2) * SR
-    model.frames = (LIVE_WINDOW_CPU if short else WINDOW) * 100
-    segments, info = model.transcribe(audio, beam_size=beam, without_timestamps=True, condition_on_previous_text=False,
-                                      temperature=0.0, vad_filter=False, language=language, initial_prompt=PROMPT,
-                                      hotwords=HOTWORDS, chunk_length=WINDOW, max_new_tokens=longest)
-    return " ".join(s.text.strip() for s in segments).strip(), info
-
-
-class Recogniser:
-    """Wraps the Whisper model as the plain functions Utterance needs."""
-
-    def __init__(self):
-        self.language = None
-
-    def partial(self, audio: np.ndarray) -> str:
-        with _use_lock:
-            text, info = _read(_load(), audio, 1, self.language)
-            # One or two words are not enough to be sure which language this is.
-            if self.language is None and len(text.split()) >= 3 and info.language_probability >= 0.6:
-                self.language = info.language
-            return text
-
-    def final(self, audio: np.ndarray) -> str:
-        with _use_lock:
-            return _read(_load(), audio, 5, self.language)[0]
-
-
-def speech_segments(audio: np.ndarray):
-    from faster_whisper.vad import VadOptions, get_speech_timestamps
-    # The padding is how much quiet is counted as speech around it: its usual 400 ms made every answer 400 ms later.
-    return get_speech_timestamps(audio, VadOptions(threshold=0.5, min_silence_duration_ms=100, speech_pad_ms=60), sampling_rate=SR)
+def speech_segments(audio):
+    # Endpoint timing only. TinyASR applies its own Silero VAD during recognition.
+    size = SR // 50
+    frames = audio[:len(audio) // size * size].reshape(-1, size)
+    energy = np.mean(frames * frames, axis=1)
+    voiced = np.flatnonzero(energy > max(0.004**2, min(0.02**2, float(energy.min()) * 4))) if len(energy) else []
+    return [{"start": int(voiced[0])*size, "end": (int(voiced[-1])+1)*size}] if len(voiced) >= 3 else []
 
 
 def unfinished(text: str, understood: dict | None) -> bool:
@@ -322,7 +226,7 @@ def unfinished(text: str, understood: dict | None) -> bool:
 
 
 # ---- the WebSocket conversation -----------------------------------------------------------------------------------
-async def run(ws, understand_fn, make_recogniser=Recogniser, vad_fn=speech_segments, prepare_fn=None):
+async def run(ws, understand_fn, make_recogniser=tiny_asr.Recogniser, vad_fn=speech_segments, prepare_fn=None, require_model=True):
     """Protocol. App -> engine: binary = little-endian int16 mono 16 kHz audio; text {"type": "start"|"stop"|"cancel", ...}.
     Engine -> app: partial {stable, tentative}, speech {on}, final {text, understood}, error {code, message}.
     With "keep": true in the start message every pause sends a final with more = true and listening goes on, because people
@@ -332,8 +236,8 @@ async def run(ws, understand_fn, make_recogniser=Recogniser, vad_fn=speech_segme
     if _active:
         await ws.send_json({"type": "error", "code": "busy", "message": "Already listening."})
         return
-    if not ready_partial():
-        await ws.send_json({"type": "error", "code": "model_missing", "message": "The voice model needs a one-time download."})
+    if require_model and not ready_partial():
+        await ws.send_json({"type": "error", "code": "model_missing", "message": "TinyASR is missing. Repair the installation."})
         return
     _active = True
     tasks = []
@@ -370,7 +274,11 @@ async def run(ws, understand_fn, make_recogniser=Recogniser, vad_fn=speech_segme
         async def listener():
             last_speaking, seen, started = False, -1, time.monotonic()
             while True:
-                await asyncio.sleep(LISTEN_EVERY)
+                try:
+                    await asyncio.wait_for(done.wait(), timeout=LISTEN_EVERY)
+                    return
+                except asyncio.TimeoutError:
+                    pass
                 if time.monotonic() - started > MAX_SECONDS + 5:
                     return done.set()
                 if utt._n == seen:
@@ -415,7 +323,8 @@ async def run(ws, understand_fn, make_recogniser=Recogniser, vad_fn=speech_segme
             if stop["cancel"]:
                 return
             t0 = time.monotonic()
-            await work[1]                             # a reading that is under way may be the final one
+            # A late VAD result must finish before probing the tail or starting another thought.
+            await asyncio.gather(*work)
             await asyncio.to_thread(utt.probe)        # and "stop" can arrive before the last sound was looked at
             text = await asyncio.to_thread(utt.final_text)
             log.info("voice final in %.0f ms", (time.monotonic() - t0) * 1000)

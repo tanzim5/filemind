@@ -262,8 +262,24 @@ class StartTests(unittest.TestCase):
             self.assertTrue(done.wait(2))
             self.assertFalse(memory._watching)
 
-    def test_memory_can_be_handed_back(self):
-        self.assertTrue(memory.trim())
+    def test_the_memory_of_the_start_goes_back_once_and_what_a_search_needs_is_fetched(self):
+        did = []
+        quiet = iter([0.5, 1.0, 4.0])
+        self.assertGreater(memory.in_use(), 1 << 20)
+        with patch.object(memory, "in_use", return_value=900 << 20), patch.object(memory, "short", return_value=False), patch.object(memory, "quiet_for", side_effect=lambda: next(quiet)), \
+             patch.object(memory.time, "sleep", side_effect=did.append), patch.object(memory, "fetch_back", lambda: did.append("fetched")):
+            memory.after_work(9)
+        self.assertEqual(did, [9, 0.5, 0.5, "fetched"])                 # plenty is free, and still it goes back
+        with patch.object(memory, "in_use", return_value=90 << 20), patch.object(memory, "trim", side_effect=AssertionError("nothing to give")):
+            memory.after_work()
+
+    def test_memory_is_handed_back_only_when_there_is_little_left(self):
+        with patch.object(memory, "short", return_value=True):
+            self.assertTrue(memory.trim())
+        with patch.object(memory, "free", return_value=(30 << 30, 48 << 30)):
+            self.assertFalse(memory.short() or memory.trim())
+        with patch.object(memory, "free", return_value=(2 << 30, 8 << 30)):
+            self.assertTrue(memory.short())
 
 
 class ReplyTests(unittest.TestCase):
