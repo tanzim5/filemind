@@ -1793,8 +1793,11 @@ def voice_model():
 
 
 @app.post("/api/voice/model")
-def voice_model_prepare():
-    return voice_stream.prepare()
+def voice_model_prepare(lang: str = "", repair: bool = False):
+    if not lang:
+        return voice_stream.prepare()
+    from . import tiny_asr
+    return tiny_asr.prepare_language(lang, repair)
 
 
 @app.post("/api/voice/warm")

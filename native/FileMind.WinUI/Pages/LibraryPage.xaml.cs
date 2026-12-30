@@ -1715,6 +1715,7 @@ public sealed partial class LibraryPage : Page
 
 
     // ------------------------------------------------------------------ voice, and dropping files in
+    private readonly SpokenWords _spoken = new();
     private readonly SpeechInput _speech = new();
     private bool _voiceCancelled;
     private int _thoughts;
@@ -1730,17 +1731,18 @@ public sealed partial class LibraryPage : Page
         Anim.Voice(VoiceGlow, 0);
         Ui.Tip(VoiceBtn, "Listening… tap to finish");
         UpdateHint();
-        void Heard(string stable, string tentative) => DispatcherQueue.TryEnqueue(() => { if (_listening && (stable + " " + tentative).Trim() is { Length: > 0 } words) SearchBox.Text = words; });
+        void Heard(string stable, string tentative) => DispatcherQueue.TryEnqueue(() => { if (_listening && (stable + " " + tentative).Trim() is { Length: > 0 } words) _spoken.Show(SearchBox, words); });
         void Loud(double level) => DispatcherQueue.TryEnqueue(() => { if (_listening) Anim.Voice(VoiceGlow, level); });
         void Thought(SpeechResult r) => DispatcherQueue.TryEnqueue(async () => { if (_listening && !_voiceCancelled) await TakeThoughtAsync(r); });
         _speech.Partial += Heard; _speech.Level += Loud; _speech.Thought += Thought;
         SpeechResult? result = null;
-        try { result = await _speech.ListenAsync(keep: true); }
+        try { result = await _speech.ListenAsync(SearchBox.XamlRoot, text => SearchHint.Text = text, keep: true); }
         catch (SpeechException ex) { await VoiceProblemAsync(ex); }
         catch (Exception ex) { App.Log("voice", ex, ex.Message); ShowToast("Voice search didn't work this time."); }
         finally
         {
             _speech.Partial -= Heard; _speech.Level -= Loud; _speech.Thought -= Thought;
+            _spoken.Stop();
             _listening = false;
             VoiceIcon.ResetColor(); Anim.Voice(VoiceGlow, null);
             Ui.Tip(VoiceBtn, "Search by voice (Alt+V)");
@@ -1767,6 +1769,7 @@ public sealed partial class LibraryPage : Page
     /// <summary>One finished sentence: a new search, or something said to File Mind ("start over").</summary>
     private async Task TakeThoughtAsync(SpeechResult thought)
     {
+        _spoken.Stop();
         var said = thought.Text.Trim().TrimEnd('.', ' ');
         if (said.Length == 0 || !IsLoaded) return;
         _thoughts++;
@@ -1828,6 +1831,7 @@ public sealed partial class LibraryPage : Page
                 ShowToast("Windows speech needs 'Online speech recognition' turned on. Opening Windows settings…");
                 await Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:privacy-speech"));
                 break;
+            case "download": case "runtime": case "language": case "repaired": ShowToast(ex.Message); break;
             case "model_missing": ShowToast("Reinstall File Mind to restore TinyASR or choose Windows speech in Settings."); break;
             default: ShowToast("Voice search didn't work this time."); break;
         }

@@ -190,7 +190,8 @@ _active = False
 
 def ready_partial():
     folder = tiny_asr.assets()
-    return all((folder / name).is_file() for name in [tiny_asr.library(), *tiny_asr.HASHES])
+    return (folder / tiny_asr.library()).is_file() and all(
+        (folder / name).is_file() or (tiny_asr.cache() / name).is_file() for name in tiny_asr.HASHES)
 
 
 def status():

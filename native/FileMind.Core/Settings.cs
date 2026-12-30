@@ -99,7 +99,9 @@ public sealed class AppSettings
         Flush();
         foreach (var file in new[] { paths.SettingsFile, paths.SettingsFile + ".bak" })
         {
-            try { if (File.Exists(file) && JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(file)) is { } s) { if (s.VoiceEngine != "windows") s.VoiceEngine = "tinyasr"; return s; } }
+            try { if (File.Exists(file) && JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(file)) is { } s) { if (s.VoiceEngine != "windows") s.VoiceEngine = "tinyasr";
+                if (s.TinyLanguage is not ("en" or "bn" or "es" or "it" or "pt")) s.TinyLanguage = "en";
+                return s; } }
             catch { /* unreadable: try the previous copy */ }
         }
         return new();

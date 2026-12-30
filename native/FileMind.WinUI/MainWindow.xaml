@@ -80,6 +80,14 @@
         </StackPanel>
       </Grid>
 
+      <InfoBar x:Name="UpdateBanner" Grid.Column="1" IsOpen="False" IsClosable="True"
+               Severity="Informational" HorizontalAlignment="Right" VerticalAlignment="Top"
+               Margin="12,60,16,0" MaxWidth="430" CornerRadius="8">
+        <InfoBar.ActionButton>
+          <Button Content="View update" Click="ViewUpdate_Click"/>
+        </InfoBar.ActionButton>
+      </InfoBar>
+
       <!-- Exports in progress and their result: a stock InfoBar in the corner, out of the way of the tiles. -->
       <InfoBar x:Name="ExportTray" Grid.Column="1" IsOpen="False" IsClosable="False" Severity="Informational" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                Margin="0,0,18,18" Width="340" CornerRadius="8" CloseButtonClick="ExportClose_Click">

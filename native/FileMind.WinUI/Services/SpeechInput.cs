@@ -24,6 +24,45 @@ public sealed class SpeechInput : IDisposable
     private CancellationTokenSource? _cancel;
     private volatile bool _cancelled;
     private static bool _usedBefore;
+    private CancellationTokenSource? _preparing;
+    private string? _checkedLanguage;
+    private async Task<bool> PrepareAsync(ApiClient api, Microsoft.UI.Xaml.XamlRoot root, Action<string> status)
+    {
+        var language = AppRuntime.Current.Settings.TinyLanguage;
+        if (_checkedLanguage == language) return true;
+        using var cancel = _preparing = new CancellationTokenSource();
+        try
+        {
+            status("Checking TinyASR...");
+            var state = await api.PrepareVoiceModelAsync(language, false, cancel.Token);
+            if (!state.Ready && state.Error == "missing")
+            {
+                var dialog = new Microsoft.UI.Xaml.Controls.ContentDialog {
+                    XamlRoot = root, Title = "Repair voice search?",
+                    Content = "TinyASR language data is missing or damaged. Download up to 38 MB from GitHub and verify it on this PC? The microphone stays off during setup.",
+                    PrimaryButtonText = "Download", CloseButtonText = "Cancel"
+                };
+                if (await dialog.ShowAsync() != Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary || cancel.IsCancellationRequested) return false;
+                status("Downloading and checking TinyASR...");
+                state = await api.PrepareVoiceModelAsync(language, true, cancel.Token);
+                if (state.Ready)
+                    throw new SpeechException("repaired", "Voice search is ready. Tap the microphone to speak.");
+            }
+            if (!state.Ready)
+                throw new SpeechException(state.Error, state.Error switch {
+                    "download" => "Download failed. Check your connection and tap the microphone to retry.",
+                    "language" => "Choose a TinyASR language in Settings.",
+                    _ => "TinyASR could not load. Reinstall File Mind or select Windows speech in Settings."
+                });
+            _checkedLanguage = language;
+            return !cancel.IsCancellationRequested;
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { return false; }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        { throw new SpeechException("download", "Voice setup did not respond. Try again when File Mind is ready."); }
+        finally { _preparing = null; }
+    }
+
 
     /// <summary>The words so far: the ones that are settled, and the ones that may still change (raised off the UI thread).</summary>
     public event Action<string, string>? Partial;
@@ -48,7 +87,7 @@ public sealed class SpeechInput : IDisposable
     /// <summary>Listens for one spoken question. Returns when the person pauses (or <see cref="Stop"/>); empty text when cancelled.
     /// With <paramref name="keep"/> a pause is only a pause: every thought is raised as <see cref="Thought"/> and listening goes on
     /// until it stays quiet for a while.</summary>
-    public async Task<SpeechResult> ListenAsync(bool keep = false)
+    public async Task<SpeechResult> ListenAsync(Microsoft.UI.Xaml.XamlRoot root, Action<string> status, bool keep = false)
     {
         if (IsListening) throw new SpeechException("busy", "Already listening.");
         _usedBefore = true;
@@ -56,7 +95,17 @@ public sealed class SpeechInput : IDisposable
         var api = AppRuntime.Current.Api ?? throw new SpeechException("starting", "File Mind is still starting.");
         IsListening = true; _cancelled = false;
         // Everything below runs off the UI thread; only the events reach it.
-        try { return await Task.Run(() => ListenEngineAsync(api, keep)); }
+        try
+        {
+            if (!await PrepareAsync(api, root, status) || _cancelled) return new SpeechResult("", null);
+            status("Listening...");
+            return await Task.Run(() => ListenEngineAsync(api, keep));
+        }
+        catch (SpeechException ex) when (ex.Code is "tiny_unavailable" or "model_missing")
+        {
+            _checkedLanguage = null;
+            throw new SpeechException("runtime", "TinyASR could not load. Tap to check again or reinstall File Mind.");
+        }
         finally { IsListening = false; }
     }
 
@@ -65,6 +114,7 @@ public sealed class SpeechInput : IDisposable
         var patience = TimeSpan.FromSeconds(40);              // for one thought: the engine ends it after 15 seconds itself
         using var timeout = _cancel = new CancellationTokenSource(patience);
         using var ws = new ClientWebSocket();
+        ws.Options.Proxy = null; // The authenticated speech endpoint is always on loopback.
         using var mic = _mic = new MicStream();
         // The microphone opens at the same moment as the connection. What is said before the engine answers waits here, so
         // not a syllable is lost.
@@ -213,6 +263,7 @@ public sealed class SpeechInput : IDisposable
     /// <summary>Ends listening now; whatever was said so far is read and returned.</summary>
     public void Stop()
     {
+        _preparing?.Cancel();
         if (_win is { } w) { _ = w.ContinuousRecognitionSession.StopAsync(); return; }
         _mic?.Dispose();
         _outgoing?.Writer.TryWrite((Encoding.UTF8.GetBytes("{\"type\":\"stop\"}"), true));
@@ -222,6 +273,7 @@ public sealed class SpeechInput : IDisposable
     public void Cancel()
     {
         _cancelled = true;
+        _preparing?.Cancel();
         if (_win is { } w) { _ = w.ContinuousRecognitionSession.CancelAsync(); return; }
         _mic?.Dispose();
         try { _cancel?.Cancel(); } catch (ObjectDisposedException) { }      // closing the connection tells the engine

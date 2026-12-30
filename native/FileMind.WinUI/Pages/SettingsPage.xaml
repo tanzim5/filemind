@@ -217,7 +217,7 @@
             <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="info" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Updates" Style="{StaticResource CardTitle}"/></StackPanel>
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel Spacing="2"><TextBlock Text="Check for updates"/><TextBlock Text="Checks every 12 hours. MSI updates download automatically and install on exit." Style="{StaticResource Helper}"/></StackPanel>
+              <StackPanel Spacing="2"><TextBlock Text="Check for updates"/><TextBlock Text="Checks GitHub at startup and every six hours. Choose View update to download a new release." Style="{StaticResource Helper}"/></StackPanel>
               <ToggleSwitch x:Name="UpdatesSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="Updates_Toggled"/>
             </Grid>
             <StackPanel Orientation="Horizontal" Spacing="10">

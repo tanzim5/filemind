@@ -1,4 +1,4 @@
-"""TinyASR v10 C API. Only bundled, pinned models are accepted."""
+"""TinyASR v10 C API. Only checksum-verified model data is accepted."""
 import ctypes as C
 import gzip
 import hashlib
@@ -19,11 +19,81 @@ _model = None
 _timer = None
 
 
+REVISION = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84"
+_repair_lock = threading.Lock()
+
+
+def cache():
+    return Path(os.environ.get("FILEMIND_DATA") or assets().parent) / "voice-packs"
+
+
+def _verified(path, name):
+    try:
+        if path.stat().st_size > 40 * 1024 * 1024:
+            return None
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() == HASHES[name]:
+            return data
+    except OSError:
+        pass
+    return None
+
+
 def _read(folder, name):
-    data = (folder / name).read_bytes()
-    if hashlib.sha256(data).hexdigest() != HASHES[name]:
-        raise ValueError("Unexpected TinyASR model")
+    data = _verified(folder / name, name) or _verified(cache() / name, name)
+    if not data:
+        raise ValueError("Missing or damaged TinyASR model")
     return gzip.decompress(data)
+
+
+def _restore(name):
+    import tempfile
+    import requests
+    target = cache()
+    target.mkdir(parents=True, exist_ok=True)
+    url = f"https://raw.githubusercontent.com/dkaraush/tinyasr/{REVISION}/models/{name}"
+    temp = None
+    try:
+        with requests.get(url, stream=True, timeout=(8, 25)) as response:
+            response.raise_for_status()
+            with tempfile.NamedTemporaryFile(dir=target, delete=False) as out:
+                temp = Path(out.name)
+                for chunk in response.iter_content(256 * 1024):
+                    if out.tell() + len(chunk) > 40 * 1024 * 1024:
+                        raise ValueError("Oversized model")
+                    out.write(chunk)
+        if not _verified(temp, name):
+            raise ValueError("Unexpected model checksum")
+        os.replace(temp, target / name)
+    finally:
+        if temp:
+            temp.unlink(missing_ok=True)
+
+
+def prepare_language(lang, repair=False):
+    if lang not in PACKS:
+        return dict(ready=False, error="language")
+    with _repair_lock:
+        folder = assets()
+        if not (folder / library()).is_file():
+            return dict(ready=False, error="runtime")
+        try:
+            read(lang)
+        except Exception:
+            for name in (PACKS[lang] + ".tzf.gz", "silero_vad.onnx.gz"):
+                if _verified(folder / name, name) or _verified(cache() / name, name):
+                    continue
+                if not repair:
+                    return dict(ready=False, error="missing")
+                try:
+                    _restore(name)
+                except Exception:
+                    return dict(ready=False, error="download")
+            try:
+                read(lang)
+            except Exception:
+                return dict(ready=False, error="runtime")
+        return dict(ready=True, final_ready=True, error="")
 
 
 def library():
