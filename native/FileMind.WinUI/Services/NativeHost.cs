@@ -80,6 +80,18 @@ public sealed class NativeHost : IDisposable
 
     private IntPtr WndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, IntPtr data)
     {
+        // WM_DEVICECHANGE, DBT_DEVTYP_VOLUME. Copy the mask before Windows releases lParam.
+        if (msg == 0x0219 && (wParam.ToInt64() is 0x8000 or 0x8004) && lParam != IntPtr.Zero &&
+            Marshal.ReadInt32(lParam) >= 16 && Marshal.ReadInt32(lParam, 4) == 2)
+        {
+            var mask = Marshal.ReadInt32(lParam, 12);
+            for (int i = 0; i < 26; i++)
+                if ((mask & (1 << i)) != 0)
+                {
+                    var drive = ((char)('A' + i)).ToString() + ":";
+                    App.Window?.DispatcherQueue.TryEnqueue(() => DriveCatalogue.Changed(drive, wParam.ToInt64() == 0x8000));
+                }
+        }
         if (msg == WM_HOTKEY && (int)wParam == HotkeyId) { HotkeyPressed?.Invoke(); return IntPtr.Zero; }
         if (msg == WM_HOTKEY && (int)wParam == VoiceHotkeyId) { VoiceHotkeyPressed?.Invoke(); return IntPtr.Zero; }
         if (msg == WM_APP_TRAY)

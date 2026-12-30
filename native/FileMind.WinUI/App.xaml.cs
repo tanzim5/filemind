@@ -10,6 +10,8 @@ internal static class BootClock
     private static bool _done;
     private static string _extra = "";
 
+    public static long Now => Watch.ElapsedMilliseconds;
+
     public static void Mark(string name)
     {
         if (_done) return;
@@ -48,15 +50,24 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         // One window per user: a second launch just brings the first one forward.
-        _single = new Mutex(true, @"Local\FileMind.Native.Main", out var first);
-        _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FileMind.Native.Show");
-        if (!first) { _showSignal.Set(); FocusRunningInstance(); Environment.Exit(0); return; }
+        // (A copy with a home folder of its own is an app of its own: a test copy leaves the real one alone.)
+        var own = Environment.GetEnvironmentVariable("FILEMIND_NATIVE_HOME") is { Length: > 0 } home
+            ? "." + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(home).ToLowerInvariant())))[..12] : "";
+        _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FileMind.Native.Show" + own);
+        if (!OneCopy.Claim(@"Local\FileMind.Native.Main" + own, _showSignal, Environment.GetCommandLineArgs().Contains("--hidden"))) { Environment.Exit(0); return; }
         try
         {
             AppRuntime.Current.StartEngineEarly();
             Window = new MainWindow();
-            if (!Environment.GetCommandLineArgs().Contains("--hidden")) Window.Activate();
-            StartLauncher();
+            // Quick search waits until the Library is on screen, unless it is all there is to show.
+            if (Environment.GetCommandLineArgs().Contains("--hidden")) StartLauncher();
+            else if (Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") is { Length: > 0 })
+            {
+                // Screenshot helpers open behind everything else and leave the keyboard where it is.
+                Window.AppWindow.MoveInZOrderAtBottom();
+                Window.AppWindow.Show(false);
+            }
+            else Window.Activate();
             // A second launch (double-clicking FileMind.exe while it sits in the tray) brings the main window back.
             ThreadPool.RegisterWaitForSingleObject(_showSignal, (_, _) => Window.DispatcherQueue.TryEnqueue(ShowMain), null, -1, false);
         }
@@ -73,13 +84,15 @@ public partial class App : Application
 
     /// <summary>The quick-search launcher, its global shortcut and the tray icon. The launcher window is created now and
     /// only shown/hidden afterwards, so the shortcut opens it instantly.</summary>
-    private static void StartLauncher()
+    internal static void StartLauncher()
     {
+        if (Launcher is not null) return;
         try
         {
             Launcher = new QuickSearch.QuickSearchWindow();
             Launcher.AppWindow.Hide();
             _native = new NativeHost(Launcher.Hwnd);
+            if (DriveCatalogue.Drive != null) return; // Device notifications only. Global shortcuts belong to the main library.
             _native.HotkeyPressed += () => Launcher.DispatcherQueue.TryEnqueue(Launcher.Toggle);
             _native.VoiceHotkeyPressed += () => Launcher.DispatcherQueue.TryEnqueue(() => _ = Launcher.ListenFromHotkeyAsync());
             _native.OpenRequested += () => Window?.DispatcherQueue.TryEnqueue(ShowMain);
@@ -95,7 +108,7 @@ public partial class App : Application
             if (Environment.GetEnvironmentVariable("FILEMIND_DEV_LAUNCHER") is { Length: > 0 } dev)
             {
                 var t = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
-                t.Tick += (_, _) => { t.Stop(); Launcher.Toggle(); Launcher.DevQuery(dev); };
+                t.Tick += (_, _) => { t.Stop(); _ = Launcher.DevSayAsync(dev.Split('|')); };
                 t.Start();
             }
             _native.ShowTrayIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "filemind.ico"),
@@ -130,31 +143,14 @@ public partial class App : Application
     public static void Quit(bool applyUpdate = true)
     {
         Quitting = true;
+        OneCopy.Leaving();
+        new Thread(() => { Thread.Sleep(8000); OneCopy.Leave(); }) { IsBackground = true }.Start();      // whatever happens below, it ends
         if (applyUpdate) Updater.ApplyOnQuit();
         try { _native?.Dispose(); } catch (Exception) { }
-        AppRuntime.Current.Shutdown();
-        Environment.Exit(0);
+        if (Environment.GetEnvironmentVariable("FILEMIND_DEV_STUCK") == "1") while (true) Thread.SpinWait(1000);       // test aid
+        try { AppRuntime.Current.Shutdown(); } catch (Exception ex) { Log("quit", ex, ex.Message); }
+        OneCopy.Leave();
     }
-
-    private static Mutex? _single;
-
-    private static void FocusRunningInstance()
-    {
-        try
-        {
-            foreach (var p in System.Diagnostics.Process.GetProcessesByName("FileMind"))
-                if (p.Id != Environment.ProcessId && p.MainWindowHandle != IntPtr.Zero)
-                {
-                    ShowWindow(p.MainWindowHandle, 9 /* SW_RESTORE */);
-                    SetForegroundWindow(p.MainWindowHandle);
-                    return;
-                }
-        }
-        catch { }
-    }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr h, int cmd);
-    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
 
     internal static void Trace(string message) => Log("trace", null, message);
 

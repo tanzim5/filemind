@@ -31,7 +31,13 @@
 
     <Grid Grid.Row="2">
       <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
-        <StackPanel x:Name="Groups" Spacing="12" Padding="0,0,6,40"/>
+        <Grid Padding="0,0,6,40">
+          <TextBlock x:Name="NoneText" Style="{StaticResource SecondaryText}" Margin="4,10,0,0" Visibility="Collapsed"/>
+          <!-- Only the sets on screen are drawn, however many there are. -->
+          <ItemsRepeater x:Name="Groups" HorizontalCacheLength="0" VerticalCacheLength="1">
+            <ItemsRepeater.Layout><StackLayout Spacing="12"/></ItemsRepeater.Layout>
+          </ItemsRepeater>
+        </Grid>
       </ScrollViewer>
 
       <!-- Before the first scan, while scanning, and when nothing was found -->
@@ -41,7 +47,7 @@
         <TextBlock x:Name="HeroBody" Style="{StaticResource SecondaryText}" FontSize="14" TextWrapping="Wrap" TextAlignment="Center"
                    Text="File Mind compares files byte for byte, and finds photos and videos that look the same at a different size. You choose what goes; removed files go to the Recycle Bin."/>
         <ProgressRing x:Name="Busy" IsActive="False" Width="28" Height="28" Visibility="Collapsed"/>
-        <Button x:Name="ScanBtn" Style="{StaticResource GlassAccentButton}" HorizontalAlignment="Center" Padding="28,11" Click="Scan_Click" Margin="0,6,0,0">
+        <Button x:Name="ScanBtn" AutomationProperties.Name="Scan for duplicates" Style="{StaticResource GlassAccentButton}" HorizontalAlignment="Center" Padding="28,11" Click="Scan_Click" Margin="0,6,0,0">
           <StackPanel Orientation="Horizontal" Spacing="9"><local:LineIcon Kind="scan" Size="16" Foreground="White"/><TextBlock Text="Scan" FontSize="14" FontWeight="SemiBold"/></StackPanel>
         </Button>
       </StackPanel>

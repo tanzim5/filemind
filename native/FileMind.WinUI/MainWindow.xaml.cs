@@ -14,11 +14,18 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        Shell.AddHandler(UIElement.PointerMovedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(TrackLight), true);
-        Shell.PointerExited += (_, _) => HideLight();
-        Shell.PointerCanceled += (_, _) => HideLight();
-        Shell.PointerCaptureLost += (_, _) => HideLight();
-        Activated += (_, args) => { if (args.WindowActivationState == WindowActivationState.Deactivated) HideLight(); };
+        if (DriveCatalogue.Drive is { } disk) Title = $"File Mind | {disk} drive catalogue";
+        _light = new Pages.PointerLight(Shell, ChromeGuides);
+        Shell.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(TrackPointer), true);
+        Shell.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, _) => { _edges.Clear(); _light.Hide(); _guides?.Pause(); }), true);
+        Shell.LayoutUpdated += (_, _) => { if (_edges.Count > 0) _edges.Clear(); };
+        Shell.PointerExited += (_, _) => HideGuides();
+        Shell.PointerCanceled += (_, _) => HideGuides();
+        Shell.PointerCaptureLost += (_, _) => HideGuides();
+        Activated += (_, args) => { if (args.WindowActivationState == WindowActivationState.Deactivated) { HideGuides(); AutoScroll?.Stop(); } };
+        AutoScroll = Pages.AutoScroll.Attach(Root);
+        _undoTimer.Tick += (_, _) => { _undoTimer.Stop(); UndoTray.IsOpen = false; };
+        AppRuntime.Current.Undoable += () => DispatcherQueue.TryEnqueue(() => _ = OfferUndoAsync());
         SystemBackdrop = Backdrop(ThemeEngine.Find(AppRuntime.Current.Settings.Theme));
 
         ExtendsContentIntoTitleBar = true;
@@ -34,13 +41,11 @@ public sealed partial class MainWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "filemind.ico"));
         RestorePlacement();
         AddShortcuts();
-        AppWindow.Changed += (_, change) =>
-        {
-            if ((change.DidVisibilityChange || change.DidPresenterChange || change.DidSizeChange)
-                && (!AppWindow.IsVisible || AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized }))
-                Pages.TileVm.DropCache();
-        };
-        VisibilityChanged += (_, args) => { if (!args.Visible) Pages.TileVm.DropCache(); };
+        AppWindow.Changed += (_, change) => { if (change.DidVisibilityChange || change.DidPresenterChange || change.DidSizeChange) SyncRest(); };
+        VisibilityChanged += (_, _) => SyncRest();
+        Windows.System.Power.PowerManager.PowerSupplyStatusChanged += PowerChanged;
+        _rest.Tick += (_, _) => { _rest.Stop(); if (Resting) GiveBackMemory(); };
+        AppRuntime.Current.Host.Died += () => DispatcherQueue.TryEnqueue(async () => await WatchEngineAsync());
         ApplyGlass();
         // The only accelerators are Ctrl+digits, Alt+arrows and Esc; none of them should pop a key-name tooltip over the page.
         Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
@@ -52,13 +57,19 @@ public sealed partial class MainWindow : Window
             if (pp.IsXButton1Pressed) { e.Handled = true; _ = GoBackAnyAsync(); }
             else if (pp.IsXButton2Pressed) { e.Handled = true; _ = GoForwardAnyAsync(); }
         }), true);
-        Root.SizeChanged += (_, _) => QueueTitleRegions();
+        Root.SizeChanged += (_, e) =>
+        {
+            SettingsPanel.Width = FileMind.Core.PanelLayout.Width(e.NewSize.Width);
+            QueueTitleRegions();
+        };
         Pages.Anim.HookPress(Root);
+        SmoothClock.Follow(Root);
+        SmoothClock.Stir();                               // the start is one long animation
         // Follow Windows when it changes between light and dark or gets a new accent colour.
         _ui.ColorValuesChanged += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
             var st = AppRuntime.Current.Settings;
-            if (st.Theme == "system" || st.Accent == "system") ApplyGlass();
+            if (st.Theme == "system" || st.Accent == "system" || ThemeEngine.HighContrast != _contrast || _contrast) ApplyGlass();
         });
         ContentFrame.Navigated += (_, e) =>
         {
@@ -73,12 +84,13 @@ public sealed partial class MainWindow : Window
         {
             SavePlacement();
             // Keep running in the notification area so Ctrl+Alt+Space still works; the tray menu quits for real.
-            if (!App.Quitting && AppRuntime.Current.Settings.KeepRunning && App.Launcher is not null)
+            if (DriveCatalogue.Drive == null && !App.Quitting && AppRuntime.Current.Settings.KeepRunning && App.Launcher is not null)
             {
                 e.Handled = true;
                 AppWindow.Hide();
                 return;
             }
+            Windows.System.Power.PowerManager.PowerSupplyStatusChanged -= PowerChanged;
             App.Quit();
         };
         BootClock.Mark("window");
@@ -86,6 +98,49 @@ public sealed partial class MainWindow : Window
     }
 
     private readonly Windows.UI.ViewManagement.UISettings _ui = new();
+    private bool _contrast;
+    internal Pages.AutoScroll AutoScroll { get; }       // middle-click scrolling, in every list of the window
+
+    /// <summary>Minimised or in the notification area: nothing is drawn, so nothing is asked for and memory goes back to Windows.</summary>
+    public bool Resting { get; private set; }
+    private readonly DispatcherTimer _rest = new() { Interval = TimeSpan.FromMinutes(5) };
+
+    private void PowerChanged(object? sender, object args) => DispatcherQueue.TryEnqueue(AdjustPower);
+
+    internal async void AdjustPower()
+    {
+        var rt = AppRuntime.Current;
+        if (rt.Api is not { } api) return;
+        try
+        {
+            var battery = rt.Settings.BatterySaver && Windows.System.Power.PowerManager.PowerSupplyStatus ==
+                Windows.System.Power.PowerSupplyStatus.NotPresent;
+            await api.SetIndexSpeedAsync(battery || Resting ? "quiet" : rt.Settings.IndexSpeed);
+        }
+        catch (Exception ex) { App.Log("power", ex, null); }
+    }
+
+    private void SyncRest()
+    {
+        var away = !AppWindow.IsVisible || AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+        if (away == Resting) return;
+        Resting = away;
+        AdjustPower();
+        _rest.Stop();
+        if (away) _rest.Start();
+        else Pages.LibraryPage.Current?.Wake();
+    }
+
+    /// <summary>Away for several minutes. Not sooner: someone who switches between windows wants to find this one as they left it,
+    /// and everything that is let go of here has to be read again.</summary>
+    private static void GiveBackMemory()
+    {
+        Pages.TileVm.DropCache();
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false);
+
+    }
+
+
 
     // ---- Top bar: back/forward, the page title and the page's own buttons. The 48 px strip drags the window, except the buttons ----
     private bool _regionsQueued;
@@ -153,7 +208,7 @@ public sealed partial class MainWindow : Window
                 if (b.Top >= TitleBar.Height || b.Bottom <= 0) return;
                 rects.Add(new RectInt32((int)(b.X * scale), (int)(b.Y * scale), (int)Math.Ceiling(b.Width * scale), (int)Math.Ceiling(b.Height * scale)));
             }
-            if (Shell.Visibility == Visibility.Visible && TopBar.Visibility == Visibility.Visible)
+            if (_tour is null && Shell.Visibility == Visibility.Visible && TopBar.Visibility == Visibility.Visible)
             {
                 Add(NavButtons);
                 // The actions host is as wide as its column; only what the page put in it takes clicks.
@@ -179,12 +234,8 @@ public sealed partial class MainWindow : Window
             if (p.Key == "amoled" && !st.Glass) return;
             byte a(double v) => (byte)(Math.Clamp(v, 0.05, 1) * 255);
             ThemeEngine.Apply(st, Root);
-            _hoverLight = st.GlassHover;
-            LightCentre.Color = p.Dark ? Windows.UI.Color.FromArgb(185, 255, 255, 255)
-                : Windows.UI.Color.FromArgb(145, 54, 70, 104);
-            FaceCentre.Color = p.Dark ? Windows.UI.Color.FromArgb(33, 255, 255, 255)
-                : Windows.UI.Color.FromArgb(25, 50, 70, 110);
-            HideLight();
+            HideGuides();
+            _light.Recolour();
             RailCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.RailOpacity(st)), p.Rail.R, p.Rail.G, p.Rail.B));
             PanelCard.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(a(ThemeEngine.PanelOpacity(st)), p.Panel.R, p.Panel.G, p.Panel.B));
         }
@@ -201,49 +252,110 @@ public sealed partial class MainWindow : Window
         return _glass;
     }
 
-    private bool _hoverLight;
-    private FrameworkElement? _litControl;
+    // ---- What the pointer does: a light inside the control it is on, or guide lines around everything near it ----
+    private readonly Pages.PointerLight _light;
+    private Pages.Guides? _guides;                  // the gallery has its own: its lines pass under the toolbar
 
-    private void HideLight()
+    private void TrackPointer(object sender, PointerRoutedEventArgs e)
     {
-        if (_litControl == null) return;
-        _litControl.PointerExited -= LeaveLight;
-        _litControl.Unloaded -= LightUnloaded;
-        _litControl = null;
-        GlassLight.Opacity = 0;
+        var st = AppRuntime.Current.Settings;
+        if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch) return;
+        if (st.PointerGuides) GuidesAt(e.GetCurrentPoint(Shell).Position);
+        else if (st.GlassHover) _light.Track(e);
     }
 
-    private void LeaveLight(object sender, PointerRoutedEventArgs e) => HideLight();
-    private void LightUnloaded(object sender, RoutedEventArgs e) => HideLight();
-
-    private void TrackLight(object sender, PointerRoutedEventArgs e)
+    private void GuidesAt(Windows.Foundation.Point at)
     {
-        if (!_hoverLight) return;
-        var point = e.GetCurrentPoint(Shell);
-        if (point.IsInContact) { HideLight(); return; }
-        var target = e.OriginalSource as DependencyObject;
-        while (target != null && target != Shell &&
-               target is not (Microsoft.UI.Xaml.Controls.Primitives.ButtonBase or NavigationViewItem
-                              or ToggleSwitch or Slider or TextBox or ComboBox
-                              or Grid { Tag: "ViewerSwatch" } or Border { Name: "DetailsCard" }))
-            target = VisualTreeHelper.GetParent(target);
-        if (target is not FrameworkElement control || control == Shell || control is Slider) { HideLight(); return; }
-        if (_litControl != control)
+        _guides ??= new Pages.Guides(ChromeGuides, FindEdges);
+        // No lines across a picture being looked at: there only the edges of the buttons and cards light up.
+        _guides.Plain = ContentFrame.Content is Pages.ViewerPage && SettingsScrim.Visibility != Visibility.Visible;
+        _guides.Move(at);
+        if (ContentFrame.Content is not Pages.LibraryPage lib) return;
+        if (SettingsScrim.Visibility == Visibility.Visible) lib.HideGuides();
+        else lib.TrackGuides(Shell.TransformToVisual(lib.GuideLayer).TransformPoint(at));
+    }
+
+    public void HideGuides() { _edges.Clear(); _light.Hide(); _guides?.Hide(); Pages.LibraryPage.Current?.HideGuides(); }
+
+    /// <summary>Buttons, fields and cards near the pointer. Where they are is only looked up again after something has moved.</summary>
+    private void FindEdges(Windows.Foundation.Rect area, List<Pages.GuideBox> into)
+    {
+        void Add(FrameworkElement root, double top)
         {
-            HideLight();
-            _litControl = control;
-            control.PointerExited += LeaveLight;
-            control.Unloaded += LightUnloaded;
-            GlassLight.CornerRadius = control is Control c ? c.CornerRadius : new CornerRadius(7);
-            GlassLight.Opacity = control is Border ? 0.55 : 1;
+            var whole = PlaceOf(root);
+            if (!Touch(whole, area)) return;
+            if (!_edges.TryGetValue(root, out var boxes)) _edges[root] = boxes = EdgesOf(root, whole, top);
+            foreach (var b in boxes) if (Touch(b.Area, area)) into.Add(b);
         }
-        var local = e.GetCurrentPoint(control).Position;
-        GlassLight.Translation = new System.Numerics.Vector3((float)(point.Position.X - local.X),
-            (float)(point.Position.Y - local.Y), 0);
-        GlassLight.Width = control.ActualWidth;
-        GlassLight.Height = control.ActualHeight;
-        EdgeLight.Center = EdgeLight.GradientOrigin = local;
-        FaceLight.Center = FaceLight.GradientOrigin = local;
+        if (SettingsScrim.Visibility == Visibility.Visible) { Add(SettingsPanel, 0); return; }
+        if (RailCard.Visibility == Visibility.Visible) Add(RailCard, 0);
+        if (TopBar.Visibility == Visibility.Visible) Add(TopBar, 0);
+        if (ContentFrame.Content is Page page and not Pages.LibraryPage) Add(page, page is Pages.ViewerPage || TopBar.Visibility != Visibility.Visible ? 0 : TopBar.ActualHeight);
+    }
+
+    private readonly Dictionary<FrameworkElement, List<Pages.GuideBox>> _edges = [];
+
+    private static bool Touch(Windows.Foundation.Rect a, Windows.Foundation.Rect b) => a.X <= b.Right && a.Right >= b.X && a.Y <= b.Bottom && a.Bottom >= b.Y;
+
+    private Windows.Foundation.Rect PlaceOf(FrameworkElement e) => e.TransformToVisual(ChromeGuides).TransformBounds(new(0, 0, e.ActualWidth, e.ActualHeight));
+
+    private List<Pages.GuideBox> EdgesOf(FrameworkElement root, Windows.Foundation.Rect whole, double top)
+    {
+        var found = new List<Pages.GuideBox>();
+        foreach (var e in VisualTreeHelper.FindElementsInHostCoordinates(whole, root))
+        {
+            if (e is not FrameworkElement { Visibility: Visibility.Visible, ActualWidth: >= 16, ActualHeight: >= 16 } f || ReferenceEquals(f, root)) continue;
+            double? round = f switch
+            {
+                Microsoft.UI.Xaml.Controls.Primitives.RepeatButton => null,
+                // Words you can click have no edge to light.
+                Microsoft.UI.Xaml.Controls.Primitives.ButtonBase or ComboBox => ((Control)f).BorderThickness.Left > 0 ? ((Control)f).CornerRadius.TopLeft : null,
+                Border { BorderThickness.Left: > 0, CornerRadius.TopLeft: > 0, ActualWidth: >= 60 } b => b.CornerRadius.TopLeft,
+                Grid { CornerRadius.TopLeft: > 0, ActualWidth: >= 60, ActualHeight: >= 40 } g => g.CornerRadius.TopLeft,
+                _ => null,
+            };
+            if (round is not { } r) continue;
+            var at = PlaceOf(f);
+            // A control and the frame drawn inside it are one box; what has scrolled under the bar is out of sight.
+            if (at.Y < top || found.Any(b => Math.Abs(b.Area.X - at.X) < 3 && Math.Abs(b.Area.Y - at.Y) < 3 && Math.Abs(b.Area.Right - at.Right) < 3 && Math.Abs(b.Area.Bottom - at.Bottom) < 3)) continue;
+            found.Add(new(at, (float)r));
+        }
+        return found;
+    }
+
+    /// <summary>Development aid: glides the light to a place in the window, as a pointer would.</summary>
+    private async Task DevGuidesAsync()
+    {
+        var plain = Environment.GetEnvironmentVariable("FILEMIND_DEV_LIGHT") is { Length: > 0 };
+        (AppRuntime.Current.Settings.PointerGuides, AppRuntime.Current.Settings.GlassHover) = (!plain, plain);
+        var parts = (Environment.GetEnvironmentVariable("FILEMIND_DEV_AT") ?? "760,400").Split(',');
+        var to = new Windows.Foundation.Point(double.Parse(parts[0]), double.Parse(parts[1]));
+        await Task.Delay(4000);
+        if (plain)
+        {
+            if (Environment.GetEnvironmentVariable("FILEMIND_DEV_THEN") is { Length: > 0 } go) { Select(go); await Task.Delay(1500); }
+            var spent = System.Diagnostics.Stopwatch.StartNew();
+            var on = VisualTreeHelper.FindElementsInHostCoordinates(to, Shell).Select(x => _light.Lightable(x)).FirstOrDefault(x => x is not null);
+            if (on is not null) _light.At(on, Shell.TransformToVisual(on).TransformPoint(to));
+            App.Log("light", null, $"{on?.GetType().Name} {on?.ActualWidth:0}x{on?.ActualHeight:0}, {spent.Elapsed.TotalMilliseconds:0.0} ms");
+            return;
+        }
+        for (var n = 0; n < 12; n++)
+        {
+            var spent = new System.Diagnostics.Stopwatch();
+            double worst = 0;
+            var dev = Environment.GetEnvironmentVariable("FILEMIND_DEV_THEN");
+            if (n == 0 && dev is { Length: > 0 }) { Select(dev); await Task.Delay(1500); }
+            for (var i = 0; i <= 30; i++)
+            {
+                var before = spent.Elapsed.TotalMilliseconds;
+                spent.Start(); GuidesAt(new(to.X - 300 + 10 * i, to.Y - 90 + 3 * i)); spent.Stop();
+                worst = Math.Max(worst, spent.Elapsed.TotalMilliseconds - before);
+                await Task.Delay(16);
+            }
+            if (n < 3) App.Log("guides", null, $"{spent.Elapsed.TotalMilliseconds / 31:0.00} ms a move, worst {worst:0.0}");
+            await Task.Delay(1500);
+        }
     }
 
     public void ApplyGlass()
@@ -254,20 +366,18 @@ public sealed partial class MainWindow : Window
             byte a(double v) => (byte)(Math.Clamp(v, 0.05, 1) * 255);
             var p = ThemeEngine.Find(st.Theme);
             ThemeEngine.Apply(st, Root);
-            _hoverLight = st.GlassHover;
-            LightCentre.Color = p.Dark ? Windows.UI.Color.FromArgb(185, 255, 255, 255)
-                : Windows.UI.Color.FromArgb(145, 54, 70, 104);
-            FaceCentre.Color = p.Dark ? Windows.UI.Color.FromArgb(33, 255, 255, 255)
-                : Windows.UI.Color.FromArgb(25, 50, 70, 110);
-            HideLight();
+            _contrast = ThemeEngine.HighContrast;
+            HideGuides();
+            _light.Recolour();
             Pages.LibraryPage.Current?.ApplySurface();
             (ContentFrame.Content as Pages.ViewerPage)?.ApplySurface();
             App.Launcher?.ApplyTheme();
             var bar = AppWindow.TitleBar;
-            var fg = p.Dark ? Colors.White : Windows.UI.Color.FromArgb(255, 24, 24, 28);
+            var dark = p.Dark || _tour is not null;
+            var fg = dark ? Colors.White : Windows.UI.Color.FromArgb(255, 24, 24, 28);
             bar.ButtonForegroundColor = fg; bar.ButtonHoverForegroundColor = fg; bar.ButtonPressedForegroundColor = fg;
             bar.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(0x80, fg.R, fg.G, fg.B);
-            var hov = Windows.UI.Color.FromArgb(p.Dark ? (byte)0x24 : (byte)0x1A, fg.R, fg.G, fg.B);
+            var hov = Windows.UI.Color.FromArgb(dark ? (byte)0x24 : (byte)0x1A, fg.R, fg.G, fg.B);
             bar.ButtonHoverBackgroundColor = hov; bar.ButtonPressedBackgroundColor = hov;
             var amoled = p.Key == "amoled" && !st.Glass;
             SystemBackdrop = !ThemeEngine.Liquid ? null : Backdrop(p);
@@ -319,7 +429,7 @@ public sealed partial class MainWindow : Window
         void Add(Windows.System.VirtualKey key, string tag)
         {
             var a = new KeyboardAccelerator { Key = key, Modifiers = Windows.System.VirtualKeyModifiers.Control };
-            a.Invoked += (_, e) => { if (Shell.Visibility == Visibility.Visible && Shell.IsHitTestVisible) Select(tag); e.Handled = true; };
+            a.Invoked += (_, e) => { if (_tour is null && Shell.Visibility == Visibility.Visible && Shell.IsHitTestVisible) Select(tag); e.Handled = true; };
             Root.KeyboardAccelerators.Add(a);
         }
         Add(Windows.System.VirtualKey.Number1, "library");
@@ -328,10 +438,18 @@ public sealed partial class MainWindow : Window
         Add(Windows.System.VirtualKey.Number4, "duplicates");
         Add(Windows.System.VirtualKey.K, "quick");
         Add((Windows.System.VirtualKey)188, "settings"); // Ctrl+,
+        var undo = new KeyboardAccelerator { Key = Windows.System.VirtualKey.Z, Modifiers = Windows.System.VirtualKeyModifiers.Control };
+        undo.Invoked += (sender, e) =>
+        {
+            if (FocusManager.GetFocusedElement(Root.XamlRoot) is TextBox or RichEditBox or PasswordBox) return;      // there it takes back typing
+            e.Handled = true;
+            if (UndoButton.Content is not "Undo" || !TakeOffer()) _ = UndoAsync(null);      // the notice in the corner is about the latest thing
+        };
+        Root.KeyboardAccelerators.Add(undo);
         void Nav(Windows.System.VirtualKey key, Func<Task> go)
         {
             var a = new KeyboardAccelerator { Key = key, Modifiers = Windows.System.VirtualKeyModifiers.Menu };
-            a.Invoked += async (_, e) => { e.Handled = true; await go(); };
+            a.Invoked += async (_, e) => { e.Handled = true; if (_tour is null) await go(); };
             Root.KeyboardAccelerators.Add(a);
         }
         Nav(Windows.System.VirtualKey.Left, GoBackAnyAsync);
@@ -372,9 +490,12 @@ public sealed partial class MainWindow : Window
             ContentFrame.Navigate(typeof(T), null, new Microsoft.UI.Xaml.Media.Animation.SuppressNavigationTransitionInfo());
     }
 
+    internal Pages.ViewerPage? DevViewer => ContentFrame.Content as Pages.ViewerPage;
+
     private void Show(Place place)
     {
-        HideLight();
+        HideGuides();
+        AutoScroll.Stop();
         FrameWatch.Mark(place.Page);
         switch (place.Page)
         {
@@ -399,6 +520,7 @@ public sealed partial class MainWindow : Window
             var rt = AppRuntime.Current;
             var visits = rt.Settings.FolderVisits;
             visits[path] = visits.GetValueOrDefault(path) + 1;
+            rt.Settings.FolderSeen[path] = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             try { rt.Settings.Save(rt.Paths); } catch (Exception ex) { App.Log("folder-history", ex, path); }
         }
         Go(new Place("library", state));
@@ -465,7 +587,6 @@ public sealed partial class MainWindow : Window
     private bool _booting, _devPageDone, _firstBoot = true;
     private int _restarts;
     private DateTime _lastRestart = DateTime.MinValue;
-    private readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromSeconds(4) };
 
     private async Task BootAsync()
     {
@@ -487,6 +608,17 @@ public sealed partial class MainWindow : Window
             }
             SetupFrame.Navigate(typeof(Pages.SetupPage));
             var setup = (Pages.SetupPage)SetupFrame.Content;
+            // A new person gets the tour while the engine starts and its model downloads behind it.
+            var dev = Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE");
+            _ = int.TryParse(Environment.GetEnvironmentVariable("FILEMIND_DEV_STEP"), out var step);
+            if (_tour is null && (dev == "welcome" || string.IsNullOrEmpty(dev) && AppRuntime.Current.Settings.WelcomeDue(snap is not null)))
+                OpenTour(false, [], step);
+            if (_tour is not null && dev == "welcome" && step == 0) _ = _tour.DevWalkAsync(int.TryParse(Environment.GetEnvironmentVariable("FILEMIND_DEV_EACH"), out var each) ? each : 3000, Environment.GetEnvironmentVariable("FILEMIND_DEV_FOLDER"));
+            if (_tour is not null)
+            {
+                setup.Progress += (text, part) => { if (_tour is { } t) { t.Visibility = Visibility.Visible; t.Status(text, part); } };
+                setup.Failed += () => { if (_tour is { } t) t.Visibility = Visibility.Collapsed; };
+            }
             if (snap is not null)
             {
                 Pages.TileVm.DiskThumbs = snap.ThumbsDir;
@@ -500,6 +632,13 @@ public sealed partial class MainWindow : Window
                 BootClock.Mark("snapshot");
             }
             else SetupFrame.Visibility = Visibility.Visible;
+            if (App.Launcher is null)
+            {
+                // The quick search window is built while the engine is still starting, once the first pictures are up.
+                var soon = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+                soon.Tick += (_, _) => { soon.Stop(); App.StartLauncher(); };
+                soon.Start();
+            }
             await setup.RunAsync();
             if (Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE") == "opening") await Task.Delay(60000);   // screenshot helper: hold the opening screen
             try { Pages.TileVm.DiskThumbs = Path.Combine(AppRuntime.Current.StorageFolders().Data, "thumbs"); } catch (Exception) { }
@@ -512,15 +651,64 @@ public sealed partial class MainWindow : Window
             else RunDevPage();
             if (snap is not null) { try { if (Pages.LibraryPage.Current is { } lib) await lib.GoLiveAsync(); } catch (Exception ex) { App.Log("boot", ex, ex.Message); } }
             Pages.LibraryPage.Seed = null;
+            if (_tour is { } tour) { tour.Status(null, null); tour.TakeFocus(); }
+            await AddChosenFoldersAsync();
             Updater.StartBackground();
             OcrService.Start();
             // The opening screen fades away over the Library (about a quarter of a second); nothing waits for it.
             var opening = SetupFrame;
             Pages.Anim.Out(opening, 250, () => { opening.Visibility = Visibility.Collapsed; opening.Content = null; });
-            if (!_watch.IsEnabled) { _watch.Tick += async (_, _) => await WatchEngineAsync(); _watch.Start(); }
         }
         catch (Exception ex) { App.Log("boot", ex, ex.Message); }
         finally { _booting = false; }
+        if (!AppRuntime.Current.Host.IsRunning) await WatchEngineAsync();      // it ended while the pages were being put up
+    }
+
+    // ---- The welcome tour, over everything ----
+    private Pages.WelcomeTour? _tour;
+    private IReadOnlyList<string> _chosen = [];
+
+    private void OpenTour(bool again, IEnumerable<string> have, int step = 0)
+    {
+        var tour = _tour = new Pages.WelcomeTour(again, have, step);
+        Canvas.SetZIndex(tour, 10);
+        Root.Children.Add(tour);
+        ApplyGlass();                 // the window buttons turn white
+        QueueTitleRegions();
+        tour.Finished += async folders =>
+        {
+            AppRuntime.Current.Settings.Welcome = "done";
+            try { AppRuntime.Current.Settings.Save(AppRuntime.Current.Paths); } catch (Exception ex) { App.Log("welcome", ex, ex.Message); }
+            _chosen = folders;
+            var added = AddChosenFoldersAsync();       // when the engine is still starting, BootAsync does this once it is up
+            Pages.Anim.Out(tour, 320, () =>
+            {
+                Root.Children.Remove(tour);
+                if (ReferenceEquals(_tour, tour)) _tour = null;
+                ApplyGlass();
+                QueueTitleRegions();
+            });
+            await added;
+        };
+    }
+
+    /// <summary>The tour again, from Settings.</summary>
+    public async Task ShowTourAsync()
+    {
+        if (_tour is not null) return;
+        IEnumerable<string> have = [];
+        try { have = (await AppRuntime.Current.Api!.GetRootsAsync()).Select(r => r.Path); } catch (Exception ex) { App.Log("welcome", ex, ex.Message); }
+        CloseSettings();
+        OpenTour(true, have);
+    }
+
+    /// <summary>Hands the folders chosen in the tour to the engine, once both are there.</summary>
+    private async Task AddChosenFoldersAsync()
+    {
+        if (_chosen.Count == 0 || Shell.Visibility != Visibility.Visible || Pages.LibraryPage.Current is not { } library) return;
+        var folders = _chosen;
+        _chosen = [];
+        await library.AddFoldersAsync(folders);
     }
 
     /// <summary>If the engine process ever dies underneath the app, bring it back (up to three times a minute).</summary>
@@ -529,7 +717,8 @@ public sealed partial class MainWindow : Window
         try
         {
             if (_booting || Shell.Visibility != Visibility.Visible) return;
-            if (AppRuntime.Current.Host.IsRunning) { if (DateTime.UtcNow - _lastRestart > TimeSpan.FromMinutes(1)) _restarts = 0; return; }
+            if (AppRuntime.Current.Host.IsRunning) return;
+            if (DateTime.UtcNow - _lastRestart > TimeSpan.FromMinutes(1)) _restarts = 0;
             if (_restarts >= 3) return;
             _restarts++; _lastRestart = DateTime.UtcNow;
             App.Log("watchdog", null, $"engine is not running, restarting ({_restarts}/3)");
@@ -546,6 +735,92 @@ public sealed partial class MainWindow : Window
         await BootAsync();
     }
 
+    // ---- Undo: whatever a page does to files, the engine keeps the way back and this bar offers it ----
+    private readonly DispatcherTimer _undoTimer = new() { Interval = TimeSpan.FromSeconds(7) };
+    private int _undoId, _newest;
+    private string _newestText = "";
+    private bool _undoing;
+
+    private async Task OfferUndoAsync()
+    {
+        try
+        {
+            if (AppRuntime.Current.Api is not { } api) return;
+            var step = await api.LatestUndoAsync();
+            if (step.Id < _newest || (step.Id, step.Text) == (_newest, _newestText)) return;       // the last action changed nothing (they were in that space already)
+            (_undoId, _newest, _newestText) = (step.Id, step.Id, step.Text);
+            SayUndo(step.Text, true);
+        }
+        catch (Exception ex) { App.Log("undo-offer", ex, null); }
+    }
+
+    private Action? _offered;
+
+    private void SayUndo(string text, bool offer) => Say(text, offer ? "Undo" : null, () => _ = UndoAsync(_undoId));
+
+    internal Task DevUndoAsync() => UndoAsync(null);
+    /// <summary>Screenshot helper: presses the button in the corner.</summary>
+    internal void DevAccept() => TakeOffer();
+    internal bool OfferOpen => UndoTray.IsOpen;
+
+    /// <summary>Does what the notice in the corner offers, and puts the notice away.</summary>
+    private bool TakeOffer()
+    {
+        if (!UndoTray.IsOpen || UndoButton.Visibility != Visibility.Visible || _offered is not { } act) return false;
+        UndoTray.IsOpen = false;
+        act();
+        return true;
+    }
+
+    /// <summary>A line in the corner with one thing that can be done about it.</summary>
+    public void Offer(string text, string button, Action act) => Say(text, button, act);
+
+    private void Say(string text, string? button, Action act)
+    {
+        UndoTray.Message = text;
+        _offered = act;
+        UndoButton.Visibility = button is null ? Visibility.Collapsed : Visibility.Visible;
+        UndoButton.Content = button;
+        Pages.Ui.Tip(UndoButton, button == "Undo" ? "Undo (Ctrl+Z)" : button ?? "");
+        UndoTray.IsOpen = true;
+        _undoTimer.Stop(); _undoTimer.Start();
+    }
+
+    /// <summary>All files that were rejected, selected.</summary>
+    public void ReviewRejected()
+    {
+        UndoTray.IsOpen = false;
+        Pages.ViewerPage.RejectedNow.Clear();
+        Pages.LibraryPage.Request = new Pages.LibraryRequest(new Core.FileQuery { Tag = Core.TagInfo.Rejected }, "Rejected");
+        ShowLibrary();
+        _ = Pages.LibraryPage.Current?.SelectOnArrivalAsync(Core.TagInfo.Rejected);
+    }
+
+    private void Undo_PointerEntered(object sender, PointerRoutedEventArgs e) => _undoTimer.Stop();
+    private void Undo_PointerExited(object sender, PointerRoutedEventArgs e) => _undoTimer.Start();
+    private void Undo_Click(object sender, RoutedEventArgs e) => TakeOffer();
+
+    /// <summary>Takes back the latest thing that was done to files, or this one, and lets the page on screen show it.</summary>
+    private async Task UndoAsync(int? id)
+    {
+        if (_undoing || _tour is not null || AppRuntime.Current.Api is not { } api) return;
+        _undoing = true;
+        try
+        {
+            var began = System.Diagnostics.Stopwatch.GetTimestamp();
+            var step = await api.UndoAsync(id);
+            if (step.Id == 0) { SayUndo("Nothing to undo.", false); return; }
+            SayUndo(step.Outcome, false);
+            if (ContentFrame.Content is Pages.ViewerPage viewer) await viewer.AfterUndoAsync(step);          // what is on screen first
+            FrameWatch.Note($"undone after {System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds:0} ms: {step.Text}");
+            if (Pages.LibraryPage.Current is { } library) await library.AfterUndoAsync(step);
+            if (ContentFrame.Content is Pages.DuplicatesPage duplicates && !step.Marks) await duplicates.ScanAsync();
+            FrameWatch.Note($"everything up to date after {System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds:0} ms");
+        }
+        catch (Exception ex) { App.Log("undo", ex, ex.Message); SayUndo("Couldn't undo that.", false); }
+        finally { _undoing = false; }
+    }
+
     // ---- Exports: a corner card that follows the engine's export queue until it is empty ----
     private readonly DispatcherTimer _exportTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private bool _exportHooked, _exportBusy;
@@ -559,6 +834,7 @@ public sealed partial class MainWindow : Window
         ExportBar.Visibility = Visibility.Visible; ExportBar.IsIndeterminate = true;
         ExportAction.Content = "Cancel"; ExportAction.Visibility = Visibility.Visible; _exportDone = false;
         ExportTray.IsOpen = true;
+        _exportTimer.Interval = TimeSpan.FromMilliseconds(80);           // a picture is ready at once; a film is asked about twice a second
         _exportTimer.Start();
         _ = PollExportsAsync();
     }
@@ -567,6 +843,7 @@ public sealed partial class MainWindow : Window
     {
         if (_exportBusy || AppRuntime.Current.Api is not { } api) return;
         _exportBusy = true;
+        if (_exportTimer.Interval.TotalMilliseconds < 500) _exportTimer.Interval = TimeSpan.FromMilliseconds(Math.Min(500, _exportTimer.Interval.TotalMilliseconds * 1.5));
         try
         {
             var jobs = await api.GetExportJobsAsync();
@@ -724,25 +1001,25 @@ public sealed partial class MainWindow : Window
         var glyphs = new Dictionary<string, string> { ["library"] = "", ["discover"] = "", ["folders"] = "", ["duplicates"] = "" };
         foreach (var (key, label) in Destinations)
         {
-            var row = new Grid { ColumnSpacing = 10, Margin = new Thickness(-10, 0, 0, 0) };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
+            var row = new Grid { ColumnSpacing = 11, Margin = new Thickness(-9, 0, 0, 0) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.Children.Add(new TextBlock { Text = label, FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new TextBlock { Text = label, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center });
             var count = new TextBlock { Text = "", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)Application.Current.Resources["GlassTextTertiaryBrush"] };
             Grid.SetColumn((TextBlock)row.Children[0], 1);
             Grid.SetColumn(count, 2); row.Children.Add(count);
             _counts[key] = count;
-            var icon = new FontIcon { Glyph = glyphs[key], FontSize = 14, Foreground = (Brush)Application.Current.Resources["AccentBrush"] };
+            var icon = new FontIcon { Glyph = glyphs[key], FontSize = 15.5, Foreground = (Brush)Application.Current.Resources["AccentBrush"] };
             row.Children.Add(icon);
-            var item = new NavigationViewItem { Tag = key, Content = row, MinHeight = 32, Height = 32, Padding = new Thickness(4, 0, 8, 0) };
+            var item = new NavigationViewItem { Tag = key, Content = row, MinHeight = 38, Height = 38, Padding = new Thickness(4, 0, 8, 0), CornerRadius = new CornerRadius(9) };
             if (key == "folders")
             {
                 ToolTipService.SetToolTip(item, "Right-click for pinned folders");
                 item.RightTapped += (_, e) =>
                 {
                     e.Handled = true;
-                    var menu = new MenuFlyout();
+                    var menu = Pages.Ui.Inside(new MenuFlyout());
                     foreach (var path in AppRuntime.Current.Settings.PinnedFolders)
                     {
                         var entry = new MenuFlyoutItem { Text = path };
@@ -775,6 +1052,18 @@ public sealed partial class MainWindow : Window
         RunDevPage();
     }
 
+    /// <summary>Goes through the pages and lists what a screen reader could not name.</summary>
+    private async Task DevNamesAsync()
+    {
+        await Task.Delay(2500);
+        NameCheck.Run("library", Root);
+        foreach (var page in new[] { "folders", "discover", "spaces", "duplicates" }) { Select(page); await Task.Delay(2500); NameCheck.Run(page, Root); }
+        Select("library"); await Task.Delay(1000);
+        Pages.LibraryPage.Current?.DevOpenFirst(); await Task.Delay(2500); NameCheck.Run("viewer", Root);
+        await GoBackAnyAsync(); await Task.Delay(800);
+        OpenSettings(); await Task.Delay(1500); NameCheck.Run("settings", Root);
+    }
+
     private void RunDevPage()
     {
         if (!_devPageDone && AppRuntime.Current.Api is not null)
@@ -785,6 +1074,26 @@ public sealed partial class MainWindow : Window
             {
                 _devPageDone = true;
                 _ = CheckNavigationAsync();
+            }
+            else if (!_devPageDone && dev == "clicks" && Pages.LibraryPage.Current is { } bench)
+            {
+                _devPageDone = true;
+                _ = Task.Delay(2500).ContinueWith(_ => DispatcherQueue.TryEnqueue(() => _ = ClickBench.RunAsync(bench.DevSteps(this, Select), () => bench.DevPicturesIn)));
+            }
+            else if (!_devPageDone && dev == "person")
+            {
+                _devPageDone = true;
+                _ = Pages.LibraryPage.Current?.DevPersonAsync().ContinueWith(_ => DispatcherQueue.TryEnqueue(async () => { await Task.Delay(4000); Select("discover"); }));
+            }
+            else if (!_devPageDone && dev == "keys")
+            {
+                _devPageDone = true;
+                _ = Pages.LibraryPage.Current?.DevKeysAsync();
+            }
+            else if (!_devPageDone && dev == "names")
+            {
+                _devPageDone = true;
+                _ = DevNamesAsync();
             }
             else if (!_devPageDone && dev is "folders" or "discover" or "spaces" or "duplicates")
             {
@@ -800,16 +1109,46 @@ public sealed partial class MainWindow : Window
                 t.Tick += (_, _) => { t.Stop(); Pages.LibraryPage.Current?.ToggleVoice(); };
                 t.Start();
             }
-            else if (!_devPageDone && dev is "selection-bar" or "sources-open" or "name-groups" or "documents" or "history" or "workspace" or "compare" or "versions" or "transcripts" or "tray" or "index-options")
+            else if (!_devPageDone && dev is "selection-bar" or "sources-open" or "name-groups" or "documents" or "sounds" or "leave-out" or "history" or "workspace" or "compare" or "versions" or "transcripts" or "tray" or "index-options")
             {
                 _devPageDone = true;
                 _ = Pages.LibraryPage.Current?.DevWorkspaceAsync(dev);
+            }
+            else if (!_devPageDone && dev is "timeline" or "timeline-jump" or "timeline-drag" or "autoscroll")
+            {
+                _devPageDone = true;
+                _ = Pages.LibraryPage.Current?.DevTimelineAsync(dev);
+            }
+            else if (!_devPageDone && dev is "stack" or "undo" or "bin" or "marks")
+            {
+                _devPageDone = true;
+                _ = DevTakesAsync(dev);
+            }
+            else if (!_devPageDone && dev is "menu-layout" or "menu-sort" or "menu-filters" or "menu-project")
+            {
+                _devPageDone = true;
+                _ = Pages.LibraryPage.Current?.DevOpenAsync(dev);
+            }
+            else if (!_devPageDone && dev == "guides")
+            {
+                _devPageDone = true;
+                _ = DevGuidesAsync();
+            }
+            else if (!_devPageDone && dev == "tour-again")
+            {
+                _devPageDone = true;
+                _ = Task.Delay(1500).ContinueWith(_ => DispatcherQueue.TryEnqueue(async () => { await ShowTourAsync(); if (_tour is { } t) await t.DevWalkAsync(400, null); }));
             }
             else if (!_devPageDone && dev == "text-layer")
             {
                 // Screenshot helper: opens a picture and puts the words Windows found on top of it.
                 _devPageDone = true;
                 _ = CheckTextLayerAsync();
+            }
+            else if (!_devPageDone && dev == "viewer-speed")
+            {
+                _devPageDone = true;
+                _ = CheckViewerSpeedAsync();
             }
             else if (!_devPageDone && dev == "viewer-return")
             {
@@ -842,7 +1181,14 @@ public sealed partial class MainWindow : Window
                 // Screenshot helper: opens the Settings panel, or shows the first-run screen over the Library.
                 _devPageDone = true;
                 var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(9) };
-                t.Tick += (_, _) => { t.Stop(); if (dev == "settings") OpenSettings(); else Pages.LibraryPage.Current?.DevFirstRun(); };
+                t.Tick += (_, _) => { t.Stop(); if (dev == "settings") OpenSettings(Environment.GetEnvironmentVariable("FILEMIND_DEV_THEN")); else Pages.LibraryPage.Current?.DevFirstRun(); };
+                t.Start();
+            }
+            else if (!_devPageDone && dev == "library-say")
+            {
+                _devPageDone = true;
+                var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+                t.Tick += (_, _) => { t.Stop(); _ = Pages.LibraryPage.Current?.DevSayAsync((Environment.GetEnvironmentVariable("FILEMIND_DEV_SAY") ?? "").Split('|')); };
                 t.Start();
             }
             else if (!_devPageDone && dev == "library-ref")
@@ -907,6 +1253,36 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { App.Log("nav-cycle", ex, ex.Message); }
     }
 
+    /// <summary>Screenshot helper: opens a stack, or marks a few files and takes it back.</summary>
+    private async Task DevTakesAsync(string what)
+    {
+        try
+        {
+            await Task.Delay(int.TryParse(Environment.GetEnvironmentVariable("FILEMIND_DEV_WAIT"), out var wait) ? wait : 3000);
+            if (ContentFrame.Content is not Pages.LibraryPage library) return;
+            if (what == "stack") { await library.DevStackAsync(int.TryParse(Environment.GetEnvironmentVariable("FILEMIND_DEV_LEAST"), out var n) ? n : 3); return; }
+            if (what == "marks")
+            {
+                library.DevOpenFirst();
+                await Task.Delay(2500);
+                if (ContentFrame.Content is not Pages.ViewerPage viewer) return;
+                await viewer.DevMarksAsync(() => UndoAsync(null));
+                await Task.Delay(1500);
+                await GoBackAnyAsync();
+                await Task.Delay(2500);
+                ReviewRejected();
+                return;
+            }
+            if (what == "bin") { await library.DevBinAsync(() => UndoAsync(null)); return; }
+            await library.DevMarkAsync();
+            await Task.Delay(4000);
+            FrameWatch.Mark("undo");
+            await UndoAsync(null);
+            FrameWatch.Mark("undone");
+        }
+        catch (Exception ex) { App.Log("dev-takes", ex, ex.Message); }
+    }
+
     private async Task CheckViewerReturnAsync()
     {
         try
@@ -925,6 +1301,32 @@ public sealed partial class MainWindow : Window
             App.Log("viewer-return", null, $"same page: {ReferenceEquals(ContentFrame.Content, library)}, offset: {before} -> {library.ScrollOffset}");
         }
         catch (Exception ex) { App.Log("viewer-return", ex, ex.Message); }
+    }
+
+    /// <summary>Development aid: opens big photos and then clips one after another, and logs how long each took to appear.</summary>
+    private async Task CheckViewerSpeedAsync()
+    {
+        try
+        {
+            await Task.Delay(3000);
+            var api = AppRuntime.Current.Api!;
+            foreach (var (kind, wide, steps, pause) in new[] { ("image", 2400, 24, 650), ("video", 0, 10, 900) })
+            {
+                var page = await api.GetFilesAsync(new Core.FileQuery { Kind = kind, MinWidth = wide > 0 ? wide : null }, steps + 1, 0);
+                var times = new List<double>();
+                Pages.ViewerPage.Timed = (_, ms) => times.Add(ms);
+                OpenViewer(new Pages.ViewerRequest(page.Files[0], page.Files));
+                await Task.Delay(1500);
+                if (ContentFrame.Content is not Pages.ViewerPage viewer) return;
+                for (var i = 0; i < steps; i++) { if (!viewer.DevNext()) break; await Task.Delay(pause); }
+                var first = times.Count > 0 ? times[0] : 0; times.Sort();
+                App.Log("viewer-speed", null, $"{kind}: {times.Count} shown, first {first:0} ms, median {(times.Count > 0 ? times[times.Count / 2] : 0):0}, p90 {(times.Count > 0 ? times[times.Count * 9 / 10] : 0):0}, worst {(times.Count > 0 ? times[^1] : 0):0}, memory {Environment.WorkingSet >> 20} MB");
+                await GoBackAnyAsync();
+                await Task.Delay(600);
+            }
+            Pages.ViewerPage.Timed = null;
+        }
+        catch (Exception ex) { App.Log("viewer-speed", ex, ex.Message); }
     }
 
     private async Task CheckTextLayerAsync()
@@ -969,19 +1371,34 @@ public sealed partial class MainWindow : Window
     private void SettingsPanel_Tapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e) => e.Handled = true;
     private void SettingsScrim_Tapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e) => CloseSettings();
 
-    private void OpenSettings()
+    /// <summary>Opens Settings, at one of its sections if one is named.</summary>
+    internal void OpenSettings(string? section = null)
     {
-        SettingsFrame.Navigate(typeof(Pages.SettingsPage));
+        _settingsReturn = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(Root.XamlRoot) as Control;
+        SettingsFrame.Navigate(typeof(Pages.SettingsPage), section, new Microsoft.UI.Xaml.Media.Animation.SuppressNavigationTransitionInfo());
+        SettingsFrame.BackStack.Clear();
         SettingsScrim.Visibility = Visibility.Visible;
         SettingsRail.IsChecked = true;
+        ContentFrame.IsEnabled = false;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (SettingsScrim.Visibility == Visibility.Visible &&
+                Microsoft.UI.Xaml.Input.FocusManager.FindFirstFocusableElement(SettingsPanel) is Control first)
+                first.Focus(FocusState.Keyboard);
+        });
         SyncNav();
     }
+
+    private Control? _settingsReturn;
 
     private void CloseSettings()
     {
         SettingsRail.IsChecked = false;
         SettingsScrim.Visibility = Visibility.Collapsed;
         SettingsFrame.Content = null;
+        ContentFrame.IsEnabled = true;
+        if (_settingsReturn is { IsLoaded: true } prior) prior.Focus(FocusState.Keyboard);
+        _settingsReturn = null;
         SyncNav();
     }
 }

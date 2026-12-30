@@ -17,7 +17,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
-    <Version>0.98.0</Version>
+    <Version>0.99.0</Version>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
@@ -27,6 +28,7 @@
     <ProjectReference Include="..\FileMind.Core\FileMind.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Content Include="TinyASR\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\**" CopyToOutputDirectory="PreserveNewest" />
     <!-- Shipped beside the exe so Settings > About can show them, and so every copy of the app
          carries its own licence and the notices for what it bundles. -->

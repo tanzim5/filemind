@@ -96,6 +96,27 @@ internal static class Anim
         catch (Exception) { }
     }
 
+    /// <summary>The glow behind a microphone follows the voice: larger and brighter the louder it is. Null puts it away.
+    /// It eases between readings on the composition thread, so it looks continuous.</summary>
+    internal static void Voice(UIElement glow, double? level)
+    {
+        try
+        {
+            var v = ElementCompositionPreview.GetElementVisual(glow);
+            var loud = (float)Math.Clamp(Math.Sqrt(level ?? 0) * 2.2, 0, 1);       // the ear hears loudness roughly like this
+            if (glow is FrameworkElement fe) v.CenterPoint = new Vector3((float)fe.ActualWidth / 2, (float)fe.ActualHeight / 2, 0);
+            var ease = v.Compositor.CreateLinearEasingFunction();
+            var fade = v.Compositor.CreateScalarKeyFrameAnimation();
+            fade.InsertKeyFrame(1, level is null ? 0 : 0.18f + 0.4f * loud, ease); fade.Duration = TimeSpan.FromMilliseconds(level is null ? 160 : 70);
+            v.StartAnimation("Opacity", fade);
+            var size = level is null || !On ? 1 : 1 + 0.45f * loud;
+            var grow = v.Compositor.CreateVector3KeyFrameAnimation();
+            grow.InsertKeyFrame(1, new Vector3(size, size, 1), ease); grow.Duration = TimeSpan.FromMilliseconds(70);
+            v.StartAnimation("Scale", grow);
+        }
+        catch (Exception) { }
+    }
+
     private static ButtonBase? _down;
 
 

@@ -26,11 +26,19 @@ public sealed class FileItem
     [JsonPropertyName("codec")] public string? Codec { get; set; }
     [JsonPropertyName("proposed")] public string? Proposed { get; set; }
     [JsonPropertyName("snippet")] public string? Snippet { get; set; }
+    /// <summary>In a search: why this file is here ("9 minutes ago", "Red", "In the name").</summary>
+    [JsonPropertyName("why")] public List<string>? Why { get; set; }
+    [JsonIgnore] public string WhyText => Why is { Count: > 0 } w ? string.Join("  ·  ", w) : "";
+    /// <summary>It stands for a stack of takes: all of them, this one first. Null when it is alone.</summary>
+    [JsonPropertyName("takes")] public List<int>? Takes { get; set; }
+    /// <summary>A sound's waveform, one character (0-9, a-z) for each bar.</summary>
+    [JsonPropertyName("wave")] public string? Wave { get; set; }
     [JsonPropertyName("tags")] public List<string> Tags { get; set; } = [];
     /// <summary>The Finder-style colour label (red, orange, ...), or null.</summary>
     [JsonPropertyName("label")] public string? Label { get; set; }
     /// <summary>Set when this item is a numbered image sequence (render_0001.png ...) shown as one clip.</summary>
     [JsonPropertyName("seq")] public SequenceInfo? Seq { get; set; }
+    public bool Has(string tag) => Tags.Contains(tag, StringComparer.OrdinalIgnoreCase);
     public bool IsFavourite => Tags.Contains(TagInfo.Favourite, StringComparer.OrdinalIgnoreCase);
 
     public string SizeText => Size switch
@@ -51,7 +59,10 @@ public sealed class FileItem
 
 public sealed class FilesPage
 {
+    /// <summary>How many there are to page through: a stack of takes counts once.</summary>
     [JsonPropertyName("total")] public int Total { get; set; }
+    /// <summary>How many files those stand for; null when nothing is stacked.</summary>
+    [JsonPropertyName("every")] public int? Every { get; set; }
     [JsonPropertyName("files")] public List<FileItem> Files { get; set; } = [];
 }
 
@@ -60,6 +71,8 @@ public sealed class SearchResult
     [JsonPropertyName("files")] public List<FileItem> Files { get; set; } = [];
     /// <summary>What the engine understood in the question ("Date: 5 Aug 2026", "Colour: Red", ...).</summary>
     [JsonPropertyName("understood")] public List<UnderstoodChip> Understood { get; set; } = [];
+    /// <summary>A first answer from names, dates and colours while the search model is still loading: ask again for the full one.</summary>
+    [JsonPropertyName("waiting")] public bool Waiting { get; set; }
 }
 
 public sealed class UnderstoodChip
@@ -69,6 +82,8 @@ public sealed class UnderstoodChip
     [JsonPropertyName("value")] public string Value { get; set; } = "";
     /// <summary>A hint that ranks matches higher but never leaves anything out ("Around March"). Older engines do not send it.</summary>
     [JsonPropertyName("soft")] public bool Soft { get; set; }
+    /// <summary>Which of the questions it was said in.</summary>
+    [JsonPropertyName("q")] public int Question { get; set; }
     public override string ToString() => Key == "text" ? $"“{Value}”" : $"{Label}: {Value}";
 }
 
@@ -77,6 +92,10 @@ public sealed class Understood
 {
     [JsonPropertyName("text")] public string Text { get; set; } = "";
     [JsonPropertyName("without")] public string? Without { get; set; }
+    /// <summary>Said to File Mind instead of about a file: "clear" (start over), "back" (scratch that), "done" (that's it) or "space" (put them in a space).</summary>
+    [JsonPropertyName("command")] public string? Command { get; set; }
+    /// <summary>With the command "space" (put them in a space called Farm): its name.</summary>
+    [JsonPropertyName("name")] public string? Name { get; set; }
     [JsonPropertyName("filters")] public Dictionary<string, JsonElement> Filters { get; set; } = [];
     [JsonPropertyName("kinds")] public List<string> Kinds { get; set; } = [];
     [JsonPropertyName("color")] public string? Color { get; set; }
@@ -94,6 +113,31 @@ public sealed class FolderGroup
     [JsonPropertyName("path")] public string Path { get; set; } = "";
     [JsonPropertyName("files")] public int Files { get; set; }
     [JsonPropertyName("covers")] public int[] Covers { get; set; } = [];
+    /// <summary>The preview files of the covers, so they can be read from the disk.</summary>
+    [JsonPropertyName("thumbs")] public string?[] Thumbs { get; set; } = [];
+    /// <summary>On how many days it was worked in, how much of that was lately, and whether that makes it one of the folders in use now.</summary>
+    [JsonPropertyName("days")] public int Days { get; set; }
+    [JsonPropertyName("lately")] public double Lately { get; set; }
+    [JsonPropertyName("now")] public bool Now { get; set; }
+    /// <summary>When a file in it was last opened (Unix seconds), or 0.</summary>
+    [JsonPropertyName("opened")] public double Opened { get; set; }
+    /// <summary>It only holds what came with a program: plug-ins, a downloaded code project, a cache.</summary>
+    [JsonPropertyName("program")] public bool Program { get; set; }
+}
+
+/// <summary>Folders kept out of the library, folders inside those that stay in, and folders that look like a program's own.</summary>
+public sealed class LeftOut
+{
+    [JsonPropertyName("out")] public List<LeftOutFolder> Out { get; set; } = [];
+    [JsonPropertyName("kept")] public List<string> Kept { get; set; } = [];
+    [JsonPropertyName("suggested")] public List<LeftOutFolder> Suggested { get; set; } = [];
+}
+
+public sealed class LeftOutFolder
+{
+    [JsonPropertyName("path")] public string Path { get; set; } = "";
+    [JsonPropertyName("files")] public int Files { get; set; }
+    [JsonPropertyName("why")] public string Why { get; set; } = "";
 }
 
 public sealed class RootFolder
@@ -151,6 +195,8 @@ public sealed class LabelList
 public sealed class TagInfo
 {
     public const string Favourite = "Favourites";
+    /// <summary>The two marks of going through takes one by one in the viewer.</summary>
+    public const string Kept = "Kept", Rejected = "Rejected";
     [JsonPropertyName("name")] public string Name { get; set; } = "";
     [JsonPropertyName("color")] public string Color { get; set; } = "#8B5CF6";
     [JsonPropertyName("count")] public int Count { get; set; }
@@ -177,7 +223,7 @@ public sealed class FacetResult
     [JsonPropertyName("facets")] public List<Facet> Facets { get; set; } = [];
 }
 
-/// <summary>The on-device voice model (Whisper): whether it is downloaded, and download progress.</summary>
+/// <summary>The on-device voice model (TinyASR): whether it is downloaded, and download progress.</summary>
 public sealed class VoiceModelState
 {
     [JsonPropertyName("ready")] public bool Ready { get; set; }
@@ -204,6 +250,39 @@ public sealed class IndexState
     [JsonPropertyName("eta")] public int Eta { get; set; }
 }
 
+/// <summary>What the engine forgot because it is gone from the disk. Busy means it is reading files and didn't look: ask again.</summary>
+/// <summary>What was done to files and can be taken back, or what has just been taken back.</summary>
+public sealed class UndoStep
+{
+    [JsonPropertyName("id")] public int Id { get; set; }
+    /// <summary>"Moved 3 files to the Recycle Bin".</summary>
+    [JsonPropertyName("text")] public string Text { get; set; } = "";
+    /// <summary>How many files came back, of how many.</summary>
+    [JsonPropertyName("done")] public int Done { get; set; }
+    [JsonPropertyName("of")] public int Of { get; set; }
+    /// <summary>Only labels or tags changed: no file came or went.</summary>
+    [JsonPropertyName("marks")] public bool Marks { get; set; }
+    [JsonPropertyName("ids")] public List<int> Ids { get; set; } = [];
+
+    /// <summary>What to say once it has been taken back.</summary>
+    [JsonIgnore] public string Outcome => Done >= Of ? $"Undone: {Text}" : Done > 0 ? $"Undone for {Done:N0} of {Of:N0}: {Text}" : $"Couldn't undo: {Text}";
+}
+
+public sealed class Reconciled
+{
+    [JsonPropertyName("busy")] public bool Busy { get; set; }
+    [JsonPropertyName("removed")] public int Removed { get; set; }
+    [JsonPropertyName("ids")] public List<int> Ids { get; set; } = [];
+    /// <summary>The engine's count of removals before and after this one: the number <see cref="IndexState.Removed"/> carries.</summary>
+    [JsonPropertyName("since")] public long Since { get; set; }
+    [JsonPropertyName("epoch")] public long Epoch { get; set; }
+}
+
+public sealed class PreparedMedia
+{
+    [JsonPropertyName("path")] public string? Path { get; set; }
+}
+
 public sealed class ModelStatus
 {
     [JsonPropertyName("ready")] public bool Ready { get; set; }
@@ -225,4 +304,7 @@ public sealed class LibraryStats
 {
     [JsonPropertyName("total")] public int Total { get; set; }
     [JsonPropertyName("kinds")] public Dictionary<string, int> Kinds { get; set; } = new();
+    /// <summary>Files the hide rules keep away, and whether they are being shown for now.</summary>
+    [JsonPropertyName("hidden")] public int Hidden { get; set; }
+    [JsonPropertyName("show_hidden")] public bool ShowHidden { get; set; }
 }

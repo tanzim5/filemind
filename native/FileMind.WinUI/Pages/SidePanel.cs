@@ -33,10 +33,11 @@ internal sealed class SidePanel
         Grid.SetColumn(name, 1); row.Children.Add(name);
         if (!string.IsNullOrEmpty(count))
         {
-            var c = new TextBlock { Text = count, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextTertiaryBrush") };
+            var c = new TextBlock { Text = count, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("GlassTextTertiaryBrush") };
             Grid.SetColumn(c, 2); row.Children.Add(c);
         }
         var b = new ToggleButton { Style = Ui.Style("RailItem"), Content = row, IsChecked = selected };
+        Ui.Name(b);
         b.Click += (_, _) => { b.IsChecked = selected; click(); };
         _stack.Children.Add(b);
         return b;

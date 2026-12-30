@@ -5,6 +5,25 @@
   <Grid>
     <ScrollViewer VerticalScrollBarVisibility="Hidden">
       <StackPanel Padding="24,68,24,40" Spacing="26">
+        <StackPanel x:Name="Collections" Spacing="20"/>
+        <StackPanel x:Name="NowBox" Spacing="8" Visibility="Collapsed">
+          <TextBlock Text="Working on now" FontWeight="SemiBold" FontSize="19"/>
+          <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" MaxWidth="640" HorizontalAlignment="Left"
+                     Text="What you made or opened files for in the last two weeks."/>
+          <local:WrapPanel x:Name="NowProjects" Spacing="20" SizeChanged="Projects_SizeChanged"/>
+        </StackPanel>
+
+        <StackPanel x:Name="ProjectsBox" Spacing="8" Visibility="Collapsed">
+          <Grid>
+            <TextBlock x:Name="ProjectsTitle" Text="Projects" FontWeight="SemiBold" FontSize="19" VerticalAlignment="Center"/>
+            <Button x:Name="AllProjects" HorizontalAlignment="Right" Style="{StaticResource GlassButton}" Visibility="Collapsed"/>
+          </Grid>
+          <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" MaxWidth="640" HorizontalAlignment="Left"
+                     Text="Found in your folders, and in files that look alike and were made together."/>
+          <local:WrapPanel x:Name="Projects" Spacing="20" SizeChanged="Projects_SizeChanged"/>
+          <Button x:Name="HiddenProjects" Style="{StaticResource GlassButton}" Visibility="Collapsed" Margin="0,8,0,0"/>
+        </StackPanel>
+
         <StackPanel Spacing="8">
           <Grid>
             <TextBlock Text="Spaces" FontWeight="SemiBold" FontSize="19" VerticalAlignment="Center"/>
@@ -12,6 +31,16 @@
           </Grid>
           <local:WrapPanel x:Name="SpaceStrip" Spacing="12"/>
           <TextBlock x:Name="SpaceHint" Style="{StaticResource SecondaryText}" Text="Loading spaces…"/>
+        </StackPanel>
+
+        <StackPanel x:Name="PeopleBox" Spacing="8" Visibility="Collapsed">
+          <Grid>
+            <TextBlock Text="People" FontWeight="SemiBold" FontSize="19" VerticalAlignment="Center"/>
+            <Button x:Name="NewPerson" Content="New person" HorizontalAlignment="Right" Style="{StaticResource GlassButton}"/>
+          </Grid>
+          <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" MaxWidth="640" HorizontalAlignment="Left"
+                     Text="Pick a few pictures of someone and give them a name. File Mind then offers more that look alike, and you say yes or no. It compares whole pictures and does not recognise faces."/>
+          <local:WrapPanel x:Name="People" Spacing="12"/>
         </StackPanel>
 
         <StackPanel x:Name="ThemesBox" Spacing="8" Visibility="Collapsed">

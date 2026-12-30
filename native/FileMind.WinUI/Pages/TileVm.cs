@@ -9,7 +9,7 @@ namespace FileMind.Pages;
 public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChanged
 {
     // UI thread only. Recycling a tile no longer retains its bitmap for the lifetime of the query.
-    private static readonly Dictionary<string, (BitmapImage Image, long Cost, LinkedListNode<string> Node)> Cache = [];
+    private static readonly Dictionary<string, (BitmapImage Image, int Width, long Cost, LinkedListNode<string> Node)> Cache = [];
     private static readonly LinkedList<string> Recency = new();
     private static long _bytes;
 
@@ -19,28 +19,35 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
         Recency.Clear();
         Brushes.Clear();
         _onDisk = null;
+        _onDiskFor = null;
         _bytes = 0;
     }
 
-    // The names of the previews the engine has written. Read once (about 14 ms for 16,000 files)
-    // instead of asking the disk about every tile while the grid is scrolling.
-    private static HashSet<string>? _onDisk;
+    // The names of the previews the engine has written. Read once, in the background, instead of asking the disk about
+    // every tile while the grid is scrolling. The first tiles don't wait for it.
+    private static volatile HashSet<string>? _onDisk;
     private static string? _onDiskFor;
 
     private static bool PreviewOnDisk(string dir, string file)
     {
-        if (_onDisk is null || _onDiskFor != dir)
+        if (_onDiskFor != dir)
         {
-            _onDiskFor = dir;
-            try
+            (_onDiskFor, _onDisk) = (dir, null);
+            _ = Task.Run(() =>
             {
-                _onDisk = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var path in System.IO.Directory.EnumerateFiles(dir))
-                    _onDisk.Add(System.IO.Path.GetFileName(path));
-            }
-            catch (Exception) { _onDisk = []; }
+                try
+                {
+                    var names = System.IO.Directory.EnumerateFiles(dir).Select(p => System.IO.Path.GetFileName(p)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    if (_onDiskFor == dir) _onDisk = names;
+                }
+                catch (Exception ex) { App.Log("previews", ex, ex.Message); }
+            });
         }
-        return _onDisk.Contains(file);
+        if (_onDisk?.Contains(file) == true) return true;
+        // Made since the names were read (a new file), or not there at all.
+        if (!System.IO.File.Exists(System.IO.Path.Combine(dir, file))) return false;
+        _onDisk?.Add(file);
+        return true;
     }
     private bool _checked, _hover, _focused, _anyChecked, _always;
 
@@ -49,9 +56,22 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
 
     public FileItem Item { get; } = item;
     public string Name => Item.Name;
+    /// <summary>What a screen reader says for the tile.</summary>
+    public string SpokenName => string.Join(", ", new[]
+    {
+        Name, Item.Kind switch { "image" => "picture", "video" => "video", "audio" => "sound", _ => "document" }, Dates.Day(Item.Mtime),
+        IsStack ? $"stack of {Item.Takes!.Count} {TakesWord}" : "", HasMark ? MarkName : "", Item.IsFavourite ? "favourite" : "", Item.Label is { Length: > 0 } label ? label + " label" : "", HasWhy ? WhyText : "",
+    }.Where(t => t.Length > 0));
+    /// <summary>Why a search found it ("9 minutes ago · Red"), in small print on the tile.</summary>
+    public string WhyText => Item.WhyText;
+    public bool HasWhy => Item.Why is { Count: > 0 } && Item.Kind != "audio";
+    public Thickness NameMargin => HasWhy ? new(12, 0, 12, 26) : new(12, 0, 12, 10);
+    // Each part of a tile is only made when there is something to show in it. Most tiles are just their picture, and a screen
+    // holds a hundred of them: the parts nobody saw were most of the work of a click.
+    public bool HasScrim => HasWhy || HasName;
     public bool HasThumb => Item.HasThumb;
-    private bool IsWord => Item.Ext.Equals(".docx", StringComparison.OrdinalIgnoreCase);
-    public Visibility DocumentVisible => IsWord ? Visibility.Visible : Visibility.Collapsed;
+    public bool IsWord => Item.Ext.Equals(".docx", StringComparison.OrdinalIgnoreCase);
+
     private string? _excerpt;
     public string DocumentText
     {
@@ -72,10 +92,10 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
         catch (Exception) { /* Keep the filename for unavailable or protected documents. */ }
     }
     public Visibility ThumbVisible => Item.HasThumb && !IsWord ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility GlyphVisible => IsWord || Item.HasThumb || Item.Kind == "audio" ? Visibility.Collapsed : Visibility.Visible;
-    public Visibility AudioVisible => Item.Kind == "audio" ? Visibility.Visible : Visibility.Collapsed;
+    public bool HasGlyph => !IsWord && !Item.HasThumb && Item.Kind != "audio";
+    public bool IsAudio => Item.Kind == "audio";
     public string IconKind => Item.Kind switch { "audio" => "music", "video" => "video", _ => "file" };
-    public Visibility LabelVisible => Item.Label is null ? Visibility.Collapsed : Visibility.Visible;
+    public bool HasLabel => Item.Label is not null;
     private static readonly Dictionary<string, Microsoft.UI.Xaml.Media.SolidColorBrush> Brushes = [];
     private static Microsoft.UI.Xaml.Media.SolidColorBrush HexBrush(string hex)
     {
@@ -86,10 +106,44 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
         return Brushes[hex] = b;
     }
     public Microsoft.UI.Xaml.Media.Brush LabelBrush => HexBrush(LabelInfo.Hex(Item.Label));
-    /// <summary>The tile's colour until its picture arrives: the picture's dominant colour, darkened a little.</summary>
-    public Microsoft.UI.Xaml.Media.Brush Placeholder => Item.Dominant is { Length: 7 } d && d[0] == '#' ? HexBrush(d) : (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["GlassFillBrush"];
-    public void SetLabel(string? label) { Item.Label = label; Raise(nameof(LabelVisible), nameof(LabelBrush)); }
-    public Visibility BadgeVisible => Item.DurationText.Length > 0 && Item.Kind != "audio" ? Visibility.Visible : Visibility.Collapsed;
+    /// <summary>What fills the tile until its picture arrives: a tiny blurred version of it, or its main colour when there is none yet.</summary>
+    public Microsoft.UI.Xaml.Media.Brush Placeholder => Item.Has(TagInfo.Rejected) ? HexBrush("#101012")
+        : Item.HasThumb && !IsWord && !PictureReady ? TinyPictures.Under(Item.Id, Item.ThumbFile, MainColour)! : MainColour;
+    private Microsoft.UI.Xaml.Media.Brush MainColour => Item.Dominant is { Length: 7 } d && d[0] == '#' ? HexBrush(d) : (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["GlassFillBrush"];
+    public void SetLabel(string? label) { Item.Label = label; Raise(nameof(HasLabel), nameof(LabelBrush)); }
+    // ---- Kept or rejected in the viewer
+    internal static readonly Microsoft.UI.Xaml.Media.SolidColorBrush KeptBrush = new(Windows.UI.Color.FromArgb(255, 0x22, 0xC5, 0x5E)), RejectedBrush = new(Windows.UI.Color.FromArgb(255, 0xEF, 0x44, 0x44));
+    public bool HasMark => Item.Has(TagInfo.Kept) || Item.Has(TagInfo.Rejected);
+    public string MarkKind => Item.Has(TagInfo.Kept) ? "check" : "close";
+    public string MarkName => Item.Has(TagInfo.Kept) ? TagInfo.Kept : TagInfo.Rejected;
+    public Microsoft.UI.Xaml.Media.Brush MarkBrush => Item.Has(TagInfo.Kept) ? KeptBrush : RejectedBrush;
+    public void MarksChanged() => Raise(nameof(HasMark), nameof(MarkKind), nameof(MarkName), nameof(MarkBrush), nameof(ThumbOpacity), nameof(Placeholder));
+
+    // ---- A stack of takes: this one stands for all of them until it is opened.
+    private bool _open, _loose;
+    public bool IsStack => Item.Takes is { Count: > 1 };
+    /// <summary>The badge comes with the picture: while tiles fly by as plain colours nobody can read it.</summary>
+    public bool StackShown => IsStack;
+    public string StackText => $"{Item.Takes?.Count ?? 0:N0}";
+    /// <summary>Frame sequences that belong to one shot are its layers (diffuse, shadow, depth), not takes of a picture.</summary>
+    public string TakesWord => Item.Seq is null ? "takes" : "layers";
+    public string StackName => Open ? $"Close this stack of {StackText} {TakesWord}" : $"Show all {StackText} {TakesWord}";
+    public Thickness StackMargin => new(0, HasBadge ? 38 : 10, 10, 0);
+    public Microsoft.UI.Xaml.Media.Brush StackBrush => _open ? Accent : Dark;
+    /// <summary>Its other takes are shown beside it.</summary>
+    public bool Open { get => _open; set { if (_open != value) { _open = value; Raise(nameof(Open), nameof(StackBrush), nameof(StackName), nameof(Together)); } } }
+    /// <summary>Shown beside the one on top because that stack is open.</summary>
+    public bool Loose { get => _loose; set { if (_loose != value) { _loose = value; Raise(nameof(Loose), nameof(Together)); } } }
+    /// <summary>Part of an open stack: a thin line marks what belongs together.</summary>
+    public bool Together => _open || _loose;
+    public void SetTakes(List<int> takes)
+    {
+        Item.Takes = takes.Count > 1 ? takes : null;
+        if (!IsStack) Open = false;
+        Raise(nameof(StackShown), nameof(StackText), nameof(StackName));
+    }
+
+    public bool HasBadge => Item.DurationText.Length > 0 && Item.Kind != "audio";
     public string Badge => Item.DurationText;
 
     /// <summary>Width over height, used by the masonry and row layouts.</summary>
@@ -103,53 +157,140 @@ public sealed class TileVm(FileItem item, ApiClient? api) : INotifyPropertyChang
         }
     }
 
-    public bool Checked { get => _checked; set { if (_checked != value) { _checked = value; Raise(nameof(Checked), nameof(CheckVisible), nameof(CheckBrush), nameof(RingVisibleCheck), nameof(RingVisible)); } } }
-    public bool Hover { get => _hover; set { if (_hover != value) { _hover = value; Raise(nameof(CheckVisible), nameof(NameVisible)); } } }
-    public bool Focused { get => _focused; set { if (_focused != value) { _focused = value; Raise(nameof(RingVisible)); } } }
-    public bool AlwaysName { get => _always; set { if (_always != value) { _always = value; Raise(nameof(NameVisible)); } } }
-    public bool AnyChecked { get => _anyChecked; set { if (_anyChecked != value) { _anyChecked = value; Raise(nameof(CheckVisible)); } } }
+    public bool Checked { get => _checked; set { if (_checked != value) { _checked = value; Raise(nameof(Checked), nameof(HasTick), nameof(CheckBrush), nameof(RingVisibleCheck), nameof(HasRing)); } } }
+    public bool Hover { get => _hover; set { if (_hover != value) { _hover = value; Raise(nameof(HasTick), nameof(HasName), nameof(HasScrim), nameof(Scrubs)); } } }
+    public bool Focused { get => _focused; set { if (_focused != value) { _focused = value; Raise(nameof(HasRing), nameof(HasName), nameof(HasScrim)); } } }
+    public bool AlwaysName { get => _always; set { if (_always != value) { _always = value; Raise(nameof(HasName), nameof(HasScrim)); } } }
+    public bool AnyChecked { get => _anyChecked; set { if (_anyChecked != value) { _anyChecked = value; Raise(nameof(HasTick)); } } }
 
-    public Visibility CheckVisible => _checked || _anyChecked || (_hover && Item.Kind != "audio") ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility NameVisible => Item.Kind != "audio" && (_hover || _focused || _always) ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility RingVisible => _focused || _checked ? Visibility.Visible : Visibility.Collapsed;
+    public bool HasTick => _checked || _anyChecked || (_hover && Item.Kind != "audio");
+    public bool HasName => Item.Kind != "audio" && (_hover || _focused || _always);
+    public bool HasRing => _focused || _checked;
+    /// <summary>Moving over a video shows its moments.</summary>
+    public bool Scrubs => _hover && Item is { Kind: "video", Duration: > 0, Seq: null };
     public Visibility RingVisibleCheck => _checked ? Visibility.Visible : Visibility.Collapsed;
     private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush Accent = new(Windows.UI.Color.FromArgb(255, 217, 119, 87));
+    private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush Dark = new(Windows.UI.Color.FromArgb(0x99, 0, 0, 0));
     private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush Clear = new(Windows.UI.Color.FromArgb(0, 0, 0, 0));
     public Microsoft.UI.Xaml.Media.Brush CheckBrush => _checked ? Accent : Clear;
 
     /// <summary>Where the engine keeps previews, when that folder is known (set at start-up).</summary>
-    public static string? DiskThumbs { get; set; }
-    /// <summary>Pixels to decode per tile: roughly the tile's width on this screen.</summary>
-    public static int DecodeWidth { get; set; } = 420;
+    private static string? _diskThumbs;
+    public static string? DiskThumbs
+    {
+        get => _diskThumbs;
+        set
+        {
+            if (_diskThumbs == value) return;
+            _diskThumbs = value;
+            DropCache();
+            TinyPictures.Warm();
+        }
+    }
+    /// <summary>How many pixels of this screen make one unit of the layout.</summary>
+    public static double Scale { get; set; } = 1;
+
+    // A picture is decoded as large as its tile and no larger: at the usual tile size that is a quarter of the preview, so four
+    // times as many stay in memory, and scrolling back finds them there instead of reading them again.
+    private static readonly int[] Widths = [96, 144, 192, 240, 320, 400];
+    private const int Whole = 480;
+    private int _need = Whole, _have;
+    /// <summary>How wide the tile will be, 0 while that isn't known.</summary>
+    internal double Wide { get; private set; }
+
+    /// <summary>The tile will be this large. Called by the layout before the tile is made, and again when the size changes.</summary>
+    internal void Fit(double width, double height)
+    {
+        Wide = width;
+        var pixels = Math.Max(width, height * Aspect) * Scale;
+        var need = Whole;
+        foreach (var w in Widths) if (w >= pixels) { need = w; break; }
+        if (need == _need) return;
+        _need = need;
+        if (_have > 0 && need > _have) _ = SharperAsync();
+    }
+
+    /// <summary>The tile grew: the larger picture is made ready first and then takes the place of the small one, so nothing blinks.</summary>
+    private async Task SharperAsync()
+    {
+        var need = _need;
+        await Task.Delay(160);                            // still being resized, perhaps
+        if (need != _need || _have >= need || PreviewUri(Item, api ?? AppRuntime.Current.Api) is not { IsFile: true } uri) return;
+        try
+        {
+            using var file = System.IO.File.OpenRead(uri.LocalPath);
+            var image = new BitmapImage { DecodePixelWidth = Pixels(need) };
+            await image.SetSourceAsync(file.AsRandomAccessStream());
+            if (need != _need) return;
+            Keep(image, need);
+            Raise(nameof(Thumb));
+        }
+        catch (Exception ex) { App.Log("sharper", ex, null); }
+    }
+
+    /// <summary>0 = as large as the preview is: asking for more than it has would only blow it up.</summary>
+    private int Pixels(int need) => need >= (Item.ThumbWidth is > 0 and var w ? w : Whole) ? 0 : need;
+
+    private string? _key;
+    private string Key => _key ??= $"{Item.Path}|{Item.Mtime}|{Item.Size}|{Item.ThumbFile}";
+
+    private void Keep(BitmapImage image, int width)
+    {
+        var real = Item.ThumbWidth is > 0 and var w ? Math.Min(width, w) : width;
+        var cost = (long)(4 * real * real / Math.Max(0.1, Aspect));
+        var budget = Math.Clamp(AppRuntime.Current.Settings.ThumbnailMB, 32, 512) * 1024L * 1024;
+        var key = Key;
+        if (Cache.Remove(key, out var old)) { _bytes -= old.Cost; Recency.Remove(old.Node); }
+        Cache[key] = (image, width, cost, Recency.AddFirst(key));
+        _bytes += cost;
+        while (_bytes > budget && Recency.Last is { } last)
+        {
+            _bytes -= Cache[last.Value].Cost;
+            Cache.Remove(last.Value);
+            Recency.RemoveLast();
+        }
+    }
+
+    /// <summary>Where a file's preview is. They sit on this PC already, so it is read directly instead of through the engine.</summary>
+    internal static Uri? PreviewUri(FileItem item, ApiClient? api) => PreviewUri(item.Id, item.ThumbFile, api);
+
+    internal static Uri? PreviewUri(int id, string? file, ApiClient? api) =>
+        file is { Length: > 0 } f && DiskThumbs is { } dir && PreviewOnDisk(dir, f)
+            ? new Uri(System.IO.Path.Combine(dir, f)) : api?.ThumbUri(id);
+
+    // The Image control displays the bitmap as soon as it is ready. Never retain a
+    // per-tile "loaded" flag across eviction, recycling or a decoder failure.
+    public double ThumbOpacity => Item.Has(TagInfo.Rejected) ? 0.35 : 1;
+    internal bool PictureReady => Cache.TryGetValue(Key, out var hit) && hit.Image.PixelWidth > 0;
 
     public BitmapImage? Thumb
     {
         get
         {
             if (IsWord || !Item.HasThumb) return null;
-            var width = Math.Clamp(DecodeWidth, 100, 480);
-            var key = $"{Item.Path}|{Item.Mtime}|{Item.Size}|{width}";
-            if (Cache.TryGetValue(key, out var hit))
+            if (Cache.TryGetValue(Key, out var hit))
             {
                 Recency.Remove(hit.Node);
                 Recency.AddFirst(hit.Node);
+                _have = hit.Width;
+                if (_have < _need) _ = SharperAsync();
                 return hit.Image;
             }
-            // The previews sit on this PC already: read the file directly instead of going through the engine.
-            Uri? uri = Item.ThumbFile is { Length: > 0 } f && DiskThumbs is { } dir && PreviewOnDisk(dir, f)
-                ? new Uri(System.IO.Path.Combine(dir, f)) : api?.ThumbUri(Item.Id);
+            var uri = PreviewUri(Item, api ?? AppRuntime.Current.Api);
             if (uri is null) return null;   // launch snapshot and no preview file on disk: the dominant colour stands in
-            var image = new BitmapImage { DecodePixelWidth = width, UriSource = uri };
-            var cost = (long)(4 * width * width / Math.Max(0.1, Aspect));
-            var budget = Math.Clamp(AppRuntime.Current.Settings.ThumbnailMB, 32, 512) * 1024L * 1024;
-            Cache[key] = (image, cost, Recency.AddFirst(key));
-            _bytes += cost;
-            while (_bytes > budget && Recency.Last is { } last)
+            ClickBench.Decodes++;
+            var image = new BitmapImage { DecodePixelWidth = Pixels(_need), UriSource = uri };
+            Keep(image, _have = _need);
+            var key = Key;
+            image.ImageFailed += (sender, _) =>
             {
-                _bytes -= Cache[last.Value].Cost;
-                Cache.Remove(last.Value);
-                Recency.RemoveLast();
-            }
+                if (Cache.TryGetValue(key, out var bad) && ReferenceEquals(sender, bad.Image))
+                {
+                    Cache.Remove(key);
+                    Recency.Remove(bad.Node);
+                    _bytes -= bad.Cost;
+                }
+            };
             return image;
         }
     }

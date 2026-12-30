@@ -30,23 +30,57 @@ public sealed partial class SettingsPage : Page
         Loaded += async (_, _) => await FillAsync();
         CacheBudget.SelectedIndex = St.ThumbnailMB switch { 64 => 0, 256 => 2, 512 => 3, _ => 1 };
         GlassSlider.Value = St.Transparency * 100;
+        SuggestionSwitch.IsOn = St.SearchSuggestions;
         HoverSwitch.IsOn = St.GlassHover;
         IconMotionSwitch.IsOn = St.IconMotion;
+        GuidesSwitch.IsOn = St.PointerGuides;
         GlassSwitch.IsOn = St.Glass; GlassSlider.IsEnabled = St.Glass;
+        DriveOpen.IsEnabled = KeepSwitch.IsEnabled = DriveCatalogue.Drive == null;
+        Economy.IsOn = St.BatterySaver;
+        VoiceLanguage.SelectedIndex = Math.Max(0, Array.IndexOf(VoiceCodes, St.TinyLanguage));
         VoiceEngineBox.SelectedIndex = St.VoiceEngine == "windows" ? 1 : 0; ShowVoiceNote();
-        MinSideBox.SelectedIndex = Math.Max(0, new[] { 0, 256, 300, 512, 720, 1080 }.ToList().IndexOf(St.MinSide));
-        MinSideModeBox.SelectedIndex = St.MinSideMode == "long" ? 1 : 0;
         BuildOrder();
-        _ = BuildStorageAsync();
+        SecStorage.SizeChanged += (_, _) => CheckStorageVisibility();
+        RecentSwitch.IsEnabled = false;
+        _ = GalleryRules.FillAsync(r =>
+        {
+            RecentSwitch.IsOn = DriveCatalogue.Drive == null && r.WindowsRecent;
+            RecentSwitch.IsEnabled = DriveCatalogue.Drive == null;
+        });
+        _ = ShowTagFilesAsync();
         ShowHotkey(); KeepSwitch.IsOn = St.KeepRunning;
         SimilarChoice.SelectedIndex = St.SimilarFiles == "side" ? 1 : 0;
         SizeSlider.Value = St.TileSize;
         GapSlider.Value = St.TileGap;
         NamesSwitch.IsOn = St.ShowNames;
         VolumeSlider.Value = St.Volume * 100;
-        BuildAll(); BuildPrivacy(); BuildSections();
+        BuildAll(); BuildSections();
+        // Let the visible controls paint before WinUI measures offscreen templates.
+        foreach (var card in _laterCards = [SecSidebar, SecViewer, SecSearch, SecEngine, SecUpdates, SecFolders, SecPrivacy, SecAbout, SecStorage])
+            card.Visibility = Visibility.Collapsed;
+        Loaded += (_, _) => RevealCards();
         _ready = true;
         Labels(); GlassValue.Text = $"{GlassSlider.Value:0} %";
+    }
+
+    private readonly Border[] _laterCards;
+    private int _revealed;
+
+    private void RevealCards(bool all = false)
+    {
+        if (_revealed >= _laterCards.Length) return;
+        var end = all ? _laterCards.Length : Math.Min(_laterCards.Length, _revealed + 2);
+        while (_revealed < end)
+        {
+            var card = _laterCards[_revealed++];
+            if (card == SecPrivacy) BuildPrivacy();
+            card.Visibility = Visibility.Visible;
+        }
+        if (_revealed < _laterCards.Length)
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (IsLoaded) RevealCards();
+            });
     }
 
     private void Cache_Changed(object sender, SelectionChangedEventArgs e)
@@ -57,6 +91,14 @@ public sealed partial class SettingsPage : Page
         Save();
     }
 
+    private void Guides_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        St.PointerGuides = GuidesSwitch.IsOn;
+        if (!St.PointerGuides) App.Window?.HideGuides();
+        Save();
+    }
+
     private void Similar_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (!_ready) return;
@@ -64,21 +106,12 @@ public sealed partial class SettingsPage : Page
         Save();
     }
 
-    private async void MinSide_Changed(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_ready || MinSideBox.SelectedItem is not ComboBoxItem n || MinSideModeBox.SelectedItem is not ComboBoxItem m) return;
-        St.MinSide = int.Parse((string)n.Tag); St.MinSideMode = (string)m.Tag;
-        Save();
-        if (AppRuntime.Current.Api is { } api) await api.SetMinSideAsync(St.MinSide, St.MinSideMode);
-        LibraryPage.Current?.RefreshAfterPrefs();
-    }
-
-    private async void Speed_Changed(object sender, SelectionChangedEventArgs e)
+    private void Speed_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (!_ready || SpeedChoice.SelectedItem is not RadioButton r) return;
         St.IndexSpeed = (string)r.Tag;
         Save();
-        if (AppRuntime.Current.Api is { } api) await api.SetIndexSpeedAsync(St.IndexSpeed);
+        App.Window?.AdjustPower();
     }
 
     // ---- the order of the Library's sidebar sections: drag a row to move it ----
@@ -157,6 +190,8 @@ public sealed partial class SettingsPage : Page
 
     private async void Notices_Click(object s, RoutedEventArgs e) => await ShowLegalAsync("Third-party notices", Legal.NoticesFile);
 
+    private async void Tour_Click(object s, RoutedEventArgs e) { if (App.Window is { } w) await w.ShowTourAsync(); }
+
     private void Source_Click(object s, RoutedEventArgs e) => Legal.OpenSource();
 
     /// <summary>Shows a shipped text file in a scrolling dialog, so the licence can be read without leaving the app.</summary>
@@ -188,10 +223,24 @@ public sealed partial class SettingsPage : Page
         Highlight(SecAppearance);
     }
 
+    protected override void OnNavigatedTo(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
+    {
+        base.OnNavigatedTo(e);
+        if (e.Parameter is not string wanted || _sections.FirstOrDefault(s => s.Name == wanted).Card is not { } card) return;
+        // The cards above it fill themselves first, and grow while they do.
+        Loaded += async (_, _) => { await Task.Delay(250); if (IsLoaded) JumpTo(card); };
+    }
+
     /// <summary>Scrolls a section's card to the top of the panel and marks its chip.</summary>
     private void JumpTo(FrameworkElement card)
     {
+        if (_revealed < _laterCards.Length)
+        {
+            RevealCards(all: true);
+            Scroller.UpdateLayout();
+        }
         var y = card.TransformToVisual((UIElement)Scroller.Content).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+        if (card == SecStorage) StartStorage();
         _jumping = true;
         Scroller.ChangeView(null, Math.Max(0, y - 4), null, !Anim.On);
         Highlight(card);
@@ -201,14 +250,15 @@ public sealed partial class SettingsPage : Page
 
     private void Scroller_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
     {
+        CheckStorageVisibility();
         if (e.IsIntermediate && _jumping) return;
         _jumping = false;
         if (_sections.Count == 0) return;
         var off = Scroller.VerticalOffset;
         FrameworkElement cur = _sections[0].Card;
         foreach (var s in _sections)
-            if (s.Card.TransformToVisual((UIElement)Scroller.Content).TransformPoint(new Windows.Foundation.Point(0, 0)).Y <= off + 40) cur = s.Card;
-        if (Scroller.ScrollableHeight - off < 4) cur = _sections[^1].Card;
+            if (s.Card.Visibility == Visibility.Visible && s.Card.TransformToVisual((UIElement)Scroller.Content).TransformPoint(new Windows.Foundation.Point(0, 0)).Y <= off + 40) cur = s.Card;
+        if (_revealed == _laterCards.Length && Scroller.ScrollableHeight - off < 4) cur = _sections[^1].Card;
         Highlight(cur);
     }
 
@@ -254,7 +304,51 @@ public sealed partial class SettingsPage : Page
         else { HotkeyNote.Text = $"{combo.Replace("+", " + ")} is already used by another app. Pick a different one."; HotkeyNote.Visibility = Visibility.Visible; }
         ShowHotkey();
     }
+    private void Suggestions_Toggled(object sender, RoutedEventArgs e) { if (!_ready) return; St.SearchSuggestions = SuggestionSwitch.IsOn; Save(); }
     private void Keep_Toggled(object sender, RoutedEventArgs e) { if (!_ready) return; St.KeepRunning = KeepSwitch.IsOn; Save(); }
+
+    private async void Drive_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FolderPicker();
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.Window));
+            if (await picker.PickSingleFolderAsync() is { } f)
+                DriveCatalogue.Launch(System.IO.Path.GetPathRoot(f.Path)!.TrimEnd('\\'));
+        }
+        catch (Exception ex) { BackupResult.Text = ex.Message; }
+    }
+
+    private async void Backup_Click(object sender, RoutedEventArgs e)
+    {
+        if (AppRuntime.Current.Api is not { } api) return;
+        ((Button)sender).IsEnabled = false;
+        BackupResult.Text = "Creating and checking the database snapshot...";
+        try { await api.BackupAsync(); BackupResult.Text = "Verified snapshot saved in data/backups."; }
+        catch { BackupResult.Text = "Snapshot failed. Check available disk space and permissions."; }
+        finally { ((Button)sender).IsEnabled = true; }
+    }
+
+    private async void Diagnostics_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileSavePicker { SuggestedFileName = "FileMind-diagnostics" };
+            picker.FileTypeChoices.Add("JSON", new List<string> { ".json" });
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.Window));
+            if (await picker.PickSaveFileAsync() is not { } file) return;
+            using var process = Process.GetCurrentProcess();
+            var report = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                app = Updater.CurrentVersion.ToString(), windowsBuild = Environment.OSVersion.Version.Build,
+                scalePercent = Math.Round(XamlRoot.RasterizationScale * 100),
+                uiWorkingSetMiB = process.WorkingSet64 >> 20, uiManagedMiB = GC.GetTotalMemory(false) >> 20
+            });
+            await Windows.Storage.FileIO.WriteTextAsync(file, report);
+        }
+        catch { await new ContentDialog { XamlRoot = XamlRoot, Title = "Diagnostics could not be saved", CloseButtonText = "OK" }.ShowAsync(); }
+    }
 
     private void Save() { try { St.Save(AppRuntime.Current.Paths); } catch (Exception ex) { FileMind.Core.Diag.Log("Settings.save", ex); } }
 
@@ -363,7 +457,7 @@ public sealed partial class SettingsPage : Page
             var selected = string.Equals(hex, St.Accent, StringComparison.OrdinalIgnoreCase);
             var b = new Button { Width = 28, Height = 28, Padding = new Thickness(0), CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(c),
                 BorderBrush = new SolidColorBrush(selected ? (ThemeEngine.Find(St.Theme).Dark ? Colors.White : Windows.UI.Color.FromArgb(255, 24, 24, 28)) : Colors.Transparent), BorderThickness = new Thickness(2.5) };
-            ToolTipService.SetToolTip(b, hex == "system" ? "Windows accent colour" : hex);
+            Ui.Tip(b, hex == "system" ? "Windows accent colour" : "Accent colour " + hex);
             b.Click += (_, _) => { St.Accent = hex; Save(); App.Window?.ApplyGlass(); BuildThemes(); BuildAccents(); };
             AccentRow.Children.Add(b);
         }
@@ -393,14 +487,78 @@ public sealed partial class SettingsPage : Page
         Save();
     }
 
-    private void ShowVoiceNote() => VoiceEngineNote.Text = St.VoiceEngine == "windows"
-        ? "Windows reads your voice, with no download. Windows may send the audio to Microsoft (needs Online speech recognition on)."
-        : "Whisper reads your voice on this PC, so nothing is uploaded. One-time download of about 145 MB.";
+    private async Task ShowTagFilesAsync()
+    {
+        try { if (AppRuntime.Current.Api is { } api) NoteTagFiles(await api.GetTagsInFilesAsync()); }
+        catch (Exception ex) { App.Log("settings-tags", ex, ex.Message); }
+        TagFilesSwitch.Tag = true;                            // from here on a change is the person's
+    }
+
+    private void NoteTagFiles(TagsInFiles now)
+    {
+        if (TagFilesSwitch.IsOn != now.On) TagFilesSwitch.IsOn = now.On;
+        static string Files(int n) => n == 1 ? "1 file" : $"{n:N0} files";
+        TagFilesNote.Text = string.Join(" ", new[]
+        {
+            now.Written > 0 ? $"{Files(now.Written)} carry their tags{(now.On ? "" : "; they stay in there")}." : "",
+            now.Waiting > 0 ? $"{now.Waiting:N0} to go." : "",
+            now.Skipped > 0 ? $"{Files(now.Skipped)} left alone, because a change would break something in them (a signature, for example)." : "",
+        }.Where(t => t.Length > 0));
+        TagFilesNote.Visibility = TagFilesNote.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void TagFiles_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (TagFilesSwitch.Tag is null || AppRuntime.Current.Api is not { } api) return;
+        try
+        {
+            var on = TagFilesSwitch.IsOn;
+            var now = await api.SetTagsInFilesAsync(on);
+            NoteTagFiles(now);
+            for (var i = 0; i < 600 && on && now.Waiting > 0 && IsLoaded && TagFilesSwitch.IsOn; i++)      // the count goes down while you watch
+            {
+                await Task.Delay(1000);
+                NoteTagFiles(now = await api.GetTagsInFilesAsync());
+            }
+        }
+        catch (Exception ex) { App.Log("settings-tags", ex, ex.Message); }
+    }
+
+    private async void Recent_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_ready || !RecentSwitch.IsEnabled || AppRuntime.Current.Api is not { } api) return;
+        try { await api.UseWindowsRecentAsync(RecentSwitch.IsOn); } catch (Exception ex) { App.Log("settings-recent", ex, ex.Message); }
+    }
+
+    private static readonly string[] VoiceCodes = ["en", "bn", "es", "it", "pt"];
+
+    private void Language_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready || VoiceLanguage.SelectedIndex < 0) return;
+        St.TinyLanguage = VoiceCodes[VoiceLanguage.SelectedIndex];
+        Save();
+    }
+
+    private void Economy_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        St.BatterySaver = Economy.IsOn;
+        Save();
+        App.Window?.AdjustPower();
+    }
+
+    private void ShowVoiceNote()
+    {
+        VoiceLanguage.Visibility = Visibility.Visible;
+        VoiceEngineNote.Text = St.VoiceEngine == "windows"
+            ? "Windows may send voice searches to Microsoft. Audio transcription still uses local TinyASR."
+            : "TinyASR runs locally. Choose the spoken language below.";
+    }
 
     private void VoiceEngine_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (!_ready) return;
-        St.VoiceEngine = VoiceEngineBox.SelectedIndex == 1 ? "windows" : "whisper"; Save(); ShowVoiceNote();
+        St.VoiceEngine = VoiceEngineBox.SelectedIndex == 1 ? "windows" : "tinyasr"; Save(); ShowVoiceNote();
     }
 
     private void Glass_Changed(object sender, RangeBaseValueChangedEventArgs e)
@@ -420,6 +578,7 @@ public sealed partial class SettingsPage : Page
         foreach (var (key, label) in Layouts)
         {
             var chip = new ToggleButton { Style = Ui.Style("GlassChip"), Content = label, IsChecked = key == St.Layout, Padding = new Thickness(13, 6, 13, 6), CornerRadius = new CornerRadius(6) };
+            Ui.Name(chip);
             chip.Click += (_, _) => { St.Layout = key; Save(); LibraryPage.Current?.ApplyLook(); BuildLayouts(); };
             LayoutRow.Children.Add(chip);
         }
@@ -449,6 +608,12 @@ public sealed partial class SettingsPage : Page
     {
         if (!_ready || OcrChoice.SelectedItem is not RadioButton r) return;
         St.OcrMode = (string)r.Tag; Save();
+    }
+
+    private void Stacks_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        St.StackTakes = FileQuery.Stacks = StacksSwitch.IsOn; Save(); LibraryPage.Current?.ListAgain();
     }
 
     private void MediaOnly_Toggled(object sender, RoutedEventArgs e)
@@ -529,7 +694,7 @@ public sealed partial class SettingsPage : Page
     private async Task FillAsync()
     {
         var rt = AppRuntime.Current;
-        var gpu = rt.Gpu;
+        var gpu = await Task.Run(() => rt.Gpu);
         string? device = null;
         try { device = (await rt.Api!.GetModelAsync()).Device; } catch (Exception) { }
 
@@ -564,6 +729,7 @@ public sealed partial class SettingsPage : Page
         NoticesBtn.IsEnabled = Legal.Read(Legal.NoticesFile) is not null;
         UpdatesSwitch.IsOn = rt.Settings.CheckUpdates;
         MediaOnlySwitch.IsOn = rt.Settings.OnlyPicturesVideos;
+        StacksSwitch.IsOn = rt.Settings.StackTakes;
         OcrChoice.SelectedIndex = rt.Settings.OcrMode switch { "all" => 1, "off" => 2, _ => 0 };
         UpdateCheckBtn.IsEnabled = Updater.Available && Updater.Mode != InstallMode.Store;
         UpdatesSwitch.IsEnabled = UpdateCheckBtn.IsEnabled;
@@ -582,12 +748,35 @@ public sealed partial class SettingsPage : Page
     }
 
     // ---- Storage: what is kept on disk, how big, and what can be cleared ----
+    private bool _storageStarted;
+
+    private void CheckStorageVisibility()
+    {
+        if (_storageStarted || !IsLoaded || SecStorage.ActualHeight == 0 || SecStorage.Visibility != Visibility.Visible) return;
+        var top = SecStorage.TransformToVisual(Scroller).TransformPoint(new Windows.Foundation.Point()).Y;
+        if (top < Scroller.ActualHeight + 240 && top >= -SecStorage.ActualHeight) StartStorage();
+    }
+
+    private async void StartStorage()
+    {
+        if (_storageStarted) return;
+        _storageStarted = true;
+        try { await BuildStorageAsync(); }
+        catch (Exception ex)
+        {
+            _storageStarted = false;
+            StorageTotal.Text = "Storage is unavailable. Check the drive and its permissions.";
+            App.Log("storage", null, ex.GetType().Name);
+        }
+    }
+
     private async Task BuildStorageAsync()
     {
         var rt = AppRuntime.Current;
         var (data, models, runtime, logs) = rt.StorageFolders();
         var entries = StorageInfo.Describe(data, models, runtime, logs, rt.Paths.SettingsFile, AppContext.BaseDirectory.TrimEnd(System.IO.Path.DirectorySeparatorChar));
         await Task.Run(() => StorageInfo.Measure(entries, data, rt.Paths.SettingsFile));
+        if (!IsLoaded) return;
         StorageList.Children.Clear();
         StorageTotal.Text = $"In total about {StorageInfo.Format(entries.Sum(e => e.Bytes))}.";
         foreach (var e in entries.Where(e => e.Bytes > 0 || e.Clearable))

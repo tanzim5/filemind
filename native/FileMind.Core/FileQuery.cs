@@ -10,10 +10,13 @@ public sealed class FileQuery
 
     /// <summary>Set by the app from its settings: the plain All page leaves out text, PDFs and sounds.</summary>
     public static bool DefaultMediaOnly { get; set; } = true;
+    /// <summary>Lists and searches show takes of one picture as one (a setting).</summary>
+    public static bool Stacks { get; set; } = true;
+    private bool Stacked => Stacks && Tag != TagInfo.Rejected;       // what is about to go is looked at one by one
 
     /// <summary>True on the plain All page (no type, folder, tag, space or other scope), where only pictures and videos are shown.</summary>
     public bool MediaOnlyActive => DefaultMediaOnly && Kind == "all" && Root is null && DirectoryPath is null && Project is null && !Unassigned && Color is null
-        && Near is null && Source is null && Discover is null && Pattern is null && Tag is null && Label is null;
+        && Near is null && Source is null && Discover is null && Extension is null && Pattern is null && Tag is null && Label is null;
     public string? DirectoryPath { get; set; }
     public int? Root { get; set; }
     public int? Project { get; set; }
@@ -22,6 +25,7 @@ public sealed class FileQuery
     public string? Near { get; set; }
     public string? Source { get; set; }
     public string? Discover { get; set; }
+    public string? Extension { get; set; }
     public string? Pattern { get; set; }
     public string? Tag { get; set; }
     /// <summary>Colour labels to show, comma separated ("red,blue").</summary>
@@ -46,6 +50,20 @@ public sealed class FileQuery
     public Dictionary<string, object>? Soft { get; set; }
     /// <summary>What the soft hints are called on screen ("Around March").</summary>
     public List<string> SoftChips { get; set; } = [];
+
+    /// <summary>Things the engine read in a question that the person took back ("color|the red car from last week"). Always replaced, never edited in place.</summary>
+    public IReadOnlyList<string> TakenBack { get; private set; } = [];
+
+    /// <summary>Forgets one clue of a question and keeps the rest of it.</summary>
+    public void TakeBack(UnderstoodChip clue, string question) => TakenBack = [.. TakenBack, $"{clue.Key}|{question}"];
+
+    /// <summary>Drops what was taken back from questions that are no longer asked.</summary>
+    public void KeepTakenBack(IEnumerable<string> questions)
+    {
+        if (TakenBack.Count == 0) return;
+        var asked = questions.ToHashSet();
+        TakenBack = TakenBack.Where(t => asked.Contains(t[(t.IndexOf('|') + 1)..])).ToList();
+    }
 
     public FileQuery Clone() => (FileQuery)MemberwiseClone();
 
@@ -110,6 +128,11 @@ public sealed class FileQuery
 
     public void ClearSoft() { Soft = null; SoftChips = []; }
 
+    public string? InvalidRange => After >= Before ? "Choose an end date on or after the start date."
+        : MinSize > MaxSize ? "Maximum size must be at least the minimum size."
+        : MinDuration > MaxDuration ? "Maximum duration must be at least the minimum duration."
+        : null;
+
     public bool HasDetailFilters => DetailFilters().Count > 0;
 
     /// <summary>The detail filters under the engine's own names; shared by browsing and searching.</summary>
@@ -132,7 +155,7 @@ public sealed class FileQuery
 
     /// <summary>True when something other than the plain sort narrows the library.</summary>
     public bool IsNarrowed => Kind != "all" || Root is not null || DirectoryPath is not null || Project is not null || Unassigned
-        || Color is not null || Near is not null || Source is not null || Discover is not null || Pattern is not null || Tag is not null || Label is not null || HasDetailFilters;
+        || Color is not null || Near is not null || Source is not null || Discover is not null || Extension is not null || Pattern is not null || Tag is not null || Label is not null || HasDetailFilters;
 
     /// <summary>Every word has to appear somewhere in the file's path. Used by quick search for an answer
     /// that needs no model, so results are on screen while the meaning search is still running.</summary>
@@ -149,8 +172,10 @@ public sealed class FileQuery
         }
         if (Kind != "all") Add("kind", Kind);
         if (MediaOnlyActive) Add("media", "true");
+        if (Stacked) Add("stacks", "true");
         Add("directory", DirectoryPath); Add("root", Root); Add("project", Project);
         if (Unassigned) Add("unassigned", "true");
+        Add("extension", Extension);
         Add("color", Color); Add("near", Near); Add("source", Source); Add("discover", Discover); Add("pattern", Pattern); Add("tag", Tag); Add("label", Label);
         Add("name", NameContains);
         foreach (var (k, v) in DetailFilters()) Add(k, v);
@@ -164,17 +189,21 @@ public sealed class FileQuery
         foreach (var (k, v) in Clock()) body[k] = v;
         if (Kind != "all") body["kinds"] = new[] { Kind };
         body["contextual"] = true;
+        if (Stacked) body["stacks"] = true;
+        if (Extension is not null) body["extension"] = Extension;
         if (Pattern is not null) body["pattern"] = Pattern;
         if (DirectoryPath is not null) body["directory"] = DirectoryPath;
         if (Root is not null) body["root"] = Root;
         if (Project is not null) body["project"] = Project;
         if (Color is not null) body["color"] = Color;
         if (Source is not null) body["source"] = Source;
+        if (Discover is not null) body["discover"] = Discover;
         if (Tag is not null) body["tag"] = Tag;
         if (Label is not null) body["label"] = Label;
         var f = DetailFilters();
         if (f.Count > 0) body["filters"] = f;
         if (Soft is { Count: > 0 }) body["soft"] = Soft;
+        if (TakenBack.Count > 0) body["ignore"] = TakenBack;
         return body;
     }
 }

@@ -76,9 +76,34 @@ public sealed partial class LibraryPage
                 }
                 App.Log("selection-bar", null, $"{_sel.Count} selected, targets {string.Join(", ", hits)}");
             }
-            if (page == "sources-open") { _expandedSources = true; BuildSourceChips(); FitSidebar(true); }
+            if (page == "sources-open") { _expandedSources = true; BuildSourceChips(); }
             if (page == "name-groups") NameGroups_Click(this, new RoutedEventArgs());
             if (page == "documents") await GoAsync(() => _q.Kind = "doc");
+            if (page == "sounds") await GoAsync(() => _q.Kind = "audio");
+            if (page == "leave-out")
+            {
+                // The menu of a tile, then the folder of that tile out and back, then a search and Library clicked again.
+                var deep = _tiles.First(t => FolderOrder.Around(Path.GetDirectoryName(t.Item.Path) ?? "", LeaveOut.Roots).Count > 1);
+                if (TileRepeater.TryGetElement(_tiles.IndexOf(deep)) is FrameworkElement on) ShowTileMenu(deep, on, new(20, 20));
+                await Task.Delay(1500);
+                var folders = LeaveOut.Item(Path.GetDirectoryName(deep.Item.Path)!) as MenuFlyoutSubItem;
+                App.Log("leave-out", null, $"menus open {VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Count}, \"{folders?.Text}\" offers {folders?.Items.Count} folders");
+                foreach (var open in VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot)) open.IsOpen = false;
+                await LeaveOut.DoAsync(FolderOrder.Around(Path.GetDirectoryName(deep.Item.Path)!, LeaveOut.Roots)[0]);
+                await Task.Delay(1500);
+                App.Log("leave-out", null, $"out: {_total} files, still there {_tiles.Contains(deep)}, notice {App.Window!.OfferOpen}");
+                App.Window!.DevAccept();
+                await Task.Delay(1200);
+                App.Log("leave-out", null, $"back: {_total} files, notice {App.Window!.OfferOpen}");
+                await DevSayAsync(["red car"]);
+                await Task.Delay(1500);
+                SetChecked(_tiles[0], true); AfterSelectionChange(); ScrollTo(900);
+                App.Log("home", null, $"searched: box '{SearchBox.Text}', {_tags.Count} words, {_sel.Count} ticked, {_tiles.Count} tiles");
+                await Task.Delay(300);
+                App.Window!.ShowPage("library");
+                await Task.Delay(1200);
+                App.Log("home", null, $"home: box '{SearchBox.Text}', {_tags.Count} words, {_sel.Count} ticked, {_total} files, at {TileScroll.VerticalOffset}");
+            }
             if (page == "history") await HistoryAsync();
             if (page == "workspace") Workspace_Click(ToolsBtn, new RoutedEventArgs());
             if (page == "compare") await CompareAsync(_tiles.Where(t => t.Item.Kind == "image").Take(2).Select(t => t.Item).ToList());
@@ -101,7 +126,7 @@ public sealed partial class LibraryPage
 
     private Task QuickLookAsync()
     {
-        var target = _hovered ?? _focused ?? _tiles.FirstOrDefault(t => t.Checked);
+        var target = KeyTile ?? _hovered ?? _focused ?? _tiles.FirstOrDefault(t => t.Checked);
         if (target is not null && IsLoaded)
             App.Window?.OpenViewer(new ViewerRequest(target.Item, _tiles.Select(t => t.Item).ToList(), Quick: true));
         return Task.CompletedTask;
@@ -144,7 +169,7 @@ public sealed partial class LibraryPage
 
     private void Workspace_Click(object sender, RoutedEventArgs e)
     {
-        var menu = new MenuFlyout();
+        var menu = new MenuFlyout().Inside();
         void Command(string title, Func<Task> action)
         {
             var item = new MenuFlyoutItem { Text = title };
@@ -245,12 +270,12 @@ public sealed partial class LibraryPage
                 {
                     var player = new MediaPlayer { IsMuted = true, AutoPlay = false };
                     players.Add(player);
-                    var video = new MediaPlayerElement { AreTransportControlsEnabled = false, PosterSource = new BitmapImage(Api.ThumbUri(f.Id)) };
+                    var video = new MediaPlayerElement { AreTransportControlsEnabled = false, PosterSource = new BitmapImage(TileVm.PreviewUri(f, Api)) };
                     video.SetMediaPlayer(player);
-                    player.Source = MediaSource.CreateFromUri(Api.FileUri(f.Id));
+                    player.Source = MediaSource.CreateFromUri(LocalFiles.UriOf(f.Path) ?? Api.FileUri(f.Id));
                     visual = video;
                 }
-                else visual = new Image { Stretch = Stretch.Uniform, Source = new BitmapImage(Api.FileUri(f.Id)) };
+                else visual = new Image { Stretch = Stretch.Uniform, Source = new BitmapImage(LocalFiles.UriOf(f.Path) ?? Api.FileUri(f.Id)) };
                 var scale = new ScaleTransform();
                 transforms.Add(scale);
                 visual.RenderTransform = scale;
@@ -354,10 +379,45 @@ public sealed partial class LibraryPage
             Text = text, FontSize = 12, Foreground = Ui.Brush("GlassTextSecondaryBrush"),
             Margin = new Thickness(10, 6, 0, 3)
         });
+        var suggested = new StackPanel { Spacing = 2 };
+        async Task SuggestAsync()
+        {
+            try
+            {
+                var ideas = await Api.GetIdeasAsync(12, _cts.Token);
+                if (_historyList != panel || !Settings.SearchSuggestions) return;
+                var matches = new List<Button>();
+                foreach (var query in ideas.Where(i => i.Top.Count > 0).Select(i => i.Q)
+                    .Except(Settings.PinnedQueries.Concat(_recentQueries), StringComparer.OrdinalIgnoreCase).Take(4))
+                    matches.Add(Entry(query, async () => { CloseHistory(); await ApplySmartAsync(query); }));
+                if (matches.Count == 0) return;
+                if (suggested.Children.Any(c => c is Button b && b.FocusState != FocusState.Unfocused)) return;
+                suggested.Children.Clear();
+                foreach (var entry in matches) suggested.Children.Add(entry);
+                suggested.Children.Insert(0, new TextBlock { Text = "Suggested from your library", FontSize = 12,
+                        Foreground = Ui.Brush("GlassTextSecondaryBrush"), Margin = new Thickness(10, 6, 0, 3) });
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { App.Log("suggestions", ex, ex.Message); }
+        }
+        if (Settings.SearchSuggestions)
+        {
+            foreach (var (kind, title) in new[] { ("image", "Photos"), ("video", "Videos"), ("doc", "Documents") })
+                if (_stats.Kinds.GetValueOrDefault(kind) > 0)
+                    suggested.Children.Add(Entry(title, async () =>
+                    {
+                        CloseHistory();
+                        await GoAsync(() => _q.Kind = kind);
+                    }));
+            if (suggested.Children.Count > 0) suggested.Children.Insert(0, new TextBlock { Text = "Search in", FontSize = 12,
+                Foreground = Ui.Brush("GlassTextSecondaryBrush"), Margin = new Thickness(10, 6, 0, 3) });
+            _ = SuggestAsync();
+        }
         void Refresh()
         {
             list.Children.Clear();
-            Heading("Search history");
+            list.Children.Add(suggested);
+            if (Settings.PinnedQueries.Count + _recentQueries.Count > 0) Heading("Search history");
             var pinned = Settings.PinnedQueries;
             foreach (var text in pinned.Concat(_recentQueries).Distinct(StringComparer.OrdinalIgnoreCase))
             {
@@ -395,7 +455,7 @@ public sealed partial class LibraryPage
                     recent.Clear();
                     _recentFiles.Clear();
                     _recentQueries.Clear();
-                    Settings.FolderVisits.Clear();
+                    Settings.FolderVisits.Clear(); Settings.FolderSeen.Clear();
                     FlushHistory(null, EventArgs.Empty);
                     Refresh();
                 }));
@@ -480,7 +540,7 @@ public sealed partial class LibraryPage
             {
                 var b = RowButton(f.Name, () => { chosen = f; close(); });
                 var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-                if (f.HasThumb) row.Children.Add(new Image { Width = 64, Height = 40, Source = new BitmapImage(Api.ThumbUri(f.Id)), Stretch = Stretch.UniformToFill });
+                if (f.HasThumb) row.Children.Add(new Image { Width = 64, Height = 40, Source = new BitmapImage { DecodePixelWidth = 130, UriSource = TileVm.PreviewUri(f, Api) }, Stretch = Stretch.UniformToFill });
                 row.Children.Add(Dialogs.Text(f.Name));
                 b.Content = row;
                 rows.Children.Add(b);

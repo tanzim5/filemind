@@ -39,12 +39,16 @@ public static class FrameWatch
         _label = what;
     }
 
+    /// <summary>A line in the same log, while frames are being watched.</summary>
+    public static void Note(string what) { if (On) App.Log("fps", null, what); }
+
     private static void OnFrame(object? sender, object e)
     {
         var now = _clock.Elapsed.TotalMilliseconds;
         var delta = now - _last;
         _last = now;
         if (delta is > 0 and < 2000) _frames.Add(delta);
+        if (delta > 100) App.Log("fps", null, $"one frame of {delta:F0} ms ended {BootClock.Now} ms after the start");
         if (Environment.TickCount64 >= _reportAt) Report();
     }
 

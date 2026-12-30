@@ -30,9 +30,25 @@ public sealed class WrapPanel : Panel
         set
         {
             _items = value;
-            Children.Clear();
-            if (value is null) return;
-            foreach (var o in value) if (o is UIElement e) Children.Add(e);
+            Sync(Children, value is null ? [] : value.OfType<UIElement>().ToList());
+        }
+    }
+
+    /// <summary>Makes a panel hold exactly these, in this order. What it already holds stays where it is: taking a control out and putting
+    /// it back makes Windows draw it from the start, and it forgets that the pointer is on it.</summary>
+    public static void Sync(UIElementCollection children, IReadOnlyList<UIElement> wanted)
+    {
+        if (children.Count > 0)
+        {
+            var stay = wanted.ToHashSet();
+            for (var i = children.Count - 1; i >= 0; i--) if (!stay.Contains(children[i])) children.RemoveAt(i);
+        }
+        for (var i = 0; i < wanted.Count; i++)
+        {
+            if (i < children.Count && children[i] == wanted[i]) continue;
+            var at = children.IndexOf(wanted[i]);
+            if (at >= 0) children.Move((uint)at, (uint)i);
+            else children.Insert(i, wanted[i]);
         }
     }
 
