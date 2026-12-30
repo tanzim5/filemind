@@ -13,5 +13,4 @@ scikit-learn
 numpy
 soundfile
 librosa
-faster-whisper==1.2.1
 av==15.1.0

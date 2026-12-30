@@ -8,6 +8,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parent
 sys.path.insert(0, str(root))
+os.environ["FILEMIND_ASR"] = str(root / "TinyASR")
 os.environ["PATH"] = str(root / "bin") + os.pathsep + os.environ.get("PATH", "")
 os.environ["FILEMIND_MAC_MLX"] = "1"
 

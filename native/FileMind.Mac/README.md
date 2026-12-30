@@ -21,4 +21,4 @@ Development preview for M-series Macs on macOS 15 or newer. The Mac disk image i
 
 Use an arm64 Mac with Xcode, uv and npm. From the repository root run the Swift compiler command in .github/workflows/macos.yml, then run GITHUB_ENV=/dev/null bash packaging/macos/build.sh. The app includes a relocatable Python runtime, FFmpeg and FFprobe. Models are stored separately. The workflow tests a temporary library with generated media before uploading the DMG.
 
-The preview does not include the Windows batch editor, updater, OCR, global keyboard launcher or microphone search. The shared engine can transcribe audio. This build is intended for internal testing.
+The preview does not include the Windows batch editor, updater, OCR, global keyboard launcher or microphone search. The shared engine now uses bundled TinyASR for English audio transcripts. This build is intended for internal testing.
