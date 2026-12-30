@@ -2428,8 +2428,6 @@ transformers.models.vivit
 transformers.models.vivit.video_processing_vivit
 transformers.models.vjepa2
 transformers.models.vjepa2.video_processing_vjepa2
-transformers.models.whisper
-transformers.models.whisper.configuration_whisper
 transformers.monkey_patching
 transformers.optimization
 transformers.processing_utils

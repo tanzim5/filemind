@@ -1,4 +1,4 @@
-> Historical plan. See [0.95.0 release and update instructions](RELEASE-0.95.md) for the current Windows build.
+> Historical plan. See [the Windows 1.0 assessment](V1-READINESS.md) for current release checks.
 
 # File Mind: road to 1.0 (implementation plan)
 
@@ -13,7 +13,6 @@ Written 2026-11-28 against `feature/all-glass-0.17` (HEAD 9ca7b8f). Audience: th
 ## 1. Voice rewrite and natural-language questions (highest user pain)
 
 ### 1.1 Why it feels bad today
-- `SpeechInput.ListenWhisperAsync` (Services/SpeechInput.cs:71-114) records an m4a with `VoiceRecorder`, waits for 0.9 s of quiet measured by a second audio graph (`LevelMeter`), uploads the whole file to `/api/voice/text` (main.py:1005-1019), which shells out to ffmpeg and runs Whisper *small* once. Nothing appears while speaking except "Listening…"; the text arrives 1-3 s after you stop.
 - The result is then parsed by `SmartFilter.Parse` (FileQuery.cs:109-160): no dates, no colours, no sources, strips words like "with/of/the" blindly. The engine has a second, different parser `_interpret` (main.py:904-932). The two disagree, so spoken questions degrade into a short tag.
 - The "windows" engine (SpeechRecognizer with the WebSearch topic, SpeechInput.cs:48-69) gives live hypotheses but the dictation/web-search topic uses Microsoft's online service (requires "Online speech recognition"); offline it only supports grammars. It breaks the "nothing leaves this PC" promise.
 
@@ -22,9 +21,7 @@ Written 2026-11-28 against `feature/all-glass-0.17` (HEAD 9ca7b8f). Audience: th
 |---|---|---|---|---|
 | Windows.Media.SpeechRecognition dictation | No (online service) | Yes | Good | Reject as default; delete |
 | Windows 11 on-device speech (Voice Access / Copilot+ APIs) | Yes | Yes | Good | Not a public, dependable app API on all Win10/11 PCs. Reject |
-| faster-whisper on a rolling buffer + VAD, LocalAgreement for stable prefix, bigger model for the final pass | Yes | Yes (~0.4-0.8 s lag) | Best | **Choose** |
 
-**Decision:** stream 16 kHz PCM from the app to the engine over a WebSocket. The engine re-decodes the growing buffer with faster-whisper **base** (already used for transcripts) every ~400 ms, emits a stable prefix (words that two consecutive hypotheses agree on) plus a tentative tail, detects end of speech with the Silero VAD that faster-whisper already ships (onnxruntime is already bundled), then runs **small** once on the trimmed utterance for the final text. The final text goes through one engine-side question parser (`app/understand.py`) that both Library and Quick Search use.
 
 ### 1.3 Work items
 
@@ -66,8 +63,6 @@ Tests: new `tests/test_understand.py` with a fixed `now` (2026-11-28 12:00 local
 **V4 (P0) Streaming dictation in the engine: `app/voice_stream.py` + `WS /api/voice/stream`.**
 - WebSocket route in main.py. The HTTP middleware does **not** run for WebSocket scopes: check `token` (query parameter `t` or header `x-filemind-token`, `hmac.compare_digest`) and refuse any request carrying an `Origin` header, then `accept()`; otherwise `close(1008)`.
 - Protocol. Client -> server: binary frames = little-endian int16 mono 16 kHz PCM (any size, normally 100 ms); text frames `{"type":"start","lang":null,"now":..,"utc_offset_min":..,"day_first":..}`, `{"type":"stop"}` (finish now), `{"type":"cancel"}`. Server -> client: `{"type":"partial","stable":"...","tentative":"..."}`, `{"type":"speech","on":true|false}`, `{"type":"final","text":"...","understood":{...}}`, `{"type":"error","code":"model_missing|busy|internal","message":"..."}`.
-- Session: numpy float32 buffer, capped at 20 s. A decode task wakes every 400 ms; if ≥300 ms of new audio and no decode is running, run the **partial model** (faster-whisper base; reuse `transcribe._model` loading code, make a shared `_load(name)` helper) with `beam_size=1, without_timestamps=True, condition_on_previous_text=False, temperature=0, vad_filter=False, language=<first detected, then fixed for the session>, hotwords=<source names: Midjourney, ChatGPT, Veo, Kling, Runway, Sora, ComfyUI, 4K, 1080p>`, and the existing `initial_prompt` (transcribe.py:186). LocalAgreement-2: `stable` = longest common word prefix of the last two hypotheses (never shrinks), `tentative` = rest of the newest hypothesis. Run decoding in `asyncio.to_thread`.
-- End of speech: every 200 ms run `faster_whisper.vad.get_speech_timestamps` on the last 1.5 s (threshold 0.5). Speech seen and ≥700 ms of trailing silence -> finalise. No speech in the first 6 s -> final with empty text. Hard cap 15 s.
 - Final: VAD-trim, run **small** (`transcribe.DICTATION_*`) with `beam_size=5`; if small is not downloaded, use the base hypothesis. Then `understand()` and send `final`. One active session at a time (`busy` error otherwise).
 - Models: extend `/api/voice/model` (main.py:978-985, currently unused by the app) to report and download **both** base and small (~145 MB + ~480 MB) with progress; unload both after 5 min without a session (frees ~1 GB).
 - Delete afterwards: `/api/voice/text` (main.py:1005-1019), `/api/voice/warm` (997-1002), `transcribe.dictate`, `warm_dictation`.
@@ -160,7 +155,6 @@ Threat model: a local single-user app. Attackers: (a) web pages in the user's br
 | S1 | **High** | GET routes need no token. Any web page can embed `http://127.0.0.1:P/api/file/{id}` / `/api/thumb/{id}` (images and video render cross-origin; `naturalWidth` and load/error timing leak which ids exist and their sizes), trigger `/api/duplicates?rescan=true` (CPU DoS) and `GET /api/tags` (writes). The ephemeral port is scannable from JS. | Require the token on every route except `/api/health`: header `X-FileMind-Token` **or** query `t=` (needed for `MediaSource`/`BitmapImage` URIs; add `t` in `ApiClient.FileUri`, `MomentFrameUri`). Compare with `hmac.compare_digest`. Reject any request with an `Origin` header or `Sec-Fetch-Site` other than `none`. Thumbnails stop going over HTTP at all (C3). Tests: `tests/test_security.py` (no token -> 403 on GET/POST/WS; Origin -> 403; health open). |
 | S2 | Medium | New WebSocket bypasses the HTTP middleware. | Authenticate inside the route (V4). |
 | S3 | **High** | Release supply chain: ffmpeg is downloaded from BtbN `latest` with no checksum (release.yml:36-42); third-party actions pinned by tag only (`softprops/action-gh-release@v2`, `vedantmgoyal9/winget-releaser@v2`); `permissions: contents: write` for the whole workflow. | Pin a dated BtbN release asset URL and verify a SHA-256 stored in the repo; pin every action to a full commit SHA; set `permissions: contents: read` at the top and `contents: write` only on the `release` job. |
-| S4 | Medium | Model downloads (EmbeddingGemma via fetch.py:17-18, Whisper via transcribe.py:64,152) use mutable `resolve/main` and are not verified. A compromised repo or a wrong file is loaded as weights (safetensors is not code, but config/tokenizer files steer loading). | Pin a revision commit hash per repo (constant next to `REPO`), use `.../resolve/<sha>/`, and verify each LFS file against `siblings[].lfs.sha256` from the API response (`?blobs=true` already returns it) and each small file against its size. Store `model_revision` in meta (C1). |
 | S5 | Medium | Updater: MSI/zip integrity only, authenticity = "whoever controls the GitHub release"; the verified MSI sits in `%TEMP%\filemind-update\FileMind-x64.msi` and the PowerShell scripts in fixed `%TEMP%` names, run up to 120 s later (TOCTOU for same-user malware). | Use `Directory.CreateTempSubdirectory("filemind-update-")`, write script and MSI there; pass the expected SHA-256 to the script and re-check with `Get-FileHash` immediately before `msiexec`/rename; once signing exists (K2) verify Authenticode (`WinVerifyTrust`) and pin the publisher subject. |
 | S6 | Medium | Delete on a network/UNC path: Windows has no Recycle Bin there, so `send2trash` deletes permanently while the app says "Moved to the Recycle Bin" (LibraryPage.xaml.cs:2070-2077). | Engine `file_actions` returns which files are on non-local drives (`GetDriveTypeW` != DRIVE_FIXED/REMOVABLE or UNC); the client asks "These N files are on a network drive and will be deleted permanently" before calling. |
 | S7 | Low | Uploads read fully into memory with no limit (main.py:958, 1011, 1026); temp names are millisecond stamps; suffix comes from the client filename. | Cap: 300 MB for `/api/search/image`; stream to `tempfile.NamedTemporaryFile(dir=TMP_DIR, delete=False, suffix=<whitelisted ext>)`; keep the `finally` unlink. |
@@ -304,7 +298,6 @@ Glass only for the **control layer** (rail, top bar, floating pills, flyouts); *
 
 ### 6.1 Decision
 - **MSI (per-user WiX, already built) is the default** for GitHub and winget; the zip stays as the portable option (its updater path exists and is tested). **MSIX for the Store is post-1.0 (P2)**, produced from the same publish folder in the same CI run.
-- Data lives in `%LOCALAPPDATA%\File Mind` (AppPaths.cs:16-17) and the MSI installs to `%LOCALAPPDATA%\Programs\File Mind` (FileMind.wxs:14-16), so MSI upgrades never touch data. Multi-GB downloads live in `File Mind\runtime` (PyTorch, up to ~2.8 GB compressed) and `File Mind\models` (~1.5 GB + Whisper ~0.6 GB).
 
 **K1 (P1) MSI, winget and CI install tests.**
 - Rename the engine executable to `FileMindEngine.exe` (build_windows.py `--name`, EngineLocator.FindBundled EngineHost.cs:32, validate_build.py, smoke_test.py, release.yml). Two processes called FileMind.exe confuse Restart Manager, Task Manager, `FocusRunningInstance` (App.xaml.cs:103) and AGENTS.md's "close FileMind.exe".
@@ -346,7 +339,6 @@ Glass only for the **control layer** (rail, top bar, floating pills, flyouts); *
 
 **W8 (P2) Startup time.** `PublishReadyToRun=true` in the WinUI csproj (measure; keep if ≥15 % faster). No trimming (XAML reflection). Engine import time: lazy-import `send2trash`, `fitz`, `docx` where used.
 
-**W9 (P1) Memory.** Unload the embedding model after 15 min with no search and no indexing (`embedder.unload()`, `torch.cuda.empty_cache()`); reload on demand (first search after that takes the load time; show "Waking up…"). Whisper models unload after 5 min (V4).
 
 **W10 (P1) Logs.** Engine `filemind.log`, app `app.log`, host `engine.log`: rotate at 5 MB keeping one old file (S11).
 
@@ -386,7 +378,6 @@ Python: `test_understand.py` (≥40 cases, V1/V2), `test_voice_stream.py` (V4), 
 10. Pause: search runs by itself; understood line shown; Enter opens the first result.
 11. Start voice, press Esc: listening stops, previous text restored.
 12. Turn off microphone access in Windows privacy: clear message with a working "Open settings" button.
-13. With the Whisper models deleted: the download prompt appears, progress shows, listening starts after it.
 14. Alt+V in the Library: same live behaviour; result becomes chips + a text tag; Back undoes it.
 15. Open a photo, hold Right for 30 files: no empty stage, no jump; open a video, step to an image and back.
 16. Rename a folder on disk with 200 indexed photos, re-read it: no embedding, labels kept.

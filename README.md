@@ -35,7 +35,7 @@ The features below describe the Windows app. See the [Mac preview guide](https:/
 
 ### 🔎 Find anything
 - **Search in plain language.** Stack several searches as tags to narrow down.
-- **Search by voice.** Press the microphone and speak. A Whisper model on this PC turns your voice into text (it downloads once) and stops listening when you pause. Settings can switch to Windows speech recognition instead.
+- **Local transcription.** The Apple Silicon preview bundles TinyASR for English audio. Microphone search is Windows-only.
 - **Search with a reference.** Open any image, video or audio file and choose *Search with this file*, optionally adding words.
 - **Search from memory.** Press Enter after each clue. Dates and colours normally lift likely matches, while “only red photos” and manually chosen filters narrow the results. Remove a clue to broaden the search.
 - **Find by details.** "4K videos of motorcycles", "vertical clips under 30 seconds", "images larger than 20 MB": media details become exact filters, the rest searches by meaning.
@@ -140,7 +140,7 @@ Python and FFmpeg are bundled. Initial setup downloads the model and runtime. Lo
 ## Privacy
 
 - Everything runs on your computer. Your files, the index and every search stay there.
-- Workspace tools run locally. Model and runtime setup can require downloads. You can disable GitHub update checks in Settings. Keep Whisper selected for local voice recognition. Optional Windows speech may send audio to Microsoft. See [Privacy](PRIVACY.md).
+- Workspace tools run locally. Model and runtime setup can require downloads. You can disable GitHub update checks in Settings. Keep TinyASR selected for local voice recognition. Optional Windows speech may send audio to Microsoft. See [Privacy](PRIVACY.md).
 - Indexing only reads your folders. Staged renames and moves happen when you press commit and can be undone. Copy, Move and Delete act immediately; deleted files go to the Recycle Bin.
 - Installed builds store the index under %LOCALAPPDATA%\File Mind\data. Source checkouts use the repository’s data folder by default. Forgetting a folder removes its index entries and cached thumbnails. Originals stay on disk.
 
