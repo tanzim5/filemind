@@ -119,7 +119,7 @@ public sealed class SpeechInput : IDisposable
         // The microphone opens at the same moment as the connection. What is said before the engine answers waits here, so
         // not a syllable is lost.
         var outgoing = _outgoing = Channel.CreateUnbounded<(byte[] Data, bool IsText)>(new() { SingleReader = true });
-        outgoing.Writer.TryWrite((Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new Dictionary<string, object>(FileQuery.Clock()) { ["type"] = "start", ["keep"] = keep })), true));
+        outgoing.Writer.TryWrite((Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new Dictionary<string, object>(FileQuery.Clock()) { ["type"] = "start", ["keep"] = keep, ["pause_ms"] = AppRuntime.Current.Settings.VoicePauseMs })), true));
         mic.Level += l => Level?.Invoke(l);
         mic.Chunk += pcm => outgoing.Writer.TryWrite((pcm, false));
         try

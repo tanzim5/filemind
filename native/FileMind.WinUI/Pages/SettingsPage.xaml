@@ -164,6 +164,16 @@
             <ComboBox x:Name="VoiceLanguage" Header="TinyASR language" AutomationProperties.Name="TinyASR language" SelectionChanged="Language_Changed">
               <ComboBoxItem Content="English"/><ComboBoxItem Content="Bengali"/><ComboBoxItem Content="Spanish"/><ComboBoxItem Content="Italian"/><ComboBoxItem Content="Portuguese"/>
             </ComboBox>
+            <StackPanel x:Name="VoicePausePanel" Spacing="5">
+              <ComboBox x:Name="VoicePause" Header="Pause before searching" AutomationProperties.Name="Pause before searching" SelectionChanged="Pause_Changed" MinWidth="190">
+                <ComboBoxItem Content="0.8 seconds"/>
+                <ComboBoxItem Content="1.5 seconds (default)"/>
+                <ComboBoxItem Content="2 seconds"/>
+                <ComboBoxItem Content="3 seconds"/>
+                <ComboBoxItem Content="5 seconds"/>
+              </ComboBox>
+              <TextBlock Text="TinyASR waits this long after you stop speaking. Choose a longer pause to think between phrases." Style="{StaticResource Helper}" TextWrapping="Wrap"/>
+            </StackPanel>
             <ToggleSwitch x:Name="Economy" Header="Quiet indexing on battery" Toggled="Economy_Toggled"/>
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

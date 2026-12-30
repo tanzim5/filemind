@@ -37,6 +37,7 @@ public sealed partial class SettingsPage : Page
         GlassSwitch.IsOn = St.Glass; GlassSlider.IsEnabled = St.Glass;
         DriveOpen.IsEnabled = KeepSwitch.IsEnabled = DriveCatalogue.Drive == null;
         Economy.IsOn = St.BatterySaver;
+        VoicePause.SelectedIndex = Array.IndexOf(PauseOptions, St.VoicePauseMs);
         VoiceLanguage.SelectedIndex = Math.Max(0, Array.IndexOf(VoiceCodes, St.TinyLanguage));
         VoiceEngineBox.SelectedIndex = St.VoiceEngine == "windows" ? 1 : 0; ShowVoiceNote();
         BuildOrder();
@@ -530,6 +531,14 @@ public sealed partial class SettingsPage : Page
         try { await api.UseWindowsRecentAsync(RecentSwitch.IsOn); } catch (Exception ex) { App.Log("settings-recent", ex, ex.Message); }
     }
 
+    private static readonly int[] PauseOptions = [800, 1500, 2000, 3000, 5000];
+    private void Pause_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready || VoicePause.SelectedIndex < 0) return;
+        St.VoicePauseMs = PauseOptions[VoicePause.SelectedIndex];
+        Save();
+    }
+
     private static readonly string[] VoiceCodes = ["en", "bn", "es", "it", "pt"];
 
     private void Language_Changed(object sender, SelectionChangedEventArgs e)
@@ -549,7 +558,7 @@ public sealed partial class SettingsPage : Page
 
     private void ShowVoiceNote()
     {
-        VoiceLanguage.Visibility = Visibility.Visible;
+        VoicePausePanel.Visibility = St.VoiceEngine == "windows" ? Visibility.Collapsed : Visibility.Visible;
         VoiceEngineNote.Text = St.VoiceEngine == "windows"
             ? "Windows may send voice searches to Microsoft. Audio transcription still uses local TinyASR."
             : "TinyASR runs locally. Choose the spoken language below.";

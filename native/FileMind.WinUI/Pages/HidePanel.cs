@@ -104,8 +104,12 @@ public sealed partial class HidePanel : StackPanel
                 var slot = overflow ? index - CompactCount : index;
                 if (slot >= target.Children.Count || target.Children[slot] != chip)
                 {
-                    if (chip.Parent is Panel parent) parent.Children.Remove(chip);
-                    target.Children.Insert(slot, chip);
+                    // A collapsed panel may not yet report Parent. Detach from its actual collection.
+                    var other = overflow ? _types : MoreTypes;
+                    if (target.Children.Contains(chip)) target.Children.Remove(chip);
+                    else if (other.Children.Contains(chip)) other.Children.Remove(chip);
+                    if (slot == target.Children.Count) target.Children.Add(chip);
+                    else target.Children.Insert(slot, chip);
                 }
                 index++;
             }

@@ -40,6 +40,8 @@ public sealed partial class LibraryPage
         foreach (var path in Settings.PinnedFolders.Distinct(StringComparer.OrdinalIgnoreCase))
             AddPin(path, Path.GetFileName(path.TrimEnd('\\')) is { Length: > 0 } name ? name : path, false);
         foreach (var pair in Settings.SidebarProjects) AddPin(pair.Key, pair.Value, true);
+        if (_pins.Children.Count > 0)
+            _pins.Children.Insert(0, new Border { Height = 1, Background = Ui.Brush("DividerBrush"), Margin = new Thickness(2, 4, 2, 7) });
         _pins.Visibility = _pins.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 

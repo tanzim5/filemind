@@ -4,6 +4,24 @@ using Xunit;
 public class AppearanceTests
 {
     [Fact]
+    public void VoicePauseDefaultsAndRoundTrips()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var paths = new AppPaths(folder.FullName);
+            var settings = AppSettings.Load(paths);
+            Assert.Equal(1500, settings.VoicePauseMs);
+            settings.VoicePauseMs = 3000;
+            settings.Save(paths);
+            Assert.Equal(3000, AppSettings.Load(paths).VoicePauseMs);
+            settings.VoicePauseMs = -1;
+            Assert.Equal(1500, settings.VoicePauseMs);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
     public void NewProfilesUseAmoledGlassAndSavedChoicesWin()
     {
         var folder = Directory.CreateTempSubdirectory();

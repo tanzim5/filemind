@@ -8,19 +8,19 @@ Search photos, videos, sounds and documents on your computer. No account or uplo
 
 <p align="center">
   <a href="https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-24s.mp4"><strong>▶ Full film with sound · 24s</strong></a> &nbsp; · &nbsp;
-  <a href="docs/RELEASE-0.99.1.md">What’s new in 0.99.1</a>
+  <a href="docs/RELEASE-0.99.2.md">What’s new in 0.99.2</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/tanzim5/filemind/releases/download/v0.99.1/FileMind-x64.msi"><strong>Windows x64 · MSI</strong></a> &nbsp; · &nbsp;
-  <a href="https://github.com/tanzim5/filemind/releases/download/v0.99.1/FileMind-Windows.zip">Portable ZIP</a> &nbsp; · &nbsp;
+  <a href="https://github.com/tanzim5/filemind/releases/download/v0.99.2/FileMind-x64.msi"><strong>Windows x64 · MSI</strong></a> &nbsp; · &nbsp;
+  <a href="https://github.com/tanzim5/filemind/releases/download/v0.99.2/FileMind-Windows.zip">Portable ZIP</a> &nbsp; · &nbsp;
   <a href="https://github.com/tanzim5/filemind/releases/download/v0.99.0/FileMind-AppleSilicon.dmg"><strong>Apple Silicon · Preview</strong></a>
 </p>
 
 <p align="center">
   <a href="#features">Features</a> &nbsp; · &nbsp; <a href="#get-started">Setup</a> &nbsp; · &nbsp;
   <a href="#privacy">Privacy</a> &nbsp; · &nbsp; <a href="#build-and-run-from-source">Build from source</a> &nbsp; · &nbsp;
-  <a href="https://github.com/tanzim5/filemind/releases/tag/v0.99.1">Checksums</a>
+  <a href="https://github.com/tanzim5/filemind/releases/tag/v0.99.2">Checksums</a>
 </p>
 
 [Windows 0.99 notes and recovery](docs/RELEASE-0.99.md) · [Release checks](docs/V1-READINESS.md)
@@ -37,7 +37,7 @@ The features below describe the Windows app. See the [Mac preview guide](https:/
 
 ### 🔎 Find anything
 - **Search in plain language.** Stack several searches as tags to narrow down.
-- **Search by voice.** Press the microphone and speak. New Windows profiles use local TinyASR. Choose English, Bengali, Spanish, Italian or Portuguese under Settings > Search & voice. Windows speech remains optional.
+- **Search by voice.** Press the microphone and speak. New Windows profiles use local TinyASR. Choose English, Bengali, Spanish, Italian or Portuguese under Settings > Search & voice. Set **Pause before searching** from 0.8 to 5 seconds (default 1.5). Windows speech remains optional.
 - **Search with a reference.** Open any image, video or audio file and choose *Search with this file*, optionally adding words.
 - **Search from memory.** Type or say everything you remember in one go. Dates and colours normally lift likely matches, while “only red photos” and manually chosen filters narrow the results. Every search is a new one; Back returns to the last.
 - **Find by details.** "4K videos of motorcycles", "vertical clips under 30 seconds", "images larger than 20 MB": media details become exact filters, the rest searches by meaning.
