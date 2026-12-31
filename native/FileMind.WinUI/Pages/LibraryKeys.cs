@@ -34,7 +34,7 @@ public sealed partial class LibraryPage
         // Tab would go into whichever tile was built first; it should be the one it was on, or the first one in view.
         TileRepeater.GettingFocus += (_, e) =>
         {
-            if (e.NewFocusedElement is not Pressable { Tag: TileVm } || e.OldFocusedElement is Pressable { Tag: TileVm } || e.Direction is FocusNavigationDirection.None) return;
+            if (e.NewFocusedElement is not Pressable { Tag: TileVm incoming } || ReferenceEquals(incoming, _lastKeyTile) || e.OldFocusedElement is Pressable { Tag: TileVm } || e.Direction is FocusNavigationDirection.None) return;
             var at = _lastKeyTile is { } last && Layout.Built.FirstOrDefault(i => i < _tiles.Count && _tiles[i] == last, -1) is >= 0 and var there && InView(there) ? there
                 : Layout.Built.Where(i => i < _tiles.Count && InView(i)).DefaultIfEmpty(-1).Min();
             if (at >= 0 && TileRepeater.TryGetElement(at) is { } tile && tile != e.NewFocusedElement) e.TrySetNewFocusedElement(tile);
@@ -49,6 +49,12 @@ public sealed partial class LibraryPage
     {
         if (KeyTile is not { } tile || _tiles.IndexOf(tile) is not (>= 0 and var at)) return;
         bool shift = Held(VirtualKey.Shift), ctrl = Held(VirtualKey.Control);
+        if (ctrl && !shift && e.Key is VirtualKey.PageUp or VirtualKey.PageDown)
+        {
+            e.Handled = true;
+            _ = JumpMonth(e.Key == VirtualKey.PageDown ? 1 : -1);
+            return;
+        }
         if (Towards(at, e.Key) is { } next)
         {
             e.Handled = true;
@@ -114,6 +120,9 @@ public sealed partial class LibraryPage
         double offset = TileScroll.VerticalOffset, room = TileScroll.ViewportHeight - UnderToolbar;
         var y = r.Y < offset || r.Height > room ? r.Y - 4 : r.Bottom + 28 > offset + room ? r.Bottom + 28 - room : offset;
         if (Math.Abs(y - offset) > 1) TileScroll.ChangeView(null, Math.Max(0, y), null, !smooth || Math.Abs(y - offset) > room * 1.5);
+        // A distant jump recycles the focused element. Finish that layout before
+        // requesting focus so GettingFocus cannot redirect it to the first visible tile.
+        if (Math.Abs(y - offset) > room * 1.5) TileScroll.UpdateLayout();
         var tile = TileRepeater.GetOrCreateElement(index);
         (_lastKeyTile, _keyAt) = (_tiles[index], index);
         if (tile.Focus(FocusState.Keyboard)) return true;

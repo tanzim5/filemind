@@ -22,6 +22,9 @@ if sys.stdout is None or sys.stderr is None or (FROZEN and not sys.stdout.isatty
     sys.stdout = sys.stderr = open(Path(os.environ["FILEMIND_DATA"]) / "filemind.log", "a", encoding="utf-8", buffering=1)
     print(f"--- File Mind started {time.ctime()}")
 os.environ.setdefault("FILEMIND_MODELS", str(HOME / "models"))
+# Apply to this engine process only, before importing any model libraries.
+os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+os.environ["DO_NOT_TRACK"] = "1"
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 if (BUNDLE / "runtime.json").exists():                           # Windows build: PyTorch (CUDA or CPU, by the GPU found)
     os.environ["FILEMIND_RUNTIME_SPEC"] = str(BUNDLE / "runtime.json")    # is fetched on first run (app/runtime.py)
@@ -79,7 +82,7 @@ def main():
             await super().startup(sockets=sockets)
             if self.started:
                 _tell_ready()
-    Server(uvicorn.Config(app, host="127.0.0.1", port=PORT, log_level="warning")).run()
+    Server(uvicorn.Config(app, host="127.0.0.1", port=PORT, log_level="warning", access_log=False)).run()
 
 
 if __name__ == "__main__":

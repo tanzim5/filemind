@@ -3,24 +3,24 @@
 Search photos, videos, sounds and documents on your computer. No account or uploads required.</p>
 
 <p align="center">
-  <a href="https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-24s.mp4"><img src="docs/preview.gif" width="720" alt="File Mind finds an astronaut clip from a description. Download the 24-second film with audio."></a>
+  <a href="https://github.com/tanzim5/filemind/releases/download/v0.99.3/FileMind-Tour.mp4"><img src="docs/first-run.gif" width="720" alt="First launch, theme selection and browsing the month rail in File Mind."></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/tanzim5/filemind/releases/download/v0.97.0/FileMind-24s.mp4"><strong>▶ Full film with sound · 24s</strong></a> &nbsp; · &nbsp;
-  <a href="docs/RELEASE-0.99.2.md">What’s new in 0.99.2</a>
+  <a href="https://github.com/tanzim5/filemind/releases/download/v0.99.3/FileMind-Tour.mp4"><strong>▶ Watch the Windows tour</strong></a> &nbsp; · &nbsp;
+  <a href="docs/RELEASE-0.99.3.md">What’s new in 0.99.3</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/tanzim5/filemind/releases/download/v0.99.2/FileMind-x64.msi"><strong>Windows x64 · MSI</strong></a> &nbsp; · &nbsp;
-  <a href="https://github.com/tanzim5/filemind/releases/download/v0.99.2/FileMind-Windows.zip">Portable ZIP</a> &nbsp; · &nbsp;
+  <a href="https://github.com/tanzim5/filemind/releases/download/v0.99.3/FileMind-x64.msi"><strong>Windows x64 · MSI</strong></a> &nbsp; · &nbsp;
+  <a href="https://github.com/tanzim5/filemind/releases/download/v0.99.3/FileMind-Windows.zip">Portable ZIP</a> &nbsp; · &nbsp;
   <a href="https://github.com/tanzim5/filemind/releases/download/v0.99.0/FileMind-AppleSilicon.dmg"><strong>Apple Silicon · Preview</strong></a>
 </p>
 
 <p align="center">
   <a href="#features">Features</a> &nbsp; · &nbsp; <a href="#get-started">Setup</a> &nbsp; · &nbsp;
   <a href="#privacy">Privacy</a> &nbsp; · &nbsp; <a href="#build-and-run-from-source">Build from source</a> &nbsp; · &nbsp;
-  <a href="https://github.com/tanzim5/filemind/releases/tag/v0.99.2">Checksums</a>
+  <a href="https://github.com/tanzim5/filemind/releases/tag/v0.99.3">Checksums</a>
 </p>
 
 [Windows 0.99 notes and recovery](docs/RELEASE-0.99.md) · [Release checks](docs/V1-READINESS.md)
@@ -29,7 +29,9 @@ Search photos, videos, sounds and documents on your computer. No account or uplo
 
 Choose a folder and describe a detail you remember, like *a red logo on black* or *an astronaut in space*. File Mind uses Google’s [EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2) locally. Once setup downloads the model, you can search offline.
 
-![The Windows Library in AMOLED with Glass, showing a collection of original illustrations](docs/amoled.png)
+![A sample art library with four pinned project folders and the right-hand month rail](docs/calendar.jpg)
+
+**Pick up a project.** Pin a folder to keep it below Colours. In the Newest view, use the right edge to jump through months or press **Ctrl + Page Up / Page Down**. Use **Group by month** to see date dividers. [Watch month navigation](https://github.com/tanzim5/filemind/releases/download/v0.99.3/FileMind-Months.mp4).
 
 The features below describe the Windows app. See the [Mac preview guide](https://github.com/tanzim5/filemind/blob/feature/macos-native/native/FileMind.Mac/README.md) for the features available on Apple Silicon.
 
@@ -57,7 +59,7 @@ The features below describe the Windows app. See the [Mac preview guide](https:/
 - **Image sequences as one clip.** A folder of numbered frames (`render_0001.png`… PNG, JPG, TIFF, EXR, DPX, TGA) shows as one item with its frame count, searchable by a few sample frames and playable as a video with a speed menu. Delete, copy and move act on every frame. The render layers of one shot (diffuse, shadow, depth…) stack into a single tile.
 - **Hide small pictures.** Settings > Library can leave out anything under 256 to 1080 px. Nothing is deleted.
 - **See where your data is.** Settings > Storage lists everything File Mind keeps (index, previews, models, engine, logs), what it is for, how big it is, and lets you clear the safe parts.
-- **Updates.** Installed and portable builds check GitHub at startup and every six hours. A banner links to the release. Install this unsigned build manually and verify its SHA-256. Turn checks off in Settings. Store-managed WindowsApps copies leave updates to Microsoft Store.
+- **Updates.** Opt in to GitHub checks at startup and every six hours in Settings > Updates. A banner links to the release. Install this unsigned build manually and verify its SHA-256. Store-managed WindowsApps copies leave updates to Microsoft Store.
 
 ### 🖱️ Work with your files
 
@@ -92,7 +94,7 @@ The features below describe the Windows app. See the [Mac preview guide](https:/
 Open **…** next to search or press **Ctrl+J** in the Library.
 
 - Collect a selection in the **Tray**, then drag the originals together. Select two photos or videos for **Compare**. Zoom is linked. Videos can start together muted, with no frame-sync guarantee.
-- **History** (the clock inside the Library search bar) lists your last 20 searches and 20 opened files on this device. Pin a phrase to keep it when clearing history. Clearing also resets folder open counts.
+- **History** (the clock inside the Library search bar) can remember up to 20 recent searches and 20 opened files. Enable activity history in Settings > Search & voice. New activity recording and Windows Recent Files access default to off. Pin a phrase to keep it when clearing history. Clearing also resets folder open counts.
 - **Folders** puts pinned locations first, then the ones you are working in: files made or changed over several days, or opened lately. Folders that came with a program go to the end. The gallery filters by name or path and sorts by file count, name, most recently modified file or opens in File Mind. Pinned folders stay first. Right-click a card to pin it. **Discover** previews your spaces above visual themes.
 - **Search transcripts** looks through existing audio transcripts and opens matching timestamps. Transcribe an audio file first.
 - **Version stacks** uses filename endings like v2, rev3 and final within a folder. **Suggested projects** looks for mixed media and related production subfolders. Both leave files in place.
@@ -112,12 +114,12 @@ The native Mac preview uses MLX on M-series chips. It is ad hoc signed and not n
 
 Python and FFmpeg are bundled. Initial setup downloads the model and runtime. Local search works offline after setup.
 
-| Light | Dark |
+| Personalise the workspace | Choose folders |
 |---|---|
-| ![Light welcome screen and folder picker](docs/setup.png) | ![Dark welcome screen and theme choices](docs/welcome-dark.png) |
+| ![Theme and pointer choices](docs/theme.jpg) | ![Select folders to index](docs/choose.jpg) |
 
-1. Choose a theme on the welcome screen. You can change it later in **Settings → Appearance**.
-2. Select **Choose a folder** and pick a folder you want to search. File Mind includes its subfolders. Your originals stay in place.
+1. Follow the animated introduction or select **Skip to folders**.
+2. Select the folders you want to include. Check the count and choose **Index**. Subfolders are included. Originals stay in place.
 3. Browse while indexing runs. Try a description like **a sunset over mountains** or choose **Add folder** to include another location.
 
 | Your computer | Download | First launch also downloads |
@@ -146,8 +148,8 @@ Python and FFmpeg are bundled. Initial setup downloads the model and runtime. Lo
 
 ## Privacy
 
-- Everything runs on your computer. Your files, the index and every search stay there.
-- Workspace tools run locally. Model and runtime setup can require downloads. You can disable GitHub update checks in Settings. Choose TinyASR for local voice recognition. Optional Windows speech may send audio to Microsoft. See [Privacy](PRIVACY.md).
+- File Mind does not collect usage analytics or send crash reports. File search and TinyASR run locally. A searchable library needs a local catalogue, thumbnails and vectors. Backups may retain earlier records.
+- Workspace tools run locally. Model and runtime setup can require downloads. Automatic update checks default to off on new installs. Existing update choices carry over. Choose TinyASR for local voice recognition. Optional Windows speech may send audio to Microsoft. See [Privacy](PRIVACY.md).
 - Indexing only reads your folders. Your tags are written into JPEG and PNG files only if you turn that on. Staged renames and moves happen when you press commit and can be undone. Copy, Move and Delete act immediately; deleted files go to the Recycle Bin.
 - Installed builds store the index under %LOCALAPPDATA%\File Mind\data. Source checkouts use the repository’s data folder by default. Forgetting a folder removes its index entries and cached thumbnails. Originals stay on disk.
 

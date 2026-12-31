@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   windows:
-    if: github.ref != 'refs/tags/v0.99.0' && github.ref != 'refs/tags/v0.99.1' && github.ref != 'refs/tags/v0.99.2' # Coordinated 0.99 uploads use the verified local Windows build and Mac CI artifact.
+    if: github.ref != 'refs/tags/v0.99.0' && github.ref != 'refs/tags/v0.99.1' && github.ref != 'refs/tags/v0.99.2' && github.ref != 'refs/tags/v0.99.3' # Coordinated 0.99 uploads use the verified local Windows build and Mac CI artifact.
     runs-on: windows-latest
     permissions:
       contents: read

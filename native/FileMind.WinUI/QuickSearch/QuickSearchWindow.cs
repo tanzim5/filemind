@@ -376,7 +376,7 @@ public sealed class QuickSearchWindow : Window
 
             try { names = (await byName).Files; }
             catch (OperationCanceledException) { throw; }
-            catch (Exception ex) { App.Log("quick search names", ex, text); }
+            catch (Exception ex) { App.Log("quick search names", null, ex.GetType().Name); }
             if (cts.IsCancellationRequested) return;
             if (names.Count > 0)
             {
@@ -398,7 +398,7 @@ public sealed class QuickSearchWindow : Window
             if (_rows.Count == 0)
                 _status.Text = ex is EngineException ee ? ee.Message : "The search didn't work. Is File Mind still loading its model?";
             else _status.Text = "Showing name matches; the meaning search isn't ready yet.";
-            App.Log("quick search", ex, text);
+            App.Log("quick search", null, ex.GetType().Name);
         }
     }
 
@@ -688,7 +688,7 @@ public sealed class QuickSearchWindow : Window
             if (reveal) Process.Start(new ProcessStartInfo("explorer.exe") { Arguments = $"/select,\"{item.Path}\"", UseShellExecute = false });
             else Process.Start(new ProcessStartInfo(item.Path) { UseShellExecute = true });
             HideLauncher();
-            if (!reveal && AppRuntime.Current.Api is { } api) _ = api.NoteOpenedAsync(item.Id);
+            if (!reveal && AppRuntime.Current.Settings.RememberActivity && AppRuntime.Current.Api is { } api) _ = api.NoteOpenedAsync(item.Id);
         }
         catch (Exception ex)
         {

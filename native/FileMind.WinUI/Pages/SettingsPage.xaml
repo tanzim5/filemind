@@ -142,6 +142,8 @@
         <Border x:Name="SecSearch" Style="{StaticResource GlassCard}">
           <StackPanel Spacing="14">
             <StackPanel Orientation="Horizontal" Spacing="10"><local:LineIcon Kind="search" Size="16" Foreground="{StaticResource AccentBrush}"/><TextBlock Text="Search &amp; voice" Style="{StaticResource CardTitle}"/></StackPanel>
+            <ToggleSwitch x:Name="ActivitySwitch" Header="Remember searches and opened items on this device" Toggled="Activity_Toggled"/>
+            <TextBlock Text="Includes folder visit counts and file opening times. Turning this off stops new entries. Existing history and pins are kept." Style="{StaticResource Helper}" TextWrapping="Wrap"/>
             <ToggleSwitch x:Name="SuggestionSwitch" Header="Suggest searches when I click the search box" Toggled="Suggestions_Toggled"/>
             <Grid ColumnSpacing="16">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

@@ -2064,7 +2064,7 @@ def _palette(thumb: str, mtime: float) -> list[str]:
             rgb.sort(key=lambda c: 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2])
             return ["#%02x%02x%02x" % c for c in rgb]
     except Exception as e:
-        print(f"File Mind: could not read the colours of {thumb}: {e}", flush=True)
+        print(f"File Mind: could not read the colours of thumbnail: {type(e).__name__}", flush=True)
         return []
 
 
@@ -2797,7 +2797,7 @@ class _Guard:
         if _TIMES and scope["type"] == "http":
             began = time.perf_counter()
             await self.app(scope, receive, send)
-            print(f"[time] {time.strftime('%H:%M:%S')} {(time.perf_counter() - began) * 1000:6.0f} ms {scope['path']}?{scope['query_string'].decode().split('fm_token')[0][:90]}", flush=True)
+            print(f"[time] {time.strftime('%H:%M:%S')} {(time.perf_counter() - began) * 1000:6.0f} ms {scope['method']}", flush=True)
             return None
         return await self.app(scope, receive, send)
 

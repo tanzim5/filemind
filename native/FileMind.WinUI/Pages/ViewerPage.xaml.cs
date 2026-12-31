@@ -644,7 +644,7 @@ public sealed partial class ViewerPage : Page
     /// <summary>Looked at, not just passed on the way to another file.</summary>
     private async Task NoteLookedAtAsync(int id, CancellationToken ct)
     {
-        try { await Task.Delay(1500, ct); await Api.NoteOpenedAsync(id); } catch (OperationCanceledException) { }
+        try { await Task.Delay(1500, ct); if (AppRuntime.Current.Settings.RememberActivity) await Api.NoteOpenedAsync(id); } catch (OperationCanceledException) { }
     }
 
     /// <summary>Something was taken back: the file on screen and those beside it show it.</summary>

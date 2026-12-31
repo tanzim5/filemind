@@ -30,6 +30,7 @@ public sealed partial class SettingsPage : Page
         Loaded += async (_, _) => await FillAsync();
         CacheBudget.SelectedIndex = St.ThumbnailMB switch { 64 => 0, 256 => 2, 512 => 3, _ => 1 };
         GlassSlider.Value = St.Transparency * 100;
+        ActivitySwitch.IsOn = St.RememberActivity;
         SuggestionSwitch.IsOn = St.SearchSuggestions;
         HoverSwitch.IsOn = St.GlassHover;
         IconMotionSwitch.IsOn = St.IconMotion;
@@ -305,6 +306,7 @@ public sealed partial class SettingsPage : Page
         else { HotkeyNote.Text = $"{combo.Replace("+", " + ")} is already used by another app. Pick a different one."; HotkeyNote.Visibility = Visibility.Visible; }
         ShowHotkey();
     }
+    private void Activity_Toggled(object sender, RoutedEventArgs e) { if (!_ready) return; St.RememberActivity = ActivitySwitch.IsOn; Save(); }
     private void Suggestions_Toggled(object sender, RoutedEventArgs e) { if (!_ready) return; St.SearchSuggestions = SuggestionSwitch.IsOn; Save(); }
     private void Keep_Toggled(object sender, RoutedEventArgs e) { if (!_ready) return; St.KeepRunning = KeepSwitch.IsOn; Save(); }
 

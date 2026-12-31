@@ -54,6 +54,7 @@ public sealed class AppSettings
     public string TinyLanguage { get; set; } = "en";
     public bool BatterySaver { get; set; } = true;
     /// <summary>The window is glass (the desktop shows through); off makes it solid.</summary>
+    public bool RememberActivity { get; set; }
     public bool SearchSuggestions { get; set; } = true;
     public bool GlassHover { get; set; } = true;
     /// <summary>Guide lines: edges, corners and picture sizes light up around the pointer.</summary>
@@ -71,7 +72,7 @@ public sealed class AppSettings
     /// <summary>Hide pictures and clips smaller than this many pixels (0 = show everything).</summary>
     public int MinSide { get; set; }
     /// <summary>Look for a newer version at start-up (at most once a day).</summary>
-    public bool CheckUpdates { get; set; } = true;
+    public bool CheckUpdates { get; set; }
     /// <summary>"slim" (the detailed filters sit behind a Filters button) or "classic" (every section in the left sidebar).</summary>
     public string SidebarStyle { get; set; } = "slim";
     /// <summary>The plain All page shows only pictures and videos (text, PDFs and sounds stay one tap away in the type tiles).</summary>

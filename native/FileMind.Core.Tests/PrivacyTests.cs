@@ -15,6 +15,25 @@ public class PrivacyTests
     }
 
     [Fact]
+    public void HistoryAndNetworkChecksAreOptIn()
+    {
+        var settings = new AppSettings();
+        Assert.False(settings.RememberActivity);
+        Assert.False(settings.CheckUpdates);
+        Assert.Equal("tinyasr", settings.VoiceEngine);
+    }
+
+    [Fact]
+    public void MonthShortcutsRespectUnevenGroupsAndEndpoints()
+    {
+        var timeline = new Timeline([[2026, 3, 5], [2026, 1, 1], [2025, 5, 7]]);
+        Assert.Null(timeline.AdjacentMonth(0, -1));
+        Assert.Equal(5, timeline.AdjacentMonth(4, 1)?.Start);
+        Assert.Equal(5, timeline.AdjacentMonth(10, -1)?.Start);
+        Assert.Null(timeline.AdjacentMonth(12, 1));
+    }
+
+    [Fact]
     public void ThePolicyInTheAppIsThePolicyInTheRepository()
     {
         // If this fails, run the app's privacy text through Privacy.ToMarkdown() and write PRIVACY.md

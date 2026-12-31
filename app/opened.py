@@ -49,7 +49,7 @@ def _windows_allowed() -> bool:
     global use_windows
     if use_windows is None:
         row = db.conn().execute("SELECT value FROM meta WHERE key='windows_recent'").fetchone()
-        use_windows = row is None or row[0] != "0"
+        use_windows = row is not None and row[0] == "1"
     return use_windows
 
 

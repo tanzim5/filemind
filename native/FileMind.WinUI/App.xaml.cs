@@ -158,6 +158,13 @@ public partial class App : Application
     {
         try
         {
+            // Normal diagnostics record failure categories only. Detailed traces are for isolated QA.
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FILEMIND_DEV_PAGE")))
+            {
+                if (ex is null) return;
+                message = ex.GetType().Name;
+                ex = null;
+            }
             var dir = new FileMind.Core.AppPaths().Logs;
             Directory.CreateDirectory(dir);
             File.AppendAllText(Path.Combine(dir, "app.log"), $"--- {DateTime.Now:u} [{where}] {message}\n{ex}\n");

@@ -313,6 +313,11 @@ class Search(unittest.TestCase):
         r = self.ask("", qs=["10 minutes ago", "it was today"])
         self.assertEqual([c["value"] for c in r["understood"]], ["10 minutes ago"])
 
+    def test_windows_history_requires_an_opt_in(self):
+        with patch.object(opened, "use_windows", None), patch.object(opened, "db") as stub:
+            stub.conn.return_value.execute.return_value.fetchone.return_value = None
+            self.assertFalse(opened._windows_allowed())
+
     def test_the_windows_list_can_be_left_out(self):
         self.addCleanup(main.set_prefs, {"windows_recent": True})
         self.assertFalse(main.set_prefs({"windows_recent": False})["windows_recent"])

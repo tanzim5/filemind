@@ -114,7 +114,7 @@ public sealed class HideRules
 {
     [JsonPropertyName("min_side")] public int MinSide { get; set; }
     [JsonPropertyName("min_side_mode")] public string MinSideMode { get; set; } = "short";
-    [JsonPropertyName("windows_recent")] public bool WindowsRecent { get; set; } = true;
+    [JsonPropertyName("windows_recent")] public bool WindowsRecent { get; set; }
     [JsonPropertyName("textures")] public bool Textures { get; set; }
     [JsonPropertyName("types")] public List<string> Types { get; set; } = [];
     [JsonPropertyName("texture_count")] public int TextureCount { get; set; }
