@@ -537,7 +537,7 @@ public sealed partial class MainWindow : Window
 
     public void GoLibrary(Pages.LibraryState state)
     {
-        if (state.Q.DirectoryPath is { Length: > 0 } path)
+        if (AppRuntime.Current.Settings.RememberActivity && state.Q.DirectoryPath is { Length: > 0 } path)
         {
             var rt = AppRuntime.Current;
             var visits = rt.Settings.FolderVisits;

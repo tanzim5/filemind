@@ -236,6 +236,26 @@ public sealed partial class LibraryPage : Page
         Grid.SetRow(scroll, 1);
         content.Children.Add(scroll);
         FiltersBtn.Flyout = new Flyout { Content = content, AreOpenCloseAnimationsEnabled = false, Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight }.Inside();
+        // Realise the filter controls once, on intent, before the flyout's first layout.
+        void WarmFilters()
+        {
+            FiltersBtn.PointerEntered -= WarmPointer;
+            FiltersBtn.GotFocus -= WarmFocus;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (!IsLoaded || _filtersOpen || AppRuntime.Current.Api == null) return;
+                try
+                {
+                    _filtersOpen = true;
+                    RebuildPanels();
+                }
+                finally { _filtersOpen = false; }
+            });
+        }
+        void WarmPointer(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) => WarmFilters();
+        void WarmFocus(object sender, RoutedEventArgs e) => WarmFilters();
+        FiltersBtn.PointerEntered += WarmPointer;
+        FiltersBtn.GotFocus += WarmFocus;
         FiltersBtn.Flyout.Opening += (_, _) => Filters_Opening();
         FiltersBtn.Flyout.Closed += (_, _) => _filtersOpen = false;
     }
@@ -376,6 +396,8 @@ public sealed partial class LibraryPage : Page
         }), true);
         SearchPill.SizeChanged += (_, e) => ChipScroll.MaxWidth = Math.Max(48, e.NewSize.Width * .48);
         QueryTags.SizeChanged += (_, _) => ChipScroll.ChangeView(ChipScroll.ScrollableWidth, null, null, true);
+        AddAccelerator(VirtualKey.PageDown, VirtualKeyModifiers.Control, () => JumpMonth(1), false);
+        AddAccelerator(VirtualKey.PageUp, VirtualKeyModifiers.Control, () => JumpMonth(-1), false);
         AddAccelerator(VirtualKey.J, VirtualKeyModifiers.Control, () => { Workspace_Click(ToolsBtn, new RoutedEventArgs()); return Task.CompletedTask; }, true);
         AddAccelerator(VirtualKey.Space, VirtualKeyModifiers.None, QuickLookAsync, false);
         TileRepeater.ElementClearing += (_, args) =>
@@ -840,6 +862,17 @@ public sealed partial class LibraryPage : Page
     }
 
     /// <summary>Goes to a place in the list. Everything up to it is fetched first, in big pages; while that happens the newest wish wins.</summary>
+    private Task JumpMonth(int direction)
+    {
+        if (_timeline is { Months.Count: > 1 } dates)
+        {
+            var index = _jumping && _jumpTo >= 0 ? _jumpTo : Layout.IndexAt(TileScroll.VerticalOffset + 1);
+            var target = dates.AdjacentMonth(index, direction);
+            if (target != null) { Rail_Jump(target.Start); ShowToast(target.Label); }
+        }
+        return Task.CompletedTask;
+    }
+
     private async void Rail_Jump(int index)
     {
         _jumpTo = index;
@@ -2903,7 +2936,7 @@ public sealed partial class LibraryPage : Page
 
     private void Open_Click(object sender, RoutedEventArgs e)
     {
-        if (_focused is { } tile && OpenOriginal(tile.Item.Path)) _ = Api.NoteOpenedAsync(tile.Item.Id);
+        if (_focused is { } tile && OpenOriginal(tile.Item.Path) && Settings.RememberActivity) _ = Api.NoteOpenedAsync(tile.Item.Id);
     }
 
     private void Reveal_Click(object sender, RoutedEventArgs e)

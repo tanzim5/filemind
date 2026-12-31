@@ -43,6 +43,8 @@ public sealed partial class MonthRail : Grid
         Visibility = Visibility.Collapsed;
         ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.Hand);
         AutomationProperties.SetName(_hit, "Timeline");
+        AutomationProperties.SetHelpText(_hit, "Control plus Page Up or Page Down moves between months.");
+        ToolTipService.SetToolTip(_hit, "Jump by month (Ctrl+Page Up / Page Down)");
         _pill.Child = _text;
         _pill.Background = Ui.Brush("OverlayBrush"); _pill.BorderBrush = Ui.Brush("DividerBrush");
         _text.Foreground = Ui.Brush("GlassTextPrimaryBrush");

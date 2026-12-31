@@ -600,6 +600,13 @@ internal sealed class WelcomeTour : Grid
             if (path.Length > 0 && Directory.Exists(path)) _folders.Add((name, path, icon, on && !_again));
     }
 
+    private static string ShortPath(string path)
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return home.Length > 0 && path.StartsWith(home + "\\", StringComparison.OrdinalIgnoreCase)
+            ? "Home \u203a " + path[(home.Length + 1)..].Replace("\\", " \u203a ") : path;
+    }
+
     private Grid Folders()
     {
         var g = new Grid();
@@ -637,7 +644,7 @@ internal sealed class WelcomeTour : Grid
                     new StackPanel { Margin = new Thickness(16, 16, 12, 12), Spacing = 3, VerticalAlignment = VerticalAlignment.Stretch, Children = {
                         new LineIcon { Kind = f.Icon, Size = 26, Foreground = B(0xF2FFFFFF), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 13) },
                         new TextBlock { Text = f.Name, FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
-                        new TextBlock { Text = had ? "Already in your library" : f.Path, FontSize = 12, Foreground = B(0xCCFFFFFF), TextTrimming = TextTrimming.CharacterEllipsis } } },
+                        new TextBlock { Text = had ? "Already in your library" : ShortPath(f.Path), FontSize = 12, Foreground = B(0xCCFFFFFF), TextTrimming = TextTrimming.CharacterEllipsis } } },
                     tick } };
                 var b = Choice(inside, f.On || had, 11, had ? $"{f.Name}, already in your library" : f.Name);
                 b.IsEnabled = !had;

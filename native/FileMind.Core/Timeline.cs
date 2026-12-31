@@ -46,6 +46,14 @@ public sealed class Timeline
         return Months[low];
     }
 
+    public TimelineMonth? AdjacentMonth(int index, int direction)
+    {
+        var current = MonthOf(index);
+        if (current == null) return null;
+        var next = direction > 0 ? current.Start + current.Count : current.Start - 1;
+        return next >= 0 && next < Total ? MonthOf(next) : null;
+    }
+
     /// <summary>The file a point on the ruler stands for. Close to where a month begins (or on a month too thin to aim inside)
     /// it is that month's first file, so a click lands on the month and not a few files into it.</summary>
     public int IndexAt(double y, double height)

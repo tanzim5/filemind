@@ -17,7 +17,8 @@ public sealed partial class LibraryPage
         yield return ("nothing", () => Task.CompletedTask);
         if (Environment.GetEnvironmentVariable("FILEMIND_DEV_STEPS") == "panels")
         {
-            for (var i = 1; i <= 12; i++)
+            var rounds = int.TryParse(Environment.GetEnvironmentVariable("FILEMIND_DEV_ROUNDS"), out var requested) ? Math.Clamp(requested, 1, 200) : 12;
+            for (var i = 1; i <= rounds; i++)
             {
                 yield return ("filters", () => { FiltersBtn.Flyout.ShowAt(FiltersBtn); return Task.CompletedTask; });
                 yield return ("filters shut", () => { FiltersBtn.Flyout.Hide(); return Task.CompletedTask; });

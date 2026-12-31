@@ -44,7 +44,7 @@ public sealed partial class LibraryPage
 
     private void Remember(List<string> items, string text)
     {
-        if (string.IsNullOrWhiteSpace(text)) return;
+        if (!Settings.RememberActivity || string.IsNullOrWhiteSpace(text)) return;
         items.RemoveAll(x => string.Equals(x, text, StringComparison.OrdinalIgnoreCase));
         items.Insert(0, text);
         if (items.Count > 20) items.RemoveAt(20);
@@ -441,7 +441,7 @@ public sealed partial class LibraryPage
                 row.Children.Add(pin);
                 list.Children.Add(row);
             }
-            if (_recentQueries.Count + pinned.Count == 0) Heading("Your searches will appear here.");
+            if (_recentQueries.Count + pinned.Count == 0) Heading(Settings.RememberActivity ? "Your searches will appear here." : "History is off in Search & voice settings.");
             if (recent.Count > 0) Heading("Recently opened");
             foreach (var file in recent)
             {
